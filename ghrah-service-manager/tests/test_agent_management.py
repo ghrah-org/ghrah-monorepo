@@ -31,7 +31,6 @@ CREATE = {
             "version": "0.1.0",
             "member": "branch_info",
             "kind": "operation",
-            "default_binding": "info",
         },
     ],
 }

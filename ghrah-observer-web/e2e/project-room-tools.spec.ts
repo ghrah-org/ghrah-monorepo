@@ -227,9 +227,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       request_id: "template",
       config: {
         namespace: "e2e", name: "branch_fs", endpoint_name: "fs",
-        abilities: [conversation, ...names.map((name) => ({
-          ...fs(name), kind: "operation", default_binding: name,
-        }))],
+        abilities: [conversation, ...names.map((name) => ({ ...fs(name), kind: "operation" }))],
       },
     });
     const { agent_id } = await project("project-agent-create", {
@@ -237,6 +235,13 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       template_revision: 1,
     });
     const agent = { project_id, agent_id };
+    const initialBindings = await call("core/ability/ability-bindings", { agent_id });
+    expect(initialBindings.bindings).toEqual([]);
+    const bindings = await call("core/ability/ability-bindings-replace", {
+      agent_id, expected_version: initialBindings.version,
+      bindings: names.map((name) => ({ ref: fs(name), name })),
+    });
+    expect(bindings.bindings.map((item: { name: string }) => item.name)).toEqual(names);
     async function room(name: string, key: string) {
       const { room_id } = await project("room-create", { project_id, request_id: key, name });
       const { branch_id } = await project("project-agent-branch-create", {

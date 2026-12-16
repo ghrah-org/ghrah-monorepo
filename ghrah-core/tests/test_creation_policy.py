@@ -3,7 +3,7 @@ from ghrah.agents.creation_policy import CreationPolicy
 from ghrah.errors import CoreError
 
 
-def test_creation_policy_normalizes_automatic_system_entry_binding():
+def test_creation_policy_only_normalizes_exact_grants():
     policy = CreationPolicy.parse(
         [
             {
@@ -11,26 +11,33 @@ def test_creation_policy_normalizes_automatic_system_entry_binding():
                 "version": "0.2.0",
                 "member": "search_tools",
                 "kind": "operation",
-                "default_binding": "search_tools",
             },
             {
                 "package": "demo.files",
                 "version": "1.2.0",
                 "member": "read_file",
-                "kind": "operation",
-                "default_binding": "read",
+                "kind": "mcp",
             },
         ]
     )
-    assert [(item.ref.member, item.default_binding) for item in policy.members] == [
-        ("read_file", "read"),
-        ("search_tools", None),
+    assert [(item.ref.member, item.kind) for item in policy.members] == [
+        ("read_file", "operation"),
+        ("search_tools", "operation"),
     ]
-    assert [(name, ref.member) for name, ref in policy.bindings()] == [("read", "read_file")]
+    assert not hasattr(policy, "bindings")
 
 
-def test_creation_policy_rejects_custom_alias_for_system_entry():
-    with pytest.raises(CoreError, match="系统入口按有效授权自动声明") as error:
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"default_binding": "search_tools"},
+        {"default_binding": None},
+        {"default_binding": "discover"},
+        {"alias": "search_tools"},
+    ],
+)
+def test_creation_policy_rejects_creation_time_binding_fields(extra):
+    with pytest.raises(CoreError, match="能力成员引用无效") as error:
         CreationPolicy.parse(
             [
                 {
@@ -38,8 +45,8 @@ def test_creation_policy_rejects_custom_alias_for_system_entry():
                     "version": "0.2.0",
                     "member": "search_tools",
                     "kind": "operation",
-                    "default_binding": "discover",
+                    **extra,
                 }
             ]
         )
-    assert error.value.code == "TOOL_UNAVAILABLE"
+    assert error.value.code == "INVALID_ARGUMENT"

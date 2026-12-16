@@ -28,9 +28,9 @@ test("创建实例页样式仅作用于自身，不再用旧 fieldset 后代规�
   }
 });
 
-test("创建实例页为每个能力包保留全宽卡片，成员使用主信息与工具名两列布局", () => {
+test("创建实例页为每个能力包保留全宽卡片，成员使用单列布局且没有初始绑定输入", () => {
   assert.match(agentCreationStyles, /\.agent-builder-package\s*\{[^}]*display:\s*block;/);
-  assert.match(agentCreationStyles, /\.agent-builder-member\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(11rem,\s*14rem\);/);
-  assert.match(agentCreationStyles, /\.agent-builder-alias\s*\{[^}]*display:\s*grid;/);
+  assert.match(agentCreationStyles, /\.agent-builder-member\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+  assert.doesNotMatch(agentCreationStyles, /\.agent-builder-alias\b/);
   assert.match(agentCreationStyles, /\.agent-builder-footer\s*\{[^}]*justify-content:\s*space-between;/);
 });

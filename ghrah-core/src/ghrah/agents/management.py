@@ -57,7 +57,7 @@ class AgentManagement:
         model_options: dict | None = None,
         abilities: list | None = None,
     ) -> tuple[dict, bool]:
-        """将初始配置、能力、默认绑定和按调用者隔离的回执一起提交。"""
+        """将初始配置、能力授予和按调用者隔离的回执一起提交。"""
         text_value(name, "Agent 名称", max_length=128)
         template = AgentTemplate(
             "default", model_endpoint, system_prompt, max_iterations, communication_timeout
@@ -82,7 +82,6 @@ class AgentManagement:
             template=template,
             model_options=options,
             members=lambda: policy.require_members(self._library),
-            bind_defaults=lambda agent: policy.bind(self._core.abilities, agent),
             snapshot=partial(record_created_instance, library=self._library),
         )
         return {"agent_id": agent_id, "request_id": request_id}, changed

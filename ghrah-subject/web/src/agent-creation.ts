@@ -6,10 +6,6 @@ import { fieldValue, notice, submit } from "./controls.ts";
 import type { Template, TemplateCursor, TemplateMember, TemplateSummary } from "./template-client.ts";
 import { identity, memberKey, packageName, templatesApi } from "./template-client.ts";
 
-function toolName(member: TemplateMember) {
-  return member.member.split(".").slice(2).join(".");
-}
-
 function kindLabel(member: TemplateMember) {
   if (member.type === "skill") return "技能";
   if (member.type === "mcp") return "MCP";
@@ -33,7 +29,6 @@ export const AgentCreation = defineComponent({
     const version = ref("");
     const snapshot = shallowRef<Template | null>(null);
     const chosen = shallowRef(new Set<string>());
-    const aliases = shallowRef(new Map<string, string>());
     const name = ref("");
     const description = ref("");
     const error = ref("");
@@ -65,12 +60,6 @@ export const AgentCreation = defineComponent({
         groups.set(key, [...(groups.get(key) ?? []), item]);
       }
       return [...groups.entries()];
-    }
-    function defaultAliases(members: TemplateMember[]) {
-      return new Map<string, string>(members.flatMap((item) =>
-        item.type === "operation" || item.type === "mcp"
-          ? [[memberKey(item), toolName(item)]] : [],
-      ));
     }
     function sectionHeading(step: string, title: string, detail: string): VNode {
       return h("header", { class: "agent-builder-section-head" }, [
@@ -106,7 +95,6 @@ export const AgentCreation = defineComponent({
     watch(version, async (revision) => {
       snapshot.value = null;
       chosen.value = new Set();
-      aliases.value = new Map();
       if (!revision) return;
       selection?.abort();
       const request = new AbortController();
@@ -118,7 +106,6 @@ export const AgentCreation = defineComponent({
           name.value = record.title || record.name;
           description.value = record.description;
           chosen.value = new Set(members.map(memberKey));
-          aliases.value = defaultAliases(members);
           snapshot.value = record;
         }
       } catch {
@@ -136,7 +123,7 @@ export const AgentCreation = defineComponent({
           h("div", { class: "agent-builder-hero-copy" }, [
             h("span", { class: "agent-builder-eyebrow" }, "NEW INSTANCE"),
             h("h4", "创建 Agent 实例"),
-            h("p", "从模板修订生成一份可独立运行的配置。保留需要的成员，并为工具设置易记的默认名称。"),
+            h("p", "从模板修订生成一份可独立运行的配置。保留需要的能力成员，工具绑定在创建后按需管理。"),
           ]),
           h("div", { class: "agent-builder-hero-badges", "aria-label": "实例特性" }, [
             h("span", "模板驱动"),
@@ -166,11 +153,7 @@ export const AgentCreation = defineComponent({
             template_id: config.template_id, template_revision: config.revision,
             name: fieldValue(data, "name"), description: fieldValue(data, "description"),
             abilities: config.available_members
-              .filter((item) => chosen.value.has(memberKey(item)))
-              .map((item) => {
-                const alias = aliases.value.get(memberKey(item));
-                return alias === undefined ? item : { ...item, default_binding: alias };
-              }),
+              .filter((item) => chosen.value.has(memberKey(item))),
           })),
         }, [
           h("section", { class: "agent-builder-card" }, [
@@ -189,7 +172,7 @@ export const AgentCreation = defineComponent({
             ]),
           ]),
           h("section", { class: "agent-builder-card agent-builder-members" }, [
-            sectionHeading("03", "可用成员", "模板修订保存的成员快照。可按需取消，或为工具设置默认名称；技能与 MCP 成员直接沿用原名称。"),
+            sectionHeading("03", "可用成员", "模板修订保存的成员快照。可按需取消；创建时只授予所选成员，不写入工具绑定。"),
             h("div", { class: "agent-builder-metrics", "aria-live": "polite" }, [
               h("span", { class: "agent-builder-metric is-accent" }, [
                 h("strong", String(selectedTotal)),
@@ -224,7 +207,6 @@ export const AgentCreation = defineComponent({
                 h("div", { class: "agent-builder-member-list" }, groupMembers.map((item) => {
                   const key = memberKey(item);
                   const active = chosen.value.has(key);
-                  const alias = aliases.value.get(key);
                   return h("div", {
                     key, class: ["template-snapshot-member", "agent-builder-member", { "is-selected": active }],
                   }, [
@@ -246,22 +228,13 @@ export const AgentCreation = defineComponent({
                         ]),
                       ]),
                     ]),
-                    active && alias !== undefined && h("label", { class: "agent-builder-alias" }, [
-                      h("span", { class: "agent-builder-alias-label" }, "默认工具名 " + toolName(item)),
-                      h("input", {
-                        value: alias, required: true, pattern: "[A-Za-z0-9_\\-]{1,64}", disabled: props.busy,
-                        onInput: (event: Event) => {
-                          aliases.value = new Map(aliases.value).set(key, (event.currentTarget as HTMLInputElement).value);
-                        },
-                      }),
-                    ]),
                   ]);
                 })),
               ]);
             })),
           ]),
           h("footer", { class: "agent-builder-footer" }, [
-            h("p", { class: "agent-builder-footnote" }, "保存后，实例将沿用所选成员、版本与默认工具名。"),
+            h("p", { class: "agent-builder-footnote" }, "保存后，实例将沿用所选成员与版本；工具绑定请在实例的可用能力中管理。"),
             h("div", { class: "agent-builder-actions" }, [
               props.cancel && h("button", {
                 type: "button", class: "agent-builder-cancel", disabled: props.busy, onClick: props.cancel,

@@ -316,7 +316,7 @@ export const agentCreationStyles = `
 .subject-project .project-agent-create .agent-builder-member-list { display: grid; min-inline-size: 0; }
 .subject-project .project-agent-create .agent-builder-member {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(11rem, 14rem);
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
   gap: 0.5rem 1rem;
   min-inline-size: 0;
@@ -331,9 +331,6 @@ export const agentCreationStyles = `
 }
 .subject-project .project-agent-create .agent-builder-member.is-selected {
   background: color-mix(in srgb, var(--project-highlight) 3.5%, var(--project-surface));
-}
-.subject-project .project-agent-create .agent-builder-member:not(:has(.agent-builder-alias)) {
-  grid-template-columns: minmax(0, 1fr);
 }
 .subject-project .project-agent-create .agent-builder-member-main {
   display: flex;
@@ -397,47 +394,6 @@ export const agentCreationStyles = `
   background: color-mix(in srgb, #d97706 11%, var(--project-field));
   color: color-mix(in srgb, #b45309 68%, var(--project-text));
 }
-.subject-project .project-agent-create .agent-builder-alias {
-  display: grid;
-  gap: 0.25rem;
-  min-inline-size: 0;
-  color: var(--project-muted);
-  font-size: 0.6875rem;
-  font-weight: 600;
-  line-height: 1.45;
-}
-.subject-project .project-agent-create .agent-builder-alias-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.subject-project .project-agent-create .agent-builder-alias input {
-  box-sizing: border-box;
-  inline-size: 100%;
-  min-inline-size: 0;
-  min-block-size: 2rem;
-  margin: 0;
-  padding: 0.375rem 0.625rem;
-  border: var(--project-border-width) solid var(--project-border-strong);
-  border-radius: var(--project-radius-md);
-  background: var(--project-surface);
-  color: var(--project-text);
-  font-family: ui-monospace, "SFMono-Regular", "Cascadia Code", Consolas, monospace;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  line-height: 1.4;
-  transition: border-color 120ms ease, box-shadow 120ms ease;
-}
-.subject-project .project-agent-create .agent-builder-alias input:hover:enabled {
-  border-color: color-mix(in srgb, var(--project-highlight) 42%, var(--project-border-strong));
-}
-.subject-project .project-agent-create .agent-builder-alias input:focus-visible {
-  outline: 2px solid var(--project-focus);
-  outline-offset: 1px;
-  border-color: var(--project-highlight);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--project-highlight) 13%, transparent);
-}
-.subject-project .project-agent-create .agent-builder-alias input:disabled { cursor: not-allowed; opacity: 0.56; }
 .subject-project .project-agent-create .agent-builder-footer {
   display: flex;
   flex-wrap: wrap;
@@ -505,7 +461,6 @@ export const agentCreationStyles = `
     align-items: stretch;
     gap: 0.5rem;
   }
-  .subject-project .project-agent-create .agent-builder-alias { padding-inline-start: 1.625rem; }
 }
 @container (max-width: 30rem) {
   .subject-project .project-agent-create .agent-builder-card { padding: 1rem; }

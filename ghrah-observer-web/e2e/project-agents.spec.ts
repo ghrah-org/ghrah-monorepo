@@ -45,7 +45,7 @@ test("按指定模板修订创建 Project Agent，受管启停保持 Workspace �
     const end = { ...converse, member: "end_task" };
     const sessionInfo = { ...converse, member: "branch_info" };
     const config = { title: "示例模板", system_prompt: "历史提示词", abilities: [
-      converse, end, { ...sessionInfo, default_binding: "branch_info" },
+      converse, end, sessionInfo,
     ] };
     const template = await post("subject/agent-templates/create", {
       request_id: "base", config: { namespace: "test", name: "assistant", ...config },
@@ -65,7 +65,6 @@ test("按指定模板修订创建 Project Agent，受管启停保持 Workspace �
     await expect(page.getByRole("checkbox", { name: /conversation/ })).toBeChecked();
     await expect(page.getByRole("checkbox", { name: /end_task/ })).toBeChecked();
     await page.getByRole("checkbox", { name: /end_task/ }).uncheck();
-    await page.getByLabel("默认工具名 branch_info").fill("session_details");
     await expect(page.getByLabel("Agent 名称")).toHaveValue("历史实例");
     await page.getByRole("button", { name: "创建 Agent", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "分支系统提示词", exact: true })).toHaveValue("历史提示词");
@@ -82,14 +81,15 @@ test("按指定模板修订创建 Project Agent，受管启停保持 Workspace �
 
     expect((await inspect(converse)).allowed).toBe(true);
     expect((await inspect(end)).allowed).toBe(false);
-    expect((await inspect(sessionInfo)).bindings).toEqual(["session_details"]);
-    const defaults = await post("core/ability/ability-bindings", { agent_id });
-    expect(defaults.bindings.map((item: { name: string }) => item.name)).toEqual(["session_details"]);
+    expect((await inspect(sessionInfo)).allowed).toBe(true);
+    expect((await inspect(sessionInfo)).bindings).toEqual([]);
+    const initialBindings = await post("core/ability/ability-bindings", { agent_id });
+    expect(initialBindings.bindings).toEqual([]);
     const { kind: _sessionKind, ...sessionRef } = sessionInfo;
     const updated = await post("core/ability/ability-bindings-replace", {
-      agent_id, expected_version: defaults.version, bindings: [{ ref: sessionRef, name: "session_snapshot" }],
+      agent_id, expected_version: initialBindings.version, bindings: [{ ref: sessionRef, name: "session_snapshot" }],
     });
-    expect(updated.version).not.toBe(defaults.version);
+    expect(updated.version).not.toBe(initialBindings.version);
     expect((await inspect(sessionInfo)).bindings).toEqual(["session_snapshot"]);
     const managerAbilities = page.getByRole("region", { name: "Agent 能力管理" });
     const corePackage = managerAbilities.getByRole("region", { name: "ghrah.core", exact: true });

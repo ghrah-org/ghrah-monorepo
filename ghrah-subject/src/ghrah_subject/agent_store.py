@@ -5,11 +5,6 @@ import sqlite3
 from collections.abc import Sequence
 from uuid import uuid4
 
-from ghrah.ability.binding_policy import indexed_bindings
-from ghrah.ability.records import ToolRef
-from ghrah.ability.system_entries import SYSTEM_ENTRIES
-from ghrah.errors import CoreError
-
 from .projects import require_project
 from .storage import SubjectError, Write, transaction
 from .template_store import Templates
@@ -18,15 +13,9 @@ from .validation import PAGE_SIZE, page, page_args, request_key, resource_id, re
 _NEW_MEMBER_KEYS = {"namespace", "name", "member", "type", "version", "ability_type"}
 
 
-def _legacy_member(item: dict) -> dict | None:
-    """把旧能力引用或新模板成员引用映射为当前 Core 创建契约。"""
-    if (
-        not isinstance(item, dict)
-        or "default_binding" in item
-        and not isinstance(item["default_binding"], (str, type(None)))
-    ):
-        return None
-    if _NEW_MEMBER_KEYS <= item.keys() <= _NEW_MEMBER_KEYS | {"default_binding"}:
+def _grant_member(item: dict) -> dict | None:
+    """把模板成员或实例选择映射为 Core 的精确能力授予引用。"""
+    if isinstance(item, dict) and item.keys() == _NEW_MEMBER_KEYS:
         if item.get("ability_type") not in {"kernel", "external"}:
             return None
         version = item["version"]
@@ -36,89 +25,48 @@ def _legacy_member(item: dict) -> dict | None:
         full = item["member"]
         if not isinstance(full, str) or not full.startswith(package + "."):
             return None
-        result = {
+        return {
             "package": package,
             # 仅旧修订会保存内核成员 version=null；实际启动一直使用 0.1.0。
             "version": version if version is not None else "0.1.0",
             "member": full[len(package) + 1 :],
-            "kind": item.get("type"),
+            "kind": item["type"],
         }
-        if "default_binding" in item:
-            result["default_binding"] = item["default_binding"]
-        return result
-    if item.keys() in (
-        {"package", "version", "member", "kind"},
-        {"package", "version", "member", "kind", "default_binding"},
+    if (
+        isinstance(item, dict)
+        and item.keys() == {"package", "version", "member", "kind"}
+        and all(isinstance(item[key], str) for key in ("package", "version", "member", "kind"))
+        and item["kind"] in {"operation", "skill", "mcp"}
+        and item["package"]
+        and item["version"]
+        and item["member"]
     ):
-        if not all(isinstance(item[key], str) for key in ("package", "version", "member", "kind")):
-            return None
-        if (
-            item["kind"] not in {"operation", "skill", "mcp"}
-            or not item["package"]
-            or not item["version"]
-            or not item["member"]
-        ):
-            return None
         return dict(item)
     return None
 
 
 def _selected_members(template: list, request: Sequence[dict] | None) -> list[dict]:
-    """按模板可用成员核对实例选择，生成 Core 的精确成员与别名。"""
+    """按模板可用成员核对实例选择，只生成 Core 的精确授予引用。"""
     available: dict[tuple[str, str, str, str], dict] = {}
     for entry in template:
-        legacy = _legacy_member(entry)
-        if legacy is None:
+        grant = _grant_member(entry)
+        if grant is None:
             raise SubjectError("INVALID_ARGUMENT", "模板成员定义无效")
-        default = legacy.pop("default_binding", None)
-        key = legacy["package"], legacy["version"], legacy["member"], legacy["kind"]
-        legacy["default_binding"] = (
-            default
-            if "default_binding" in entry
-            else legacy["member"]
-            if legacy["kind"] == "operation"
-            else None
-        )
-        available[key] = legacy
-    try:
-        items = available.values() if request is None else tuple(request)
-        choices = {}
-        for raw in items:
-            item = _legacy_member(raw)
-            if item is None:
-                raise SubjectError("INVALID_ARGUMENT", "能力成员引用无效")
-            key = item["package"], item["version"], item["member"], item["kind"]
-            source = available.get(key)
-            if source is None:
-                raise SubjectError("INVALID_ARGUMENT", "所选能力不属于该模板修订")
-            if key in choices:
-                raise SubjectError("INVALID_ARGUMENT", "能力成员不能重复")
-            chosen = dict(source)
-            if "default_binding" in item:
-                chosen["default_binding"] = item["default_binding"]
-            if chosen["default_binding"] is not None and chosen["kind"] == "skill":
-                raise SubjectError("INVALID_ARGUMENT", "skill 成员不能设置默认工具名")
-            if chosen["default_binding"] is not None:
-                chosen["default_binding"] = text(chosen["default_binding"], 128)
-                ref = ToolRef(item["package"], item["version"], item["member"])
-                if ref in SYSTEM_ENTRIES:
-                    if chosen["default_binding"] != item["member"]:
-                        raise SubjectError("TOOL_UNAVAILABLE", "系统入口按有效授权自动声明")
-                    chosen["default_binding"] = None
-            choices[key] = chosen
-        referenced = [
-            (item["default_binding"], (item["package"], item["version"], item["member"]))
-            for item in choices.values()
-            if item["default_binding"] is not None
-        ]
-        indexed_bindings(tuple((name, ToolRef(*ref)) for name, ref in referenced))
-        return [choices[key] for key in sorted(choices)]
-    except SubjectError:
-        raise
-    except CoreError as exc:
-        raise SubjectError(exc.code, str(exc)) from exc
-    except (TypeError, ValueError) as exc:
-        raise SubjectError("INVALID_ARGUMENT", "能力成员引用无效") from exc
+        key = grant["package"], grant["version"], grant["member"], grant["kind"]
+        available[key] = grant
+    items = available.values() if request is None else tuple(request)
+    choices = {}
+    for raw in items:
+        item = _grant_member(raw)
+        if item is None:
+            raise SubjectError("INVALID_ARGUMENT", "能力成员引用无效")
+        key = item["package"], item["version"], item["member"], item["kind"]
+        if key not in available:
+            raise SubjectError("INVALID_ARGUMENT", "所选能力不属于该模板修订")
+        if key in choices:
+            raise SubjectError("INVALID_ARGUMENT", "能力成员不能重复")
+        choices[key] = dict(available[key])
+    return [choices[key] for key in sorted(choices)]
 
 
 def _view(row: sqlite3.Row) -> dict:
