@@ -1,3 +1,5 @@
+import { agentCreationStyles } from "./agent-creation-styles.ts";
+
 export const styles = `
 .subject-project {
   --project-font-size-body: var(--ghrah-ui-font-size-body, 0.875rem);
@@ -576,92 +578,6 @@ export const styles = `
   background: color-mix(in srgb, var(--project-highlight) 86%, #000);
 }
 .subject-project .project-agent-panel button[type=submit]:disabled { opacity: 0.45; }
-.subject-project .project-agent-create {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--project-space-3) var(--project-space-4);
-  padding: var(--project-space-4);
-  border: var(--project-border-width) solid var(--project-border);
-  border-radius: var(--project-radius-lg);
-  background: var(--project-field);
-}
-.subject-project .project-agent-create > :not(label) { grid-column: 1 / -1; }
-.subject-project .project-agent-create > label { min-inline-size: 0; }
-.subject-project .project-agent-create > label select { inline-size: 100%; }
-.subject-project .project-agent-create form {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
-  gap: var(--project-space-3) var(--project-space-4);
-  inline-size: 100%;
-}
-.subject-project .project-agent-create form > fieldset { grid-column: 1 / -1; }
-.subject-project .project-agent-create form > button[type=submit] {
-  grid-column: 1 / -1;
-  justify-self: end;
-  min-inline-size: 9rem;
-}
-.subject-project .project-agent-create fieldset {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
-  align-items: start;
-  column-gap: var(--project-space-4);
-  min-inline-size: 0;
-  margin: 0;
-  padding: var(--project-space-3);
-  border: var(--project-border-width) solid var(--project-border);
-  border-radius: var(--project-radius-md);
-  background: var(--project-surface);
-}
-.subject-project .project-agent-create legend {
-  padding-inline: 0.375rem;
-  font-size: var(--project-font-size-secondary);
-  font-weight: 700;
-}
-.subject-project .project-agent-create fieldset > p,
-.subject-project .project-agent-create fieldset > span {
-  grid-column: 1 / -1;
-  margin: 0;
-  color: var(--project-muted);
-  font-size: var(--project-font-size-caption);
-}
-.subject-project .project-agent-create fieldset > div {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  min-inline-size: 0;
-  gap: 0.375rem 0.75rem;
-  padding: 0.4375rem 0.5rem;
-  border-block-start: var(--project-border-width) solid var(--project-border);
-}
-.subject-project .project-agent-create fieldset > div > label:first-child {
-  display: flex;
-  flex: 1 1 12rem;
-  align-items: center;
-  gap: 0.5rem;
-  min-inline-size: 0;
-  color: var(--project-text);
-  font-size: var(--project-font-size-secondary);
-  overflow-wrap: anywhere;
-}
-.subject-project .project-agent-create fieldset > div > label + label {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 0.375rem;
-  color: var(--project-muted);
-  font-size: var(--project-font-size-caption);
-  white-space: nowrap;
-}
-.subject-project .project-agent-create fieldset > div > label + label input { inline-size: 9.5rem; }
-.subject-project .project-agent-create fieldset input[type=checkbox] {
-  flex: none;
-  inline-size: 1rem;
-  block-size: 1rem;
-  margin: 0;
-  padding: 0;
-  accent-color: var(--project-highlight);
-}
 .subject-project .project-agent-filters {
   padding: var(--project-space-3) var(--project-space-4);
   border: var(--project-border-width) solid var(--project-border);
@@ -674,10 +590,6 @@ export const styles = `
   border-radius: var(--project-radius-lg);
   text-align: center;
   font-size: var(--project-font-size-secondary);
-}
-@container (max-width: 45rem) {
-  .subject-project .project-agent-create,
-  .subject-project .project-agent-create form { grid-template-columns: minmax(0, 1fr); }
 }
 .subject-project .project-path { max-inline-size: 100%; color: var(--project-muted); }
 .subject-project :where(.project-management-views, .project-create-dialog) .project-error {
@@ -914,4 +826,5 @@ export const styles = `
 .subject-project .project-panel[aria-label="Room 管理"] .room-editor:has(> p) > button:hover:not(:disabled) {
   background: color-mix(in srgb, var(--project-highlight) 10%, transparent);
 }
+${agentCreationStyles}
 `;
