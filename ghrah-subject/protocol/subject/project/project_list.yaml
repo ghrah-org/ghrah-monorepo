@@ -1,0 +1,68 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: project_list
+kind: query
+description: 按稳定游标分页列出项目。
+semantics: 按项目 ID 升序分页，默认隐藏已归档项目。即使不足一页，也要检查 next_cursor。
+preconditions: [首次查询省略 cursor，后续传入上一页的 next_cursor。]
+context: []
+input:
+  additionalProperties: false
+  properties:
+    cursor:
+      anyOf:
+      - {type: string}
+      - {type: 'null'}
+      default: null
+      title: Cursor
+      pattern: ^[0-9a-f]{32}$
+      maxLength: 32
+    limit: {default: 20, title: Limit, type: integer, minimum: 1, maximum: 20}
+    include_archived: {default: false, title: Include Archived, type: boolean}
+  title: project_list
+  type: object
+constraints: [limit 使用整数字面量。每页也受 38000 字节的条目预算限制。, 句柄资源为 /。]
+http:
+- {feature: abilities, route: project-list, resource: /browser, method: POST, path: /api/subject/project/project-list,
+  action: project_list}
+- {feature: project, route: project-list, resource: /browser, method: POST, path: /api/subject/project/project-list,
+  action: project_list}
+example: {limit: 10, include_archived: false}
+output:
+  $defs:
+    ProjectRecord:
+      additionalProperties: false
+      description: 项目基础字段，写入回执和列表条目均使用这一结构。
+      properties:
+        project_id: {maxLength: 32, pattern: '^[0-9a-f]{32}$', title: Project Id, type: string}
+        name: {title: Name, type: string}
+        description: {title: Description, type: string}
+        archived: {title: Archived, type: boolean}
+        revision: {minimum: 0, title: Revision, type: integer}
+        on_restart:
+          enum: [resume, pause, drop]
+          title: On Restart
+          type: string
+      required: [project_id, name, description, archived, revision, on_restart]
+      title: ProjectRecord
+      type: object
+  additionalProperties: false
+  description: 本页项目及下一页游标。游标为 null 表示已经读完。
+  properties:
+    items:
+      items: {$ref: '#/$defs/ProjectRecord'}
+      maxItems: 20
+      title: Items
+      type: array
+    next_cursor:
+      anyOf:
+      - {maxLength: 32, pattern: '^[0-9a-f]{32}$', type: string}
+      - {type: 'null'}
+      title: Next Cursor
+  required: [items, next_cursor]
+  title: ProjectPage
+  type: object
+errors: {INVALID_ARGUMENT: 游标、筛选条件或页长无效。, ACCESS_DENIED: 没有查询权限。, STORAGE_UNAVAILABLE: 存储读取失败。, RECORD_TOO_LARGE: 单条记录超过分页预算。}
+retry: 可使用相同参数重新查询。

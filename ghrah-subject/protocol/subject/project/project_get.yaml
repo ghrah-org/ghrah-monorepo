@@ -1,0 +1,96 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: project_get
+kind: query
+description: 读取项目的业务记录。
+semantics: 已归档项目仍可读取。启用 Agent 管理时，返回值增加管理能力字段。
+preconditions: [从项目列表或创建回执取得项目 ID。]
+context: []
+input:
+  additionalProperties: false
+  properties:
+    project_id: {title: Project Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+  required: [project_id]
+  title: project_get
+  type: object
+constraints: ['使用 /projects/{project_id} 句柄时，路径已提供 ID，正文可以是空对象。']
+http:
+- {feature: abilities, route: project-get, resource: /browser, method: POST, path: /api/subject/project/project-get,
+  action: project_get}
+- {feature: project, route: project-get, resource: /browser, method: POST, path: /api/subject/project/project-get,
+  action: project_get}
+example: {project_id: 0123456789abcdef0123456789abcdef}
+output:
+  $defs:
+    ManagedProject:
+      additionalProperties: false
+      description: 启用 Agent 管理后，详情还包含当前装配和授权决定的能力。
+      properties:
+        project_id: {maxLength: 32, pattern: '^[0-9a-f]{32}$', title: Project Id, type: string}
+        name: {title: Name, type: string}
+        description: {title: Description, type: string}
+        archived: {title: Archived, type: boolean}
+        revision: {minimum: 0, title: Revision, type: integer}
+        on_restart:
+          enum: [resume, pause, drop]
+          title: On Restart
+          type: string
+        agent_management: {const: true, title: Agent Management, type: boolean}
+        agent_usage: {title: Agent Usage, type: boolean}
+        agent_delete: {title: Agent Delete, type: boolean}
+        agent_workspace:
+          anyOf:
+          - enum: [read, write]
+            type: string
+          - {type: 'null'}
+          title: Agent Workspace
+        agent_abilities:
+          anyOf:
+          - enum: [read, write]
+            type: string
+          - {type: 'null'}
+          title: Agent Abilities
+        agent_branch_read: {title: Agent Branch Read, type: boolean}
+        agent_action_chain: {title: Agent Action Chain, type: boolean}
+        agent_context_write: {title: Agent Context Write, type: boolean}
+        agent_branch_fork: {title: Agent Branch Fork, type: boolean}
+        agent_branch_configuration: {title: Agent Branch Configuration, type: boolean}
+        agent_branch_update: {title: Agent Branch Update, type: boolean}
+        agent_branch_compaction_read: {title: Agent Branch Compaction Read, type: boolean}
+        agent_branch_compaction_write: {title: Agent Branch Compaction Write, type: boolean}
+        agent_turn_control: {title: Agent Turn Control, type: boolean}
+        agent_execution_write: {title: Agent Execution Write, type: boolean}
+        room_chat: {title: Room Chat, type: boolean}
+        room_default_branch_write: {title: Room Default Branch Write, type: boolean}
+        room_history_archive: {title: Room History Archive, type: boolean}
+      required: [project_id, name, description, archived, revision, on_restart, agent_management, agent_usage,
+        agent_delete, agent_workspace, agent_abilities, agent_branch_read, agent_action_chain, agent_context_write,
+        agent_branch_fork, agent_branch_configuration, agent_branch_update, agent_branch_compaction_read,
+        agent_branch_compaction_write, agent_turn_control, agent_execution_write, room_chat, room_default_branch_write,
+        room_history_archive]
+      title: ManagedProject
+      type: object
+    ProjectRecord:
+      additionalProperties: false
+      description: 项目基础字段，写入回执和列表条目均使用这一结构。
+      properties:
+        project_id: {maxLength: 32, pattern: '^[0-9a-f]{32}$', title: Project Id, type: string}
+        name: {title: Name, type: string}
+        description: {title: Description, type: string}
+        archived: {title: Archived, type: boolean}
+        revision: {minimum: 0, title: Revision, type: integer}
+        on_restart:
+          enum: [resume, pause, drop]
+          title: On Restart
+          type: string
+      required: [project_id, name, description, archived, revision, on_restart]
+      title: ProjectRecord
+      type: object
+  anyOf:
+  - {$ref: '#/$defs/ProjectRecord'}
+  - {$ref: '#/$defs/ManagedProject'}
+errors: {INVALID_ARGUMENT: 项目 ID 格式错误或与句柄路径冲突。, ACCESS_DENIED: 没有读取权限。, STORAGE_UNAVAILABLE: 存储读取失败。,
+  NOT_FOUND: 找不到项目。}
+retry: 可重新读取，结果反映查询时的状态。

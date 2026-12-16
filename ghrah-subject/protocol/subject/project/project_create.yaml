@@ -1,0 +1,46 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: project_create
+kind: command
+description: 幂等创建项目，重试返回首次提交的记录。
+semantics: 创建未归档的空项目，初始修订为 0，重启策略为 resume。调用主体由 Provider 提供。
+preconditions: [每次新建使用新的 request_id。]
+context: [principal]
+input:
+  additionalProperties: false
+  properties:
+    request_id: {title: Request Id, type: string, pattern: '^[A-Za-z0-9_-]{1,128}(?![\s\S])'}
+    name: {title: Name, type: string, pattern: '^(?![\s\S]*\u0000)[\s\S]*\S', x-utf8MaxBytes: 160}
+    description: {default: '', title: Description, type: string, pattern: '^[^\u0000]*$', x-utf8MaxBytes: 1600}
+  required: [request_id, name]
+  title: project_create
+  type: object
+constraints: [名称与描述先去首尾空白，再按 UTF-8 字节计量。, 句柄资源为 /。]
+http:
+- {feature: abilities, route: project-create, resource: /browser, method: POST, path: /api/subject/project/project-create,
+  action: project_create}
+- {feature: project, route: project-create, resource: /browser, method: POST, path: /api/subject/project/project-create,
+  action: project_create}
+example: {request_id: new-project-1, name: 研究项目}
+output:
+  additionalProperties: false
+  description: 项目基础字段，写入回执和列表条目均使用这一结构。
+  properties:
+    project_id: {maxLength: 32, pattern: '^[0-9a-f]{32}$', title: Project Id, type: string}
+    name: {title: Name, type: string}
+    description: {title: Description, type: string}
+    archived: {title: Archived, type: boolean}
+    revision: {minimum: 0, title: Revision, type: integer}
+    on_restart:
+      enum: [resume, pause, drop]
+      title: On Restart
+      type: string
+  required: [project_id, name, description, archived, revision, on_restart]
+  title: ProjectRecord
+  type: object
+errors: {INVALID_ARGUMENT: 请求号、名称或描述无效。, ACCESS_DENIED: 没有创建权限。, STORAGE_UNAVAILABLE: 存储失败，写入结果可能未知。,
+  IDEMPOTENCY_CONFLICT: 同一主体已将请求号用于不同的规范化输入。}
+idempotency: 同一主体复用相同请求号和规范化输入时，重放首次创建回执。
+retry: 结果未知时复用原请求号和输入。需要当前状态时再调用 project_get。

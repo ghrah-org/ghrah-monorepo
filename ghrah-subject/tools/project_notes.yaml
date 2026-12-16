@@ -1,0 +1,108 @@
+# HTTP 示例使用 /browser 资源。句柄路径相对于调用方获准访问的 project 挂载点。
+actions:
+  project_list:
+    kind: query
+    semantics: 按项目 ID 升序分页，默认隐藏已归档项目。即使不足一页，也要检查 next_cursor。
+    preconditions: [首次查询省略 cursor，后续传入上一页的 next_cursor。]
+    input_constraints:
+      limit: {minimum: 1, maximum: 20}
+      cursor: {pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    constraints: [limit 使用整数字面量。每页也受 38000 字节的条目预算限制。, 句柄资源为 /。]
+    example: {limit: 10, include_archived: false}
+    errors:
+      INVALID_ARGUMENT: 游标、筛选条件或页长无效。
+      ACCESS_DENIED: 没有查询权限。
+      STORAGE_UNAVAILABLE: 存储读取失败。
+      RECORD_TOO_LARGE: 单条记录超过分页预算。
+    retry: 可使用相同参数重新查询。
+  project_get:
+    kind: query
+    semantics: 已归档项目仍可读取。启用 Agent 管理时，返回值增加管理能力字段。
+    preconditions: [从项目列表或创建回执取得项目 ID。]
+    input_constraints:
+      project_id: {pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    constraints:
+      - 使用 /projects/{project_id} 句柄时，路径已提供 ID，正文可以是空对象。
+    example: {project_id: "0123456789abcdef0123456789abcdef"}
+    errors:
+      INVALID_ARGUMENT: 项目 ID 格式错误或与句柄路径冲突。
+      ACCESS_DENIED: 没有读取权限。
+      STORAGE_UNAVAILABLE: 存储读取失败。
+      NOT_FOUND: 找不到项目。
+    retry: 可重新读取，结果反映查询时的状态。
+  project_create:
+    kind: command
+    semantics: 创建未归档的空项目，初始修订为 0，重启策略为 resume。调用主体由 Provider 提供。
+    preconditions: [每次新建使用新的 request_id。]
+    input_constraints:
+      request_id: {pattern: '^[A-Za-z0-9_-]{1,128}(?![\s\S])'}
+      name: {pattern: '^(?![\s\S]*\u0000)[\s\S]*\S', x-utf8MaxBytes: 160}
+      description: {pattern: '^[^\u0000]*$', x-utf8MaxBytes: 1600}
+    constraints: [名称与描述先去首尾空白，再按 UTF-8 字节计量。, 句柄资源为 /。]
+    example: {request_id: "new-project-1", name: "研究项目"}
+    errors:
+      INVALID_ARGUMENT: 请求号、名称或描述无效。
+      ACCESS_DENIED: 没有创建权限。
+      STORAGE_UNAVAILABLE: 存储失败，写入结果可能未知。
+      IDEMPOTENCY_CONFLICT: 同一主体已将请求号用于不同的规范化输入。
+    idempotency: 同一主体复用相同请求号和规范化输入时，重放首次创建回执。
+    retry: 结果未知时复用原请求号和输入。需要当前状态时再调用 project_get。
+  project_update:
+    kind: command
+    semantics: 内容和重启策略未变时不增加修订。省略 on_restart 或传入 null 都保留原值。
+    preconditions: [项目未归档，先取得最新修订。]
+    input_constraints:
+      project_id: {pattern: '^[0-9a-f]{32}$', maxLength: 32}
+      expected_revision: {minimum: 0}
+      name: {pattern: '^(?![\s\S]*\u0000)[\s\S]*\S', x-utf8MaxBytes: 160}
+      description: {pattern: '^[^\u0000]*$', x-utf8MaxBytes: 1600}
+      on_restart: {enum: [resume, pause, drop, null]}
+    constraints:
+      - 名称和描述先去首尾空白，再按 UTF-8 字节计量。修订号使用整数字面量。
+      - 使用 /projects/{project_id} 句柄时，正文可以省略 project_id。
+    example: {project_id: "0123456789abcdef0123456789abcdef", expected_revision: 0, name: "研究项目", description: "本地", on_restart: pause}
+    errors:
+      INVALID_ARGUMENT: 参数无效或与句柄路径冲突。
+      ACCESS_DENIED: 没有编辑权限。
+      STORAGE_UNAVAILABLE: 存储失败，写入结果可能未知。
+      NOT_FOUND: 找不到项目。
+      REVISION_CONFLICT: 项目修订已变化。
+      PROJECT_ARCHIVED: 项目已归档，须先恢复。
+    idempotency: 发生变更后修订加一，以旧修订重发会发生冲突。
+    retry: 先读取当前内容和修订，再决定是否提交。
+  project_archive:
+    kind: command
+    semantics: 保留子资源，归档后禁止编辑项目和新增子资源。
+    preconditions: [先取得当前修订。]
+    input_constraints:
+      project_id: {pattern: '^[0-9a-f]{32}$', maxLength: 32}
+      expected_revision: {minimum: 0}
+    constraints:
+      - 修订号使用整数字面量。使用 /projects/{project_id} 句柄时，正文可以省略 project_id。
+    example: {project_id: "0123456789abcdef0123456789abcdef", expected_revision: 1}
+    errors:
+      INVALID_ARGUMENT: 参数无效或与句柄路径冲突。
+      ACCESS_DENIED: 没有归档权限。
+      STORAGE_UNAVAILABLE: 存储失败，写入结果可能未知。
+      NOT_FOUND: 找不到项目。
+      REVISION_CONFLICT: 项目修订已变化。
+    idempotency: 仍会检查修订。修订相符且已经归档时不增加修订。
+    retry: 先读取归档状态和修订，再决定是否提交。
+  project_restore:
+    kind: command
+    semantics: 恢复原项目，保留子资源各自的状态。
+    preconditions: [先取得当前修订。]
+    input_constraints:
+      project_id: {pattern: '^[0-9a-f]{32}$', maxLength: 32}
+      expected_revision: {minimum: 0}
+    constraints:
+      - 修订号使用整数字面量。使用 /projects/{project_id} 句柄时，正文可以省略 project_id。
+    example: {project_id: "0123456789abcdef0123456789abcdef", expected_revision: 2}
+    errors:
+      INVALID_ARGUMENT: 参数无效或与句柄路径冲突。
+      ACCESS_DENIED: 没有恢复权限。
+      STORAGE_UNAVAILABLE: 存储失败，写入结果可能未知。
+      NOT_FOUND: 找不到项目。
+      REVISION_CONFLICT: 项目修订已变化。
+    idempotency: 仍会检查修订。修订相符且已经恢复时不增加修订。
+    retry: 先读取归档状态和修订，再决定是否提交。
