@@ -8,6 +8,7 @@ from ghrah.ability.access import AbilityAccess
 from ghrah.ability.binding_policy import indexed_bindings
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolRef
+from ghrah.ability.system_entries import SYSTEM_ENTRIES
 from ghrah.errors import CoreError
 
 
@@ -28,7 +29,7 @@ class CreationPolicy:
 
     @classmethod
     def parse(cls, entries: list) -> CreationPolicy:
-        """校验成员引用结构和每个默认工具别名的唯一性。"""
+        """校验成员引用和默认别名；系统入口的规范同名别名转为自动声明。"""
         if not isinstance(entries, list) or len(entries) > 300:
             raise CoreError("INVALID_ARGUMENT", "能力快照无效")
         members = {}
@@ -48,7 +49,12 @@ class CreationPolicy:
                 raise CoreError("INVALID_ARGUMENT", "能力成员引用重复")
             if kind == "mcp":
                 kind = "operation"
-            members[ref] = MemberSelection(ref, kind, item.get("default_binding"))
+            binding = item.get("default_binding")
+            if ref in SYSTEM_ENTRIES:
+                if binding not in (None, ref.member):
+                    raise CoreError("TOOL_UNAVAILABLE", "系统入口按有效授权自动声明")
+                binding = None
+            members[ref] = MemberSelection(ref, kind, binding)
         ordered = tuple(
             sorted(
                 members.values(),

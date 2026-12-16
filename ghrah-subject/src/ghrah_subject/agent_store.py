@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from ghrah.ability.binding_policy import indexed_bindings
 from ghrah.ability.records import ToolRef
+from ghrah.ability.system_entries import SYSTEM_ENTRIES
 from ghrah.errors import CoreError
 
 from .projects import require_project
@@ -99,6 +100,11 @@ def _selected_members(template: list, request: Sequence[dict] | None) -> list[di
                 raise SubjectError("INVALID_ARGUMENT", "skill 成员不能设置默认工具名")
             if chosen["default_binding"] is not None:
                 chosen["default_binding"] = text(chosen["default_binding"], 128)
+                ref = ToolRef(item["package"], item["version"], item["member"])
+                if ref in SYSTEM_ENTRIES:
+                    if chosen["default_binding"] != item["member"]:
+                        raise SubjectError("TOOL_UNAVAILABLE", "系统入口按有效授权自动声明")
+                    chosen["default_binding"] = None
             choices[key] = chosen
         referenced = [
             (item["default_binding"], (item["package"], item["version"], item["member"]))
