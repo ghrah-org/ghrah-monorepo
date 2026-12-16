@@ -3,7 +3,7 @@ import type { PropType } from "vue";
 import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import TemplateAbilities from "./template-abilities.ts";
 import type { Template, TemplateContent, TemplateMember, TemplatePackageOptions } from "./template-client.ts";
-import { errorMessage, templatesApi } from "./template-client.ts";
+import { distinctMembers, errorMessage, templatesApi } from "./template-client.ts";
 
 const manual = "manual";
 const catalogPrefix = "endpoint:";
@@ -128,7 +128,7 @@ export default defineComponent({
     }
 
     function setMembers(members: TemplateMember[]) {
-      form.available_members = members.slice();
+      form.available_members = distinctMembers(members);
     }
 
     onMounted(() => {
@@ -158,7 +158,7 @@ export default defineComponent({
         tags: form.tags.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean),
         endpoint_name: form.endpoint_name || null, system_prompt: form.system_prompt,
         max_iterations: Number(form.max_iterations), communication_timeout: Number(form.communication_timeout),
-        available_members: form.available_members,
+        available_members: distinctMembers(form.available_members),
         model_overrides: form.model_overrides as ObserverJson | null, window: form.window as ObserverJson | null,
         overrides: form.overrides as ObserverJson | null,
       };

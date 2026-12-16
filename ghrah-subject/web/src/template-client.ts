@@ -76,6 +76,26 @@ export function packageName(item: Pick<TemplateMember, "namespace" | "name">) {
   return item.namespace + "." + item.name;
 }
 
+/** 按成员全名去重；模板成员身份不随目录里的重复记录或展示来源变化。 */
+export function distinctOptionMembers(items: OptionMember[]): OptionMember[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    if (seen.has(item.member)) return false;
+    seen.add(item.member);
+    return true;
+  });
+}
+
+/** 保存快照前按成员全名去重，同一成员只保留首次出现的选择。 */
+export function distinctMembers(items: TemplateMember[]): TemplateMember[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    if (seen.has(item.member)) return false;
+    seen.add(item.member);
+    return true;
+  });
+}
+
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError("模板响应不是对象");
   return value as Record<string, unknown>;

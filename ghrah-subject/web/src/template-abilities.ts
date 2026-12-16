@@ -1,7 +1,7 @@
 import type { PropType } from "vue";
 import { computed, defineComponent, h, reactive, ref } from "vue";
 import type { OptionMember, OptionVersion, TemplateMember, TemplatePackageOptions } from "./template-client.ts";
-import { memberKey, packageName } from "./template-client.ts";
+import { distinctOptionMembers, memberKey, packageName } from "./template-client.ts";
 
 interface PendingSwitch {
   pkg: TemplatePackageOptions;
@@ -65,7 +65,7 @@ export default defineComponent({
     });
 
     function memberList(version: OptionVersion): OptionMember[] {
-      return [...version.operations, ...version.skills];
+      return distinctOptionMembers([...version.operations, ...version.skills]);
     }
     function toMember(pkg: TemplatePackageOptions, version: OptionVersion, row: OptionMember): TemplateMember {
       return {
@@ -195,10 +195,18 @@ export default defineComponent({
       const isOpen = expanded.value.has(pkg.full_name);
       const state = wholeState(pkg, version);
       const historical = isHistorical(pkg);
+      const listed = new Set<string>();
       const rows: Array<{ title: string; kind: string; items: OptionMember[] }> = [
         { title: "工具", kind: "operation", items: version.operations },
         { title: "技能", kind: "skill", items: version.skills },
-      ];
+      ].map((row) => ({
+        ...row,
+        items: row.items.filter((item) => {
+          if (listed.has(item.member)) return false;
+          listed.add(item.member);
+          return true;
+        }),
+      }));
       const versionLabel = (row: OptionVersion) => row.key === "builtin" ? "发行版内置 · 不记录版本"
         : row.label + (row.is_latest ? " · 最新" : " · 历史版本") + (row.selectable ? "" : " · 不可用");
       return h("article", { key: pkg.full_name, class: ["template-package-card", { "is-open": isOpen, "is-unavailable": historical || !version.selectable }] }, [

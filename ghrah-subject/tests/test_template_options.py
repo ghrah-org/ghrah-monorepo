@@ -186,6 +186,46 @@ def test_projects_kernel_external_mcp_and_unavailable_versions():
     assert stable["recorded_version"] == "1.0.0"
 
 
+def test_projects_member_identity_once_when_core_lists_duplicate_records():
+    groups = [
+        {
+            "namespace": "ghrah",
+            "name": "core",
+            "full_name": "ghrah.core",
+            "title": "核心",
+            "ability_type": "kernel",
+            "versions": [
+                {"version": "0.1.0", "origin": "builtin", "problem": None, "is_latest": True},
+            ],
+        },
+        {
+            "namespace": "demo",
+            "name": "report",
+            "full_name": "demo.report",
+            "title": "报告",
+            "ability_type": "external",
+            "versions": [
+                {"version": "1.0.0", "origin": "external", "problem": None, "is_latest": True},
+            ],
+        },
+    ]
+    entries = [
+        _entry("ghrah.core", "0.1.0", "end_task", "operation"),
+        _entry("ghrah.core", "0.1.0", "describe_tool", "operation"),
+        _entry("ghrah.core", "0.1.0", "describe_tool", "operation"),
+        _entry("ghrah.core", "0.1.0", "load_skill", "operation"),
+        _entry("ghrah.core", "0.1.0", "load_skill", "operation"),
+        _entry("demo.report", "1.0.0", "fetch", "operation", "external"),
+        _entry("demo.report", "1.0.0", "fetch", "operation", "external"),
+    ]
+    caller = FakeCaller(groups, entries)
+    result = asyncio.run(read_member_options(caller, "/core/abilities", CONTEXT, {})).value
+    kernel, report = result["items"]
+    operations = kernel["versions"][0]["operations"]
+    assert [row["key"] for row in operations] == ["describe_tool", "end_task", "load_skill"]
+    assert [row["member"] for row in report["versions"][0]["operations"]] == ["demo.report.fetch"]
+
+
 def test_member_options_paginate_by_package_and_resume_after_cursor():
     groups = [
         {

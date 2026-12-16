@@ -45,6 +45,7 @@ async def _read(
 def _candidates(entries: list[Any]) -> dict[tuple[str, str], list[dict[str, Any]]]:
     """把 Core 的候选成员投影成展示对象，并按所属包和版本索引。"""
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    seen: dict[tuple[str, str], set[str]] = {}
     for entry in entries:
         if not (
             isinstance(entry, dict)
@@ -57,7 +58,14 @@ def _candidates(entries: list[Any]) -> dict[tuple[str, str], list[dict[str, Any]
             raise _unavailable("Core 能力成员格式无效")
         full = entry["package"] + "." + entry["member"]
         member_type = "mcp" if entry.get("member_source") == "mcp" else entry["kind"]
-        grouped.setdefault((entry["package"], entry["version"]), []).append(
+        group_key = (entry["package"], entry["version"])
+        bucket = grouped.setdefault(group_key, [])
+        # Core 可能从多个运行态来源报告同一成员；目录记录不是模板成员，身份以全名为准。
+        names = seen.setdefault(group_key, set())
+        if full in names:
+            continue
+        names.add(full)
+        bucket.append(
             {
                 "key": entry["member"],
                 "member": full,
@@ -91,8 +99,10 @@ def _versions(
                 healthy = True
             elif isinstance(raw.get("problem"), str):
                 problems.append(raw["problem"])
-        entries = [item for item in entries if item["member"].startswith(full_name + ".")]
-        entries.sort(key=lambda item: (item["type"], item["key"]))
+        kernel_members = {
+            item["member"]: item for item in entries if item["member"].startswith(full_name + ".")
+        }
+        entries = sorted(kernel_members.values(), key=lambda item: (item["type"], item["key"]))
         if not entries:
             problem: str | None = "没有可申请的成员"
         elif not healthy:
