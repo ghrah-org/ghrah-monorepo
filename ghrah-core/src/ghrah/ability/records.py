@@ -38,6 +38,18 @@ def encode_tool_json(value: JsonValue) -> str:
     return encoded
 
 
+def runtime_member_name(package: str, member: str) -> str:
+    """把目录中按包限定的成员全名还原为运行时局部键。"""
+    prefix = f"{package}."
+    return member[len(prefix) :] if member.startswith(prefix) else member
+
+
+def qualified_member_name(package: str, member: str) -> str:
+    """生成目录和实例快照使用的按包限定成员全名。"""
+    prefix = f"{package}."
+    return member if member.startswith(prefix) else prefix + member
+
+
 def _check_package(package: str, version: str) -> None:
     identifier(package, "能力包标识")
     if not isinstance(version, str) or not re.fullmatch(r"[A-Za-z0-9_.+-]{1,128}", version):

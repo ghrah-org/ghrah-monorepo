@@ -1,0 +1,60 @@
+import json
+from contextlib import closing
+
+from ghrah.ability.builtin.core_tools import core_tools
+from ghrah.ability.package.library import AbilityLibrary
+from ghrah.agents.management import AgentManagement
+from ghrah.core import open_core
+from ghrah_core.ability_management.ability_api import AbilityApi
+
+
+def test_instance_member_pool_uses_catalog_names_and_runtime_refs(tmp_path):
+    request = {
+        "name": "成员池助手",
+        "request_id": "3" * 32,
+        "abilities": [
+            {
+                "package": "ghrah.core",
+                "version": "0.1.0",
+                "member": "branch_info",
+                "kind": "operation",
+            }
+        ],
+    }
+    with (
+        open_core(tmp_path / "core.db") as core,
+        closing(AbilityLibrary(core, None, core_tools)) as library,
+    ):
+        receipt, _ = AgentManagement(core, library).create("host", **request)
+        agent_id = receipt["agent_id"]
+        api = AbilityApi(core, library)
+        listed = api.list_instance_members(agent_id=agent_id)
+        assert listed.value["items"]
+        item = listed.value["items"][0]
+        assert item["ref"] == {
+            "package": "ghrah.core",
+            "version": "0.1.0",
+            "member": "ghrah.core.branch_info",
+        }
+        assert item["bind"] is True
+        assert item["available"] is True
+        assert "0.1.0" in item["versions"]
+        stored = json.loads(
+            core.agents._db.execute(
+                "SELECT members FROM agent_instances WHERE agent_id = ?", (agent_id,)
+            ).fetchone()[0]
+        )
+        assert stored[0]["member"] == "ghrah.core.branch_info"
+
+        api.set_member_bound(agent_id=agent_id, ref=item["ref"], bind=False)
+        unbound = api.list_instance_members(agent_id=agent_id).value["items"][0]
+        assert unbound["ref"] == item["ref"]
+        assert unbound["bind"] is False
+        assert core.abilities.binding_snapshot(agent_id)["bindings"] == []
+
+        api.set_member_bound(agent_id=agent_id, ref=item["ref"], bind=True)
+        rebound = api.list_instance_members(agent_id=agent_id).value["items"][0]
+        assert rebound["bind"] is True
+        assert [row["name"] for row in core.abilities.binding_snapshot(agent_id)["bindings"]] == [
+            "branch_info"
+        ]

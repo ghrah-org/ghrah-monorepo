@@ -6,7 +6,7 @@ import sqlite3
 from collections.abc import Callable
 
 from ghrah.ability.binding_policy import validate_alias
-from ghrah.ability.records import ToolRef
+from ghrah.ability.records import ToolRef, runtime_member_name
 from ghrah.ability.system_entries import SYSTEM_ENTRIES
 from ghrah.errors import CoreError
 
@@ -23,7 +23,7 @@ def reconcile_instance_bindings(
         if member.get("type") == "skill" or not member.get("axes", {}).get("bind"):
             continue
         full = f"{member['namespace']}.{member['name']}"
-        ref = ToolRef(full, member["version"], member["member"])
+        ref = ToolRef(full, member["version"], runtime_member_name(full, member["member"]))
         system = any(entry == ref for entry in SYSTEM_ENTRIES)
         bound[(full, ref.member)] = (ref, not system and ref.member != "conversation")
     existing = {

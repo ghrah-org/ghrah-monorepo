@@ -5,7 +5,12 @@ from dataclasses import asdict
 from inspect import signature
 
 from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import MAX_MODEL_TOOLS, ToolRef
+from ghrah.ability.records import (
+    MAX_MODEL_TOOLS,
+    ToolRef,
+    qualified_member_name,
+    runtime_member_name,
+)
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah.validation import identifier
@@ -185,11 +190,18 @@ class AbilityApi:
         members = []
         for stored in raw:
             package = f"{stored['namespace']}.{stored['name']}"
-            versions = self._library.member_versions(package, stored["member"])
-            version = stored.get("version") or grants.get((package, stored["member"]))
+            member = qualified_member_name(package, stored["member"])
+            local = runtime_member_name(package, member)
+            versions = self._library.member_versions(package, local)
+            version = stored.get("version") or grants.get((package, local))
             if not version and versions:
                 version = versions[0]
-            entry = {**stored, "version": version or "", "data": dict(stored.get("data", {}))}
+            entry = {
+                **stored,
+                "member": member,
+                "version": version or "",
+                "data": dict(stored.get("data", {})),
+            }
             entry["_versions"] = versions
             members.append(entry)
         return members
@@ -200,7 +212,8 @@ class AbilityApi:
         items = []
         for stored in self._instance_members(agent_id):
             package = f"{stored['namespace']}.{stored['name']}"
-            ref = ToolRef(package, stored["version"], stored["member"])
+            local = runtime_member_name(package, stored["member"])
+            ref = ToolRef(package, stored["version"], local)
             state = self._library.state(ref) if ref.version else None
             try:
                 definition = self._library.member(ref)
@@ -211,7 +224,7 @@ class AbilityApi:
             versions = stored.pop("_versions")
             items.append(
                 {
-                    "ref": asdict(ref),
+                    "ref": {**asdict(ref), "member": stored["member"]},
                     "description": (
                         definition.get("description", "")
                         if definition is not None
@@ -252,17 +265,21 @@ class AbilityApi:
                 or type(item["bind"]) is not bool
             ):
                 raise CoreError("INVALID_ARGUMENT", "实例成员项无效")
-            ref = _ref(item["ref"])
+            requested = _ref(item["ref"])
+            package = requested.package
+            ref = ToolRef(
+                package, requested.version, runtime_member_name(package, requested.member)
+            )
             visible, bind = item["visible"], item["bind"]
             if bind and not visible:
                 raise CoreError("INVALID_ARGUMENT", "已绑定成员必须可见")
-            key = (ref.package, ref.member)
+            key = (package, qualified_member_name(package, requested.member))
             if key in seen:
                 raise CoreError("INVALID_ARGUMENT", "同一成员只能选择一个版本")
             seen.add(key)
             old = previous.get(key)
             old_ref = (
-                ToolRef(ref.package, old["version"], old["member"])
+                ToolRef(package, old["version"], runtime_member_name(package, old["member"]))
                 if old is not None and old["version"]
                 else None
             )
@@ -287,25 +304,31 @@ class AbilityApi:
         desired.sort(
             key=lambda item: (item["namespace"], item["name"], item["version"], item["member"])
         )
-        bound = [
-            ToolRef(f"{item['namespace']}.{item['name']}", item["version"], item["member"])
-            for item in desired
-            if item["axes"]["bind"]
-        ]
+        bound = []
+        for item in desired:
+            if not item["axes"]["bind"]:
+                continue
+            package = f"{item['namespace']}.{item['name']}"
+            bound.append(
+                ToolRef(package, item["version"], runtime_member_name(package, item["member"]))
+            )
         changed = self._core.abilities.replace_instance_members(agent_id, desired, bound)
         return _result({"changed": changed}, changed)
 
     def set_member_bound(self, *, agent_id: str, ref: dict, bind: bool) -> ProviderResult:
         """按实例成员池语义切换单个成员的绑定即授权状态。"""
         identifier(agent_id, "Agent 标识")
-        tool = _ref(ref)
+        requested = _ref(ref)
+        package = requested.package
+        tool = ToolRef(package, requested.version, runtime_member_name(package, requested.member))
         entries = self._instance_members(agent_id)
         members, found = [], False
         for entry in entries:
             entry.pop("_versions", None)
             package = f"{entry['namespace']}.{entry['name']}"
-            current = ToolRef(package, entry["version"], entry["member"])
-            if (package, entry["member"]) == (tool.package, tool.member):
+            local = runtime_member_name(package, entry["member"])
+            current = ToolRef(package, entry["version"], local)
+            if (package, local) == (tool.package, tool.member):
                 if bind and current != tool:
                     raise CoreError("ABILITY_VERSION_MISMATCH", "请先切换该成员的版本")
                 found = True
@@ -314,7 +337,7 @@ class AbilityApi:
                 desired_bind = bool((entry.get("axes") or {}).get("bind"))
             members.append(
                 {
-                    "ref": asdict(current),
+                    "ref": {**asdict(current), "member": entry["member"]},
                     "visible": bool((entry.get("axes") or {}).get("visible", True)),
                     "bind": desired_bind,
                 }
@@ -322,7 +345,11 @@ class AbilityApi:
         if not found:
             if not bind:
                 return _result({"allowed": False, "changed": False})
-            members.append({"ref": asdict(tool), "visible": True, "bind": True})
+            public_ref = {
+                **asdict(requested),
+                "member": qualified_member_name(package, requested.member),
+            }
+            members.append({"ref": public_ref, "visible": True, "bind": True})
         return self.update_members(agent_id=agent_id, members=members)
 
     def grant(self, *, agent_id: str, ref: dict) -> ProviderResult:
