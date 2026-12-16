@@ -1,5 +1,7 @@
 import asyncio
 import json
+import sys
+from pathlib import Path
 
 import pytest
 from aiohttp import web
@@ -37,23 +39,39 @@ CREATE = {
 }
 
 
-def _distribution(tmp_path, url):
+def _distribution(
+    tmp_path,
+    url,
+    *,
+    operator_extra=(),
+    responder_actions=None,
+    core_settings="",
+    managed_reader=False,
+):
     callers = tmp_path / "callers.toml"
+    operator = "managed_reader_fixture" if managed_reader else "core_executor_fixture"
     callers.write_text(
         'schema = 1\nid = "callers"\nversion = "0.1.0"\n[build]\n'
         + "".join(
             f"""
 [providers.{name}]
-module = "core_executor_fixture"
+module = "{module}"
 provider = "{name}"
 kind = "operator"
 [providers.{name}.schemes.echo]
 contract = "ghrah.test.echo/v1"
 actions = ["execute"]
 """
-            for name in ("operator", "responder")
+            for name, module in (("operator", operator), ("responder", "core_executor_fixture"))
         )
     )
+    if managed_reader:
+        with callers.open("a") as config:
+            config.write("""
+[providers.operator.schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["publish"]
+""")
     components = [
         str(ROOT / entry)
         for entry in ("ghrah-kernel/component.toml", "ghrah-core/core-management.toml")
@@ -61,12 +79,15 @@ actions = ["execute"]
     grants = [
         *ACTIONS,
         *MESSAGE_ACTIONS,
+        *operator_extra,
         "room_message_append",
         "message_commit_managed",
         "ability_grant",
         "ability_bind",
         "admit",
     ]
+    if responder_actions is None:
+        responder_actions = [*ACTIONS, *MESSAGE_ACTIONS]
     manifest = tmp_path / "agents.toml"
     manifest.write_text(f"""
 schema = 1
@@ -79,6 +100,7 @@ core-abilities = ["names"]
 data_dir = {json.dumps(str(tmp_path / "core"))}
 model_url = {json.dumps(url)}
 model_name = "demo"
+{core_settings}
 [[access]]
 subject = "operator"
 resource = "core-abilities"
@@ -86,7 +108,7 @@ actions = {json.dumps(grants)}
 [[access]]
 subject = "responder"
 resource = "core-abilities"
-actions = {json.dumps([*ACTIONS, *MESSAGE_ACTIONS])}
+actions = {json.dumps(responder_actions)}
 """)
     return load_manifest(manifest)
 
@@ -164,6 +186,20 @@ async def test_generic_management_without_project_or_subject(tmp_path):
             assert state["configuration"]["system_prompt"] == prompt
         assert state["configuration"]["max_iterations"] == 7
         assert state["configuration"]["communication_timeout"] == 13
+        address = target | {"branch_id": branch["branch_id"]}
+        await _reject(peer, other, "agent_branch_configuration", address, "AGENT_NOT_FOUND")
+        await _reject(
+            caller,
+            handle,
+            "agent_branch_configure",
+            address
+            | {
+                "expected_head": state["head_node_id"],
+                "request_id": "policy",
+                "configuration": state["configuration"] | {"tool_mode": "text_only"},
+            },
+            "ACCESS_DENIED",
+        )
         assert await caller.call(handle, "agent_stop", run) == run
         assert await caller.call(handle, "agent_stop", run) == run
         await _reject(caller, handle, "agent_start", start, "STALE_AGENT_RUN")
@@ -227,6 +263,22 @@ async def test_turn_controls_are_owned_agent_actions_without_subject(tmp_path):
             first = await current()
             assert first["state"] == "processing" and not first["changed"]
             assert "room_id" not in first and "project_id" not in first
+            current_config = await caller.call(handle, "agent_branch_configuration", branch)
+            await caller.call(
+                handle,
+                "agent_branch_configure",
+                branch
+                | {
+                    "request_id": "pending",
+                    "expected_head": current_config["head_node_id"],
+                    "configuration": current_config["configuration"]
+                    | {"system_prompt": "下次生效"},
+                },
+            )
+            pending = await caller.call(handle, "agent_branch_configuration", branch)
+            assert pending["configuration"] == current_config["configuration"]
+            assert pending["pending_configuration"]["system_prompt"] == "下次生效"
+            assert pending["pending_tools"] == current_config["tools"]
 
             def target(turn, key):
                 fields = ("turn_id", "delivery_id", "generation", "instance_id")
@@ -344,6 +396,19 @@ async def test_managed_core_consumes_pending_turn_after_restart_without_subject(
                     await asyncio.sleep(0.01)
             assert receipt["deliveries"][0]["turn_id"] is None and turn["turn_id"]
             assert turn["delivery_id"] == receipt["deliveries"][0]["delivery_id"]
+            by_turn = {"turn_id": turn["turn_id"]}
+            assert await caller.call(messages, "message_get", by_turn) == response
+            for bad in (
+                {"turn_id": ""},
+                {"turn_id": 1},
+                by_turn | query,
+                by_turn | {"delivery_id": turn["delivery_id"]},
+                by_turn | {"principal": "operator"},
+            ):
+                await _reject(caller, messages, "message_get", bad, "INVALID_ARGUMENT")
+            peer = await connect("responder", "peer")
+            other = await peer.open(MESSAGES)
+            await _reject(peer, other, "message_get", by_turn, "MESSAGE_NOT_FOUND")
             history = await caller.call(handle, "agent_history_events", {"agent_id": agent})
             fixed = branch | {"through": history["through"]}
 
@@ -387,6 +452,18 @@ async def test_managed_core_consumes_pending_turn_after_restart_without_subject(
     with open_core(database) as core:
         assert core.messages.turn(agent, turn["turn_id"]).reply.text == "已完成"
         assert core.agents.get(agent).instance_id is None
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="共享结果依赖 Linux memfd")
+async def test_large_branch_tools_and_message_receipt(tmp_path, monkeypatch):
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING_LEGACY", "0")
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parent))
+    dist = _distribution(tmp_path, "http://127.0.0.1:1/unused", managed_reader=True)
+    async with _core_host(dist) as (manager, _):
+        # 只有受管进程可以协商共享结果。读取和完整性断言在 publish 中执行。
+        await manager.start("operator")
+        assert manager.runtime_status()["operator"]["phase"] == "ready"
 
 
 async def test_external_message_batch_is_atomic_and_scoped_to_caller(tmp_path):

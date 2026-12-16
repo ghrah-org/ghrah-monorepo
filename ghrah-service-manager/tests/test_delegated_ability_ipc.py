@@ -11,28 +11,25 @@ from aiohttp import web
 from fixture_manifest import load_manifest
 from ghrah_kernel.client import RemoteError
 from metrics_host_fixture import CONTRACT, REF
-from test_core_runtime import ROOT, _core_host, _operator_calls
+from test_core_runtime import ROOT, _core_host, _operator_calls, _send_turn
 
 
-def _distribution(tmp_path, url, *, project=False):
-    core = "core-abilities" if project else "core-runtime"
-    component_name = "core-management.toml" if project else "component.toml"
-    actions = ["catalog_member", "catalog_reload"]
-    if project:
-        actions.extend(
-            [
-                "agent_create",
-                "agent_get",
-                "agent_start",
-                "message_send",
-                "message_get",
-                "ability_grant",
-                "ability_bind",
-                "ability_inspect",
-            ]
-        )
-    else:
-        actions.extend(["open_branch", "grant_tool", "bind_tool", "run_turn"])
+def _distribution(tmp_path, url):
+    actions = [
+        "catalog_member",
+        "catalog_reload",
+        "agent_create",
+        "agent_get",
+        "agent_start",
+        "agent_branch_create",
+        "agent_branch_configuration",
+        "message_send",
+        "message_get",
+        "ability_grant",
+        "ability_bind",
+        "ability_revoke",
+        "ability_inspect",
+    ]
     component = tmp_path / "metrics.toml"
     component.write_text(f"""
 schema = 1
@@ -65,38 +62,38 @@ actions = ["execute"]
 """)
     components = [
         str(ROOT / "ghrah-kernel/component.toml"),
-        str(ROOT / "ghrah-core" / component_name),
+        str(ROOT / "ghrah-core/core-management.toml"),
         str(component),
     ]
     manifest = tmp_path / "distribution.toml"
     manifest.write_text(f"""
 schema = 1
 version = "test-delegation"
-services = ["names", "{core}"]
+services = ["names", "core-abilities"]
 components = {json.dumps(components)}
 [ready_dependencies]
-{core} = ["names"]
-[settings.{core}]
+core-abilities = ["names"]
+[settings.core-abilities]
 data_dir = {json.dumps(str(tmp_path / "core"))}
 model_url = {json.dumps(url)}
 model_name = "test-model"
-[settings.{core}.executors.metrics]
+[settings.core-abilities.executors.metrics]
 path = "/scheme/lab/metrics"
 contract = "{CONTRACT}"
 delegation = {{ namespaces = ["lab"] }}
 [settings.metrics]
-executor_target = "{core}"
+executor_target = "core-abilities"
 [[access]]
 subject = "metrics"
-resource = "{core}"
+resource = "core-abilities"
 actions = ["declare_ability", "register_executor"]
 [[access]]
-subject = "{core}"
+subject = "core-abilities"
 resource = "metrics"
 actions = ["execute"]
 [[access]]
 subject = "operator"
-resource = "{core}"
+resource = "core-abilities"
 actions = {json.dumps(actions)}
 """)
     return load_manifest(manifest)
@@ -114,8 +111,7 @@ async def _published(manager):
 
 @pytest.fixture(autouse=True)
 def _module_path(monkeypatch):
-    paths = [str(Path(__file__).parent), *[str(path) for path in ROOT.glob("ghrah-*/src")]]
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(paths))
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parent))
 
 
 @pytest.fixture
@@ -155,7 +151,7 @@ async def model_server():
 
 async def test_project_core_admits_external_service(tmp_path, model_server):
     url, results = model_server
-    distribution = _distribution(tmp_path, url, project=True)
+    distribution = _distribution(tmp_path, url)
     async with _core_host(distribution) as (manager, connect):
         operator = await connect("operator", "peer")
         handle = await operator.open("/scheme/ability/default")
@@ -200,12 +196,23 @@ async def test_project_core_admits_external_service(tmp_path, model_server):
         assert not result["allowed"] and not result["bindings"]
         await operator.call(handle, "ability_grant", entry)
         await operator.call(handle, "ability_bind", {**entry, "name": "measure"})
+        branch = {**agent, "branch_id": state["default_branch_id"]}
+
+        async def configuration():
+            return await operator.call(agents, "agent_branch_configuration", branch)
+
+        initial = await configuration()
+        assert initial["last_claim"] is None
+        assert initial["tool_resolution"]["source"] == "agent_default"
+        (tool,) = initial["tools"]
+        assert tool["name"] == "measure" and tool["declared"] and tool["executor_registered"]
+        assert any(row["ref"] == entry["ref"] for row in initial["tool_candidates"])
         sent = await operator.call(
             messages,
             "message_send",
             {
                 "client_request_id": "request",
-                "targets": [{**agent, "branch_id": state["default_branch_id"]}],
+                "targets": [branch],
                 "blocks": [{"type": "text", "text": "running"}],
             },
         )
@@ -220,6 +227,23 @@ async def test_project_core_admits_external_service(tmp_path, model_server):
                 await asyncio.sleep(0.02)
         assert turn["state"] == "completed", turn
         assert results["running"] == {"length": 7, "pid": service["pid"]}
+        claim = (await configuration())["last_claim"]
+        assert claim["turn_id"] == turn["turn_id"]
+        assert claim["declarations"][0]["binding_id"] == tool["binding_id"]
+        await manager.stop("metrics")
+        async with asyncio.timeout(5):
+            while (offline := await configuration())["tools"][0]["executor_registered"]:
+                await asyncio.sleep(0.02)
+        assert offline["tools"][0]["definition_registered"]
+        assert offline["last_claim"] == claim
+        await manager.start("metrics")
+        await _published(manager)
+        assert (await configuration())["tools"] == initial["tools"]
+        await operator.call(handle, "ability_revoke", entry)
+        revoked = await configuration()
+        assert not revoked["tools"]
+        assert all(row["ref"] != entry["ref"] for row in revoked["tool_candidates"])
+        assert revoked["last_claim"] == claim
 
 
 async def test_independent_host_declares_after_boot_and_rejoins(tmp_path, model_server):
@@ -228,34 +252,32 @@ async def test_independent_host_declares_after_boot_and_rejoins(tmp_path, model_
     distribution = _distribution(tmp_path, url)
     async with _core_host(distribution) as (manager, connect):
         operator = await connect("operator", "peer")
-        call = await _operator_calls(manager, operator)
-        original = manager.runtime_status()["core-runtime"]
+        details, call = await _operator_calls(operator)
+        agent = {"agent_id": details["agent_id"]}
+        original = manager.runtime_status()["core-abilities"]
         with pytest.raises(RemoteError) as missing:
             await call("catalog_member", ref=ref)
         assert missing.value.code == "NOT_FOUND"
         with pytest.raises(RemoteError) as unknown:
-            await call("grant_tool", ref=ref)
-        assert unknown.value.code == "ABILITY_MEMBER_NOT_FOUND"
+            await call("ability_grant", **agent, ref=ref)
+        assert unknown.value.code == "TOOL_UNAVAILABLE"
         with pytest.raises(RemoteError):
             await operator.open("/scheme/ability/default", actions=["declare_ability"])
         first = await manager.start("metrics")
         await _published(manager)
         assert first["pid"] not in (original["pid"], os.getpid())
-        assert manager.runtime_status()["core-runtime"]["instance_id"] == original["instance_id"]
+        assert manager.runtime_status()["core-abilities"]["instance_id"] == original["instance_id"]
         entry = await call("catalog_member", ref=ref)
         assert entry["executable"] and entry["member_source"] == "component"
         with pytest.raises(RemoteError) as denied:
-            await call("bind_tool", ref=ref, name="measure")
+            await call("ability_bind", **agent, ref=ref, name="measure")
         assert denied.value.code == "ABILITY_DENIED"
-        await call("grant_tool", ref=ref)
-        await call("bind_tool", ref=ref, name="measure")
-        branch = await call("open_branch", name="test", request_id="test")
+        await call("ability_grant", **agent, ref=ref)
+        await call("ability_bind", **agent, ref=ref, name="measure")
+        branch = await call("agent_branch_create", **agent, name="test", request_id="test")
 
         async def turn(text):
-            result = await call(
-                "run_turn", branch_id=branch["branch_id"], request_id=text, text=text
-            )
-            assert result["delivery"]["state"] == "completed", result
+            await _send_turn(call, {**agent, "branch_id": branch["branch_id"]}, text, text=text)
             return results[text]
 
         assert await turn("live") == {"length": 4, "pid": first["pid"]}
@@ -268,10 +290,13 @@ async def test_independent_host_declares_after_boot_and_rejoins(tmp_path, model_
         old_domain = await _published(manager)
         assert second["instance_id"] != first["instance_id"]
         assert await turn("again") == {"length": 5, "pid": second["pid"]}
-        await manager.stop("core-runtime")
+        await manager.stop("core-abilities")
         assert manager.runtime_status()["metrics"]["instance_id"] == second["instance_id"]
-        await manager.start("core-runtime")
-        call = await _operator_calls(manager, operator)
+        await manager.start("core-abilities")
+        restored, call = await _operator_calls(operator)
+        assert restored["agent_id"] == details["agent_id"]
+        assert restored["branch_id"] == details["branch_id"]
+        assert restored["agent_instance_id"] != details["agent_instance_id"]
         assert await _published(manager) != old_domain
         await call("catalog_reload")
         assert await turn("restart") == {"length": 7, "pid": second["pid"]}

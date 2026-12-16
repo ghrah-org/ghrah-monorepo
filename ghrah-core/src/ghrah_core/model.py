@@ -116,7 +116,8 @@ class ChatExecution(RunExecution[ChatModel]):
         model = self._model.configured(
             cfg.model_endpoint, cfg.model_options, cfg.communication_timeout
         )
-        await self._core.run_claim(claim, model, signal)
+        channel = self._human_input if claim.turn.message.room is None else None
+        await self._core.run_claim(claim, model, signal, human_input=channel)
 
     async def compact(self, lease: BranchCompactionLease) -> None:
         """压缩同样遵循领取时的端点和超时。"""

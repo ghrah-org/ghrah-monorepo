@@ -1,4 +1,4 @@
-"""通过受管进程发布 Core Ability Scheme 和管理构件。"""
+"""装配 Core 的 Agent、Message 和 Ability 服务，按发行版配置发布管理界面。"""
 
 import asyncio
 import os
@@ -29,8 +29,9 @@ from ghrah_core.agent_management import CONTROL, AgentAdmissions, AgentProvider
 from ghrah_core.executor_registry import ACTION as REGISTER_EXECUTOR
 from ghrah_core.executor_registry import DECLARE, EXECUTOR_CONTROL, ExecutorRegistry
 from ghrah_core.host_artifacts import executor_publishers
+from ghrah_core.independent_ask import RESPOND_INPUT, IndependentAsk
 from ghrah_core.message_management import ACTIONS as MESSAGE_ACTIONS
-from ghrah_core.message_management import COMMIT, MessageProvider
+from ghrah_core.message_management import COMMIT, GET, MessageProvider
 from ghrah_core.model import ChatModel
 
 from . import room_model_assets
@@ -99,7 +100,6 @@ async def run() -> None:
                 return {**core_tools(runtime, library), DIRECTED_SEND: directed.send}
 
             abilities = AbilityManagement(core, config, builtin_handlers)
-            messages = MessageProvider(core)
             room_messages = RoomMessages(core)
             assets = room_model_assets.RoomModelAssets(core, worker.caller)
             model_inputs = ProjectModelInputs(core)
@@ -108,6 +108,10 @@ async def run() -> None:
                 maximum=config.get("max_turn_slots", MAX_TURN_SLOTS),
             )
             scheduler = AgentScheduler(core, tasks, limits)
+            ask = IndependentAsk(
+                core, scheduler, identities, service, config.get("human_input_responders", {})
+            )
+            messages = MessageProvider(core, ask=ask)
             management = AgentManagement(core, abilities.library, scheduler)
             agents = ProjectAgents(
                 core, abilities.library, abilities=abilities.api, scheduler=scheduler
@@ -120,7 +124,7 @@ async def run() -> None:
                 if config.get("model_url")
                 else None
             )
-            agent_provider = AgentProvider(core, management, model, model_name)
+            agent_provider = AgentProvider(core, management, model, model_name, ask=ask)
 
             def open_resource(context: ProviderContext, path: str) -> dict:
                 scheme = provider.bound[context.scheme_id]
@@ -244,12 +248,18 @@ async def run() -> None:
                 rpc_payload_actions={
                     "agent": {
                         BRANCH_CONFIGURATION: ["result"],
+                        "agent_branch_configuration": ["result"],
                         BRANCH_CONFIGURE: ["request", "result"],
                         "agent_create": ["request"],
                         "agent_configure": ["request", "result"],
                         "agent_get": ["result"],
                     },
-                    "message": {APPEND: ["request"], RESPOND: ["request"]},
+                    "message": {
+                        GET: ["result"],
+                        APPEND: ["request"],
+                        RESPOND: ["request"],
+                        RESPOND_INPUT: ["request"],
+                    },
                 },
             )
 

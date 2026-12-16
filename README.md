@@ -151,6 +151,12 @@ Agent 详情中的「Token 用量」可按最近 24 小时、最近 7 天或全�
 2. 调用 `agent_get` 读取配置版本和主分支。`agent_configure` 修改新分支的默认值，已有分支用 `agent_branch_configuration` 读取当前头，再用 `agent_branch_configure` 显式更新。
 3. 调用 `agent_start`，传入 `agent_id`、新的 `instance_id` 和以 `config_revision` 为值的 `expected_revision`。Core 开始处理待办。停止时将同一对身份传给 `agent_stop`。
 
+### 普通宿主怎样核对分支工具
+
+创建方用 `agent_id` 和 `branch_id` 调用 `agent_branch_configuration`。查看 `tools` 中各工具的声明和执行器登记状态，用 `tool_resolution` 核对工具策略来源和模型端点限制。`tool_candidates` 还包括已授权但未绑定或暂时离线的候选工具。有待生效配置时，`pending_tools` 给出该配置对应的工具。
+
+要核对上一轮向模型声明了什么，查看 `last_claim`。尚无领取记录时它为空。执行器下线或授权撤销会改变当前视图，已经记录的声明保持不变。实际调用结果请按下文的 `agent_history_turn` 查询。普通宿主仍通过 Ability 授权和绑定工具，不能用 `agent_branch_configure` 改写工具策略。
+
 ### 普通宿主怎样投递消息
 
 给宿主授予 `message_send` 和 `message_get`，打开 `/scheme/message/default`。从 `agent_get` 取出自己的 Agent ID 和默认分支 ID，替换下例中的两个占位值，再调用 `message_send`。
@@ -166,6 +172,10 @@ Agent 详情中的「Token 用量」可按最近 24 小时、最近 7 天或全�
 默认发送请求，需要通知时加上 `"kind": "notification"`。也可用 `text` 代替 `blocks`。一次可提交 1 到 32 个不同的分支，所有目标一起受理。重复请求请保留原请求号、内容和目标顺序。Agent 可以在投递后再启动。
 
 向 `message_get` 传入返回的 `message_id` 查询投递进度。单个目标尚未消费时，`turn_id` 为空，从 `delivery` 读取投递。消费后从 `turn` 读取归属，触发消息的回复在 `turn.reply` 中。批量投递时，再传一个 `deliveries` 中的 `delivery_id` 查看这条投递的正文和进度。只有原发送者可以读取这条消息。
+
+已有轮次标识时，可直接调用 `message_get`，参数为 `{"turn_id":"<turn_id>"}`。这时不能同时传 `message_id` 或 `delivery_id`。结果只包含触发该轮的那次投递及其回复。补充消息仍按各自的消息或投递标识查询。Room 消息由所属项目查询。
+
+`agent_branch_configuration` 和 `message_get` 的结果可能超过 64 KiB 的单帧上限。大结果需要运行环境启用共享映射，受管调用方也要协商结果传输。Python 宿主可用 `connect_worker(accept_shared_mapping=True, rpc_payload_directions=("result",))`。没有协商成功时，超出单帧预算的请求会报错。
 
 ### 普通宿主怎样核对一次执行
 
@@ -217,10 +227,42 @@ v0.3.0 开发期间不迁移旧数据库。当前 Core 使用 v45，Subject 项�
 - `settings.core-abilities.mcp_servers` 按安装快照中的服务器名称配置。每项设置 Streamable HTTP 的 `url`，可用 `bearer_env` 指定凭证所在的环境变量。
 - `settings.core-abilities.agentconf_mcp = true` 启用 Agentconf MCP，只读打开配置库。也可通过 `agentconf_db_path` 指定路径并启用。显式声明在 `mcp_servers` 中的同名服务优先，其余按 Agentconf 服务名称查找。
 
-`examples/core-minimal/distribution.toml` 目前仍使用待退役的单 Agent 入口 `ghrah_core.runtime`。它和项目中的 Agent 共用调度器，单 Agent 串行运行仅使用一个执行槽。目标是让普通宿主和 Subject 使用同一个通用运行时入口。
+### 在没有 Subject 和 Observer 的环境中启动 Core
 
-以下动作仅用于待退役的单 Agent 入口。通过 `/scheme/agent/default` 打开分支和查询轮次，通过 `/scheme/ability/default` 登记执行器、授权和绑定工具，通过 `/scheme/message/default` 提交消息和答复。调用 `run_turn` 时提供 `branch_id`、`request_id`，以及 `text` 或 `blocks` 其中之一。例如 `"blocks": [{"type":"text","text":"检查进度"}]`。重试时保持原有内容和分支不变。
+[最小发行版](examples/core-minimal/distribution.toml)启用命名服务 `names`、管理宿主 `core-abilities` 和引导服务 `minimal-agent`。它与主发行版使用同一份 Core 服务定义，执行槽上限为 1。从包含这些改动的提交构建并安装到新实例。
 
-在没有 Subject、Room 和 Observer 的环境中也能使用 ASK。在发行版的访问规则中，将 `read_human_input` 和 `respond_human_input` 授给受信答复服务。答复服务通过 `/scheme/message/default` 按分支和轮次读取原问题，用原请求标识提交答案。Core 持久保存答复并继续原轮次。没有获准答复的渠道时，ASK 调用返回 `HUMAN_INPUT_UNAVAILABLE`。
+```sh
+ghrah build --repo . --ref commit:HEAD \
+  --distribution-manifest examples/core-minimal/distribution.toml --out ./dist/core-minimal
+ghrah distro install minimal --release ./dist/core-minimal
+ghrah start minimal
+ghrah distro status minimal --json
+ghrah distro logs minimal
+```
+
+后台启动后，等待实例进入 `running`，在日志的 `ready` 事件中查看 `services.minimal-agent.details`。首次启动时，[引导服务](ghrah-core/src/ghrah_core/minimal_agent.py)创建默认 Agent 并授予对话能力。重启后 `agent_id` 和默认 `branch_id` 保持不变。单独重启引导服务会复用运行中的 `agent_instance_id`，重启整个发行版后则产生新实例。用 `ghrah distro stop minimal` 停机。
+
+新版使用实例数据根下的 `managed-core/` 和 `managed-abilities/`。旧单 Agent 入口的创建归属和外部发送者标识不同，请保留原有 `core/` 和 `abilities/`，不要直接把原数据库复制进新目录。
+
+引导服务只负责创建、查询和启动，不提供聊天界面，也不自动发送测试消息。需要业务调用时，按上文的普通宿主示例为自己的服务授权，由它创建并管理自己的 Agent。分支使用 `agent_branch_create`，投递和回读使用 `message_send`、`message_get`。模型地址和名称由 `settings.core-abilities` 指定，启动成功不代表模型端点已可用。
+
+### 普通宿主怎样处理无 Room 的 Ask
+
+通过 `/scheme/message/default` 调用 `read_human_input`，传入 `agent_id`、`branch_id` 和 `turn_id` 读取最近的问题。在 `respond_human_input` 中传入相同地址、原 `request_id` 和 `answers`，传 `null` 表示取消。重复提交相同答复会返回原回执。两个动作需要分别授权。
+
+创建服务可在得到相应动作许可后自行处理。要由独立服务代答，需在 Core 设置中明确代答范围。例如已登记的 `operator` 创建 Agent，`responder` 负责读取并答复，可在发行清单中加入以下配置。
+
+```toml
+[settings.core-abilities.human_input_responders]
+operator = ["responder"]
+
+[[access]]
+subject = "responder"
+resource = "core-abilities"
+actions = ["read_human_input", "respond_human_input"]
+reason = "为 operator 创建的 Agent 处理独立问答"
+```
+
+创建服务可从 `message_get` 的暂停回执中取得轮次地址，交给答复服务。管理宿主在已授权范围内同时具备读取和答复渠道时才会等待，否则工具返回 `HUMAN_INPUT_UNAVAILABLE`。服务重启后由创建方重新 `agent_start`，答复仍对应原请求。Room 问答和工具审批沿用各自的处理流程。
 
 Python 使用 `from ghrah.core import open_core`，领域模块位于 `ghrah.agents`、`ghrah.communication`、`ghrah.ability`、`ghrah.mcp`、`ghrah.chat` 和 `ghrah.persistence`。此前 v0.3.0 使用的 `ghrah_core` 导入仍兼容。

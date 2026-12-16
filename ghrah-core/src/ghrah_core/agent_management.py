@@ -20,6 +20,7 @@ from ghrah.errors import CoreError
 from ghrah.validation import identifier
 from ghrah_kernel.provider import ProviderResult
 
+from .independent_ask import IndependentAsk
 from .message_management import turn_data
 from .model import ChatExecution, ChatModel
 
@@ -80,8 +81,11 @@ class AgentProvider:
         management: AgentManagement,
         model: ChatModel | None,
         model_name: str | None,
+        *,
+        ask: IndependentAsk | None = None,
     ) -> None:
         self._core = core
+        self._ask = ask
         self._management = management
         self._model = model
         self._model_name = model_name
@@ -253,7 +257,7 @@ class AgentProvider:
         return value, True
 
     def _branch_configuration(self, *, agent_id: str, branch_id: str) -> tuple[dict, bool]:
-        return self._core.contexts.configuration_snapshot(agent_id, branch_id), False
+        return self._core.contexts.configuration(agent_id, branch_id), False
 
     def _branch_configure(
         self,
@@ -282,8 +286,9 @@ class AgentProvider:
         if self._model is None or agent.model_endpoint not in (None, self._model_name):
             raise CoreError("MODEL_CONFIGURATION_UNAVAILABLE", "当前服务未配置该模型端点")
         run = AgentRun(agent_id, instance_id)
+        channel = self._ask.channel(agent_id) if self._ask is not None else None
         changed = self._management.start(
-            run, expected_revision, ChatExecution(self._core, self._model)
+            run, expected_revision, ChatExecution(self._core, self._model, human_input=channel)
         )
         return asdict(run), changed
 

@@ -21,18 +21,8 @@ from ghrah_service_manager.services import ServiceManager
 WORKSPACE = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize(
-    ("service", "component", "disabled"),
-    [
-        ("core-abilities", "ghrah-core/core-management.toml", True),
-        ("core-abilities", "ghrah-core/core-management.toml", False),
-        ("core-runtime", "ghrah-core/component.toml", False),
-    ],
-    ids=["management-disabled", "management-default", "minimal-default"],
-)
-async def test_core_ability_distribution_starts_without_observer_or_subject(
-    tmp_path, service, component, disabled
-):
+@pytest.mark.parametrize("disabled", [True, False], ids=["archive-disabled", "archive-default"])
+async def test_core_ability_distribution_starts_without_observer_or_subject(tmp_path, disabled):
     from ghrah.agents.directory import AgentTemplate
     from ghrah.communication.submission import Submission
     from ghrah.core import open_core
@@ -51,18 +41,18 @@ async def test_core_ability_distribution_starts_without_observer_or_subject(
     path = tmp_path / "headless-abilities.toml"
     components = [
         str(WORKSPACE / "ghrah-kernel/component.toml"),
-        str(WORKSPACE / component),
+        str(WORKSPACE / "ghrah-core/core-management.toml"),
     ]
     archive_config = (
-        f"[settings.{service}.action_chain_archive]\nenabled = false\n" if disabled else ""
+        "[settings.core-abilities.action_chain_archive]\nenabled = false\n" if disabled else ""
     )
     path.write_text(
         f"""
 schema = 1
 version = "test-headless-abilities"
-services = ["names", "{service}"]
+services = ["names", "core-abilities"]
 components = {json.dumps(components, ensure_ascii=False)}
-[settings.{service}]
+[settings.core-abilities]
 data_dir = {json.dumps(str(tmp_path), ensure_ascii=False)}
 model_url = "http://127.0.0.1:1/unused"
 model_name = "unused"
@@ -81,7 +71,7 @@ model_name = "unused"
     try:
         ready = json.loads(await asyncio.wait_for(process.stdout.readline(), 10))
         assert ready["event"] == "ready", ready
-        assert set(ready["services"]) == {"names", service}
+        assert set(ready["services"]) == {"names", "core-abilities"}
         if not disabled:
             with closing(sqlite3.connect(database)) as db:
                 async with asyncio.timeout(8):

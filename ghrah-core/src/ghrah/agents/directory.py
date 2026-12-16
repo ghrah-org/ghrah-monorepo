@@ -230,16 +230,19 @@ class AgentDirectory:
             ensure_main_root(db, agent_id)
         return agent_id, True
 
+    def owner_of(self, agent_id: str) -> str:
+        """从持久创建回执读取主体，未登记的 Agent 不参与通用宿主授权。"""
+        identifier(agent_id, "Agent 标识")
+        row = self._db.execute(
+            "SELECT principal FROM agent_creations WHERE agent_id = ?", (agent_id,)
+        ).fetchone()
+        if row is None:
+            raise CoreError("AGENT_NOT_FOUND", "没有可管理的 Agent")
+        return row[0]
+
     def require_owner(self, principal: str, agent_id: str) -> None:
         """只有受理创建请求的原主体可通过通用入口管理该身份。"""
-        identifier(agent_id, "Agent 标识")
-        if (
-            not principal
-            or not self._db.execute(
-                "SELECT 1 FROM agent_creations WHERE principal = ? AND agent_id = ?",
-                (principal, agent_id),
-            ).fetchone()
-        ):
+        if not principal or self.owner_of(agent_id) != principal:
             raise CoreError("AGENT_NOT_FOUND", "没有可管理的 Agent")
 
     def get(self, agent_id: str) -> AgentRecord:

@@ -1,8 +1,8 @@
 kind = "distribution"
 schema = 3
 id = "core-minimal"
-version = "0.3.0-alpha.1"
-description = "在没有 Subject 的环境中验证轮次和工具登记，当前使用待退役的单 Agent 入口。"
+version = "0.3.0-alpha.2"
+description = "使用管理宿主引导单槽 Agent，无需 Subject 和 Observer。"
 
 [components.ghrah-core]
 manifest = "../subject-project-v2/components/ghrah-core.toml"
@@ -22,45 +22,57 @@ component = "ghrah-kernel"
 artifact = "wheel"
 
 [boot]
-enabled = ["names", "core-runtime"]
+enabled = ["names", "core-abilities", "minimal-agent"]
 
 [services.names]
 component = "ghrah-kernel"
 definition = "definition"
 
-[services.core-runtime]
+[services.core-abilities]
 component = "ghrah-core"
-definition = "core-runtime"
+definition = "core-abilities"
 
-[services.core-runtime.dependencies]
-names = "names"
-
-[services.core-runtime.bindings.agent]
+[services.core-abilities.bindings.agent]
 path = "/scheme/agent/default"
 scheme = "agent"
 
-[services.core-runtime.bindings.message]
+[services.core-abilities.bindings.message]
 path = "/scheme/message/default"
 scheme = "message"
 
-[services.core-runtime.bindings.ability]
+[services.core-abilities.bindings.ability]
 path = "/scheme/ability/default"
 scheme = "ability"
 
-[settings.core-runtime]
+[services.minimal-agent]
+component = "ghrah-core"
+definition = "minimal-agent"
+
+[services.minimal-agent.dependencies]
+core = "core-abilities"
+
+[[access]]
+subject = "minimal-agent"
+resource = "core-abilities"
+actions = ["agent_create", "agent_get", "agent_start", "ability_grant"]
+reason = "按创建回执引导默认 Agent，初始授予对话能力"
+
+[settings.core-abilities]
+turn_slots = 1
+max_turn_slots = 1
 model_url = "http://127.0.0.1:11434/v1/chat/completions"
 model_name = "local-model"
 # 由部署填写受信成员和脚本的精确引用及包摘要。
 execution_trust = { python_readonly = [], skill_scripts = [] }
 
-[projections.core-runtime.data-dir]
+[projections.core-abilities.data-dir]
 kind = "instance-path"
 base = "data"
-path = "core"
+path = "managed-core"
 to = "/data_dir"
 
-[projections.core-runtime.ability-install-root]
+[projections.core-abilities.ability-install-root]
 kind = "instance-path"
 base = "data"
-path = "abilities"
+path = "managed-abilities"
 to = "/ability_install_root"

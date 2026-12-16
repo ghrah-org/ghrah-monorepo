@@ -28,6 +28,7 @@ from ghrah.communication.queries import (
     RoomToolStatus,
     delivery_view,
     read_delivery,
+    read_external_message,
     read_turn,
     recent_turns,
     room_tool_statuses,
@@ -100,24 +101,17 @@ class MessageService:
             return link_message(self._db, receipt, room)
 
     def external_message(
-        self, sender_id: str, message_id: str | None, *, delivery_id: str | None = None
+        self,
+        sender_id: str,
+        message_id: str | None = None,
+        *,
+        delivery_id: str | None = None,
+        turn_id: str | None = None,
     ) -> tuple[DeliveryView, ...]:
-        """仅向原外部发送者返回该条消息的投递与回复。"""
-        identifier(sender_id, "外部发送者标识")
-        if message_id is None:
-            identifier(delivery_id, "投递标识")
-            where, key = "d.delivery_id = ?", delivery_id
-        else:
-            identifier(message_id, "消息标识")
-            where, key = "m.message_id = ?", message_id
-        rows = self._db.execute(
-            TURN_VIEW
-            + f" WHERE m.sender_is_agent=0 AND m.sender_id=? AND {where} ORDER BY d.sequence",
-            (sender_id, key),
-        ).fetchall()
-        if not rows:
-            raise CoreError("MESSAGE_NOT_FOUND", "没有该调用者发出的消息")
-        return tuple(delivery_view(row) for row in rows)
+        """按消息、投递或触发轮次回读原外部发送者的回执。"""
+        return read_external_message(
+            self._db, sender_id, message_id=message_id, delivery_id=delivery_id, turn_id=turn_id
+        )
 
     def send_from(
         self,

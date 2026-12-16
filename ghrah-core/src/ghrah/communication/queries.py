@@ -22,6 +22,7 @@ from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_nodes import ActionNodes, turn_parent
 from ghrah.persistence.agent_events import branch_cutoff
 from ghrah.persistence.database import read_snapshot
+from ghrah.validation import identifier
 
 _TURN_FIELDS = """
 d.*, t.turn_id, c.iteration, c.position, m.sender_id, m.sender_is_agent,
@@ -104,6 +105,36 @@ def delivery_view(row: sqlite3.Row) -> DeliveryView:
         )
     view = TurnRecord if delivery.position == 0 else DeliveryView
     return view(row["turn_id"], message, delivery, reply)
+
+
+def read_external_message(
+    db: sqlite3.Connection,
+    sender_id: str,
+    *,
+    message_id: str | None,
+    delivery_id: str | None,
+    turn_id: str | None,
+) -> tuple[DeliveryView, ...]:
+    """按轮次只返回触发投递，补充消息仍用各自的消息或投递标识读取。"""
+    identifier(sender_id, "外部发送者标识")
+    if turn_id is not None:
+        if message_id is not None or delivery_id is not None:
+            raise CoreError("INVALID_ARGUMENT", "轮次标识不能与消息或投递标识混用")
+        identifier(turn_id, "轮次标识")
+        where, key = "t.turn_id = ? AND c.position = 0 AND link.room_id IS NULL", turn_id
+    elif message_id is not None:
+        identifier(message_id, "消息标识")
+        where, key = "m.message_id = ?", message_id
+    else:
+        identifier(delivery_id, "投递标识")
+        where, key = "d.delivery_id = ?", delivery_id
+    rows = db.execute(
+        TURN_VIEW + f" WHERE m.sender_is_agent=0 AND m.sender_id=? AND {where} ORDER BY d.sequence",
+        (sender_id, key),
+    ).fetchall()
+    if not rows:
+        raise CoreError("MESSAGE_NOT_FOUND", "没有该调用者发出的消息")
+    return tuple(delivery_view(row) for row in rows)
 
 
 def read_delivery(db: sqlite3.Connection, agent_id: str, delivery_id: str) -> DeliveryView:

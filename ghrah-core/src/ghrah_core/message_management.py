@@ -14,13 +14,15 @@ from ghrah.errors import CoreError
 from ghrah.validation import identifier
 from ghrah_kernel.provider import ProviderResult
 
+from .independent_ask import READ_INPUT, RESPOND_INPUT, IndependentAsk
+
 MOUNT = "/scheme/message/default"
 SEND = "message_send"
 GET = "message_get"
 SEND_FROM = "message_send_from"
 GET_SENT = "message_get_sent"
 COMMIT = "message_commit_managed"
-ACTIONS = (SEND, GET, SEND_FROM, GET_SENT, COMMIT)
+ACTIONS = (SEND, GET, SEND_FROM, GET_SENT, COMMIT, READ_INPUT, RESPOND_INPUT)
 MAX_TARGETS = 32
 
 
@@ -104,7 +106,7 @@ def turn_data(turn: DeliveryView) -> dict:
 class MessageProvider:
     """普通宿主只能向自己管理的 Agent 投递，Agent 发信还需有效运行身份。"""
 
-    def __init__(self, core: Core) -> None:
+    def __init__(self, core: Core, *, ask: IndependentAsk | None = None) -> None:
         self._core = core
         self._handlers = {
             SEND: self._send,
@@ -113,10 +115,14 @@ class MessageProvider:
             GET_SENT: self._get_sent,
             COMMIT: self._commit,
         }
+        if ask is not None:
+            self._handlers.update({READ_INPUT: ask.read, RESPOND_INPUT: ask.respond})
 
     def invoke(self, principal: str, action: str, arguments: dict) -> ProviderResult:
         """绑定可信主体，拒绝额外字段或缺失的消息地址。"""
-        handler = self._handlers[action]
+        handler = self._handlers.get(action)
+        if handler is None:
+            raise CoreError("NOT_SUPPORTED", "该宿主没有装配此消息动作")
         try:
             signature(handler).bind(principal, **arguments)
         except TypeError as exc:
@@ -154,10 +160,15 @@ class MessageProvider:
         )
 
     def _get(
-        self, principal: str, *, message_id: str | None = None, delivery_id: str | None = None
+        self,
+        principal: str,
+        *,
+        message_id: str | None = None,
+        delivery_id: str | None = None,
+        turn_id: str | None = None,
     ) -> ProviderResult:
         turns = self._core.messages.external_message(
-            _sender(principal), message_id, delivery_id=delivery_id
+            _sender(principal), message_id, delivery_id=delivery_id, turn_id=turn_id
         )
         # 批量投递的回复总大小可能超过单次 IPC 载荷，逐投递取正文。
         result = {

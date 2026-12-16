@@ -100,6 +100,9 @@ def test_branch_room_order_stale_generation_and_late_material(tmp_path):
         claim = messages.claim(run)
         turn_id = claim.turn.turn_id
         assert messages.delivery(agent, trigger.delivery.delivery_id) == claim.turn
+        with pytest.raises(CoreError) as hidden:
+            messages.external_message("viewer", turn_id=turn_id)
+        assert hidden.value.code == "MESSAGE_NOT_FOUND"
         head = core.action_chains.head(claim.turn)
         a = send("first", "supplement")
         b = send("second", "targeted", turn_id)
@@ -182,6 +185,45 @@ def test_provider_delivery_lookup_before_start_and_after_reopen(tmp_path):
         assert not replay["created"] and replay["message_id"] == receipt["message_id"]
         assert replay["deliveries"][0]["delivery_id"] == query["delivery_id"]
         assert replay["deliveries"][0]["turn_id"] == turn.turn_id
+    with open_core(database) as core:
+        port = MessageProvider(core)
+        by_turn = port.invoke("owner", GET, {"turn_id": turn.turn_id})
+        assert by_turn.reported_effect == "NO_EFFECT"
+        assert by_turn.value == port.invoke("owner", GET, query).value
+        assert by_turn.value["turn"]["reply"]["text"] == "回复"
+
+
+def test_turn_receipt_only_returns_trigger_for_its_original_sender(tmp_path):
+    with open_core(tmp_path / "core.db", templates=(AgentTemplate("test"),)) as core:
+        agent = core.agents.create("甲", "test").agent_id
+        target = core.messages.default_target(agent)
+        other, _ = core.contexts.create_branch(agent, "副", "create")
+        peer = BranchTarget(agent, other["branch_id"])
+        messages = core.messages
+        sent = messages.accept_external_many("owner", (target, peer), Submission("start", "原文"))
+        run = core.agents.attach_run(agent, "run")
+        claim = messages.claim(run)
+        turn_id = claim.turn.turn_id
+        original = claim.turn.delivery
+        extra = messages.accept_external(
+            "another",
+            BranchTarget(agent, original.branch_id),
+            Submission("extra", "补充", purpose="targeted", target_turn_id=turn_id),
+        )
+        messages.consume_supplements(
+            claim,
+            (extra.item.delivery.delivery_id,),
+            iteration=1,
+            expected_head=core.action_chains.head(claim.turn),
+        )
+        completed = messages.complete(claim, "回复")
+        assert len(messages.external_message("owner", sent.message.message_id)) == 2
+        assert messages.external_message("owner", turn_id=turn_id) == (completed,)
+        (supplement,) = messages.external_message("another", extra.item.message.message_id)
+        assert supplement.turn_id == turn_id and supplement.reply is None
+        with pytest.raises(CoreError) as hidden:
+            messages.external_message("another", turn_id=turn_id)
+        assert hidden.value.code == "MESSAGE_NOT_FOUND"
 
 
 async def test_rejected_model_budget_does_not_consume_extra(tmp_path):

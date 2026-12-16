@@ -29,7 +29,7 @@ async def run() -> None:
         identities = StaticIdentityConfig.from_dict(config["identities"])
         finish = config["service_id"] == "finish-executor"
         ref = FINISH if finish else REF
-        core = Subject("ghrah", "core-abilities" if finish else "core-runtime", "service").ref
+        core = Subject("ghrah", "core-abilities", "service").ref
 
         def open_echo(context: ProviderContext, path: str) -> dict:
             if path != "/" or context.principal != core:

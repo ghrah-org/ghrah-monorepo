@@ -6,10 +6,12 @@ import json
 import platform
 import sys
 import tomllib
+from importlib.util import find_spec
 from pathlib import Path
 
 import pytest
 from fixture_manifest import load_manifest
+from ghrah_core.project_runtime import core_management
 from ghrah_kernel.integration.assembly import host_configuration
 from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.worker import CALLER_IPC_ENV
@@ -220,41 +222,30 @@ def test_manifest_rejects_invalid_exec(manifests, entry, error):
         load_manifest(manifests)
 
 
-@pytest.mark.parametrize(
-    ("key", "component", "definition", "distributions"),
-    [
-        (
-            "core-runtime",
-            "component.toml",
-            "examples/core-minimal/services/core-runtime.toml",
-            ("core-minimal",),
-        ),
-        (
-            "core-abilities",
-            "core-management.toml",
-            "ghrah-core/core-abilities.toml",
-            ("ghrah", "subject-abilities-v2"),
-        ),
-    ],
-)
-def test_core_release_matches_registered_schemes_and_bindings(
-    key, component, definition, distributions
-):
+def test_core_release_matches_registered_schemes_and_bindings():
     def load(path):
         return tomllib.loads((WORKSPACE / path).read_text(encoding="utf-8"))
 
-    provider = load(f"ghrah-core/{component}")["providers"][key]
+    key = "core-abilities"
+    provider = load("ghrah-core/core-management.toml")["providers"][key]
+    definition = load("ghrah-core/core-abilities.toml")
+    assert definition["id"] == key
+    assert definition["entry"]["module"] == provider["module"] == core_management.__name__
+    assert find_spec("ghrah_core.runtime") is None
     schemes = provider["schemes"]
-    if key == "core-runtime":
-        assert set(schemes) == {"agent", "ability", "message"}
-    else:
-        actions = schemes["lifecycle"]["actions"]
-        actions[actions.index("publish")] = "publish_ui"
-    assert schemes == load(definition)["schemes"]
+    assert schemes == {
+        spec["name"]: {"contract": spec["contract"], "actions": spec["actions"]}
+        for spec in core_management.SCHEMES
+    }
+    actions = schemes["lifecycle"]["actions"]
+    actions[actions.index("publish")] = "publish_ui"
+    assert schemes == definition["schemes"]
     for action in ("declare_ability", "register_executor", "admit_executor", "withdraw_executor"):
         assert [name for name, spec in schemes.items() if action in spec["actions"]] == ["ability"]
-    for distribution in distributions:
+    for distribution in ("ghrah", "subject-abilities-v2", "core-minimal"):
         release = load(f"examples/{distribution}/distribution.toml")
+        assert release["services"][key]["definition"] == key
+        assert "core-runtime" not in release["services"]
         assert release["services"][key]["bindings"] == {
             name: {"path": binding["path"], "scheme": binding["scheme"]}
             for name, binding in provider["bindings"].items()
