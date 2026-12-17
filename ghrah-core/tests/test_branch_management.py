@@ -101,6 +101,14 @@ async def test_reconstructs_settled_prefix_without_replaying_tools_or_counting_l
         core.messages.accept_external(
             "viewer", BranchTarget(agent, fork["branch_id"]), Submission("branch", "继续分支")
         )
+        with pytest.raises(CoreError) as missing:
+            core.claim_next(run, 1)
+        assert missing.value.code == "BOUND_MEMBER_MISSING"
+        assert "demo.tools@0.1.0/demo.tools.echo（可执行实现未装配）" in str(missing.value)
+        registry = core.abilities.component_tools
+        registry.register_definition(SOURCE, DEFINITION)
+        registry.admit(FIRST)
+        registry.register(FIRST, SOURCE.contract, (REF,), host.execute)
         claim = core.claim_next(run, 1)
         assert (await core.run_claim(claim, ToolModel(), TurnSignal())).reply.text == "新分支结尾"
         assert len(host.calls) == 1

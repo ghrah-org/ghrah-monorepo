@@ -4,6 +4,7 @@ import json
 import sqlite3
 from contextlib import closing
 from dataclasses import asdict, replace
+from html import escape
 
 import pytest
 from ghrah.ability.builtin.core_tools import core_tools
@@ -89,8 +90,10 @@ async def test_managed_discovery_lists_exact_versions_and_executes_unbound_targe
                     reminder = inputs[-1]
                     assert isinstance(reminder, Message) and reminder.role == "user"
                     assert reminder.text.startswith("<system-reminder>\n<bound_skills>")
-                    assert json.dumps(asdict(SKILL), separators=(",", ":")) in reminder.text
-                    assert reminder.text.count("\n  ref: `") == 1
+                    encoded = json.dumps(asdict(SKILL), ensure_ascii=False, separators=(",", ":"))
+                    assert f'ref="{escape(encoded)}"' in reminder.text
+                    assert reminder.text.count("<skill ") == 1
+                    assert "<available_skills>" not in reminder.text
                     return _reply(
                         call_id,
                         _call("page-one", SEARCH_TOOLS, query="echo", limit=1),
@@ -98,10 +101,11 @@ async def test_managed_discovery_lists_exact_versions_and_executes_unbound_targe
                         _call("missing", DESCRIBE_TOOL, ref=asdict(missing)),
                         _call("load", LOAD_SKILL, ref=asdict(SKILL)),
                     )
-                assert isinstance(inputs[-1], Message)
-                assert "<available_skills>" in inputs[-1].text
+                assert isinstance(inputs[-1], Message) and inputs[-1].role == "user"
+                assert inputs[-1].text.startswith("<system-reminder>\n<bound_skills>")
+                assert inputs[-1].text.count("<skill ") == 1
                 assert not any(
-                    isinstance(item, Message) and "<available_skills>" in item.text
+                    isinstance(item, Message) and "<system-reminder>" in item.text
                     for item in inputs[:-1]
                 )
                 results = {
@@ -113,7 +117,7 @@ async def test_managed_discovery_lists_exact_versions_and_executes_unbound_targe
                     assert row["ref"] == asdict(REF)
                     assert row["declarable"] and row["executor_registered"] and row["in_turn_scope"]
                     assert "input_schema" not in row
-                    assert page["next_cursor"] == asdict(REF)
+                    assert page["next_cursor"] is None
                     assert [item["ref"] for item in results["skills"]["items"]] == [asdict(SKILL)]
                     assert results["missing"] == {"error": "ABILITY_DENIED"}
                     assert "Ability" in results["load"]["content"]
@@ -124,18 +128,16 @@ async def test_managed_discovery_lists_exact_versions_and_executes_unbound_targe
                             SEARCH_TOOLS,
                             query="echo",
                             limit=1,
-                            cursor=page["next_cursor"],
+                            cursor=asdict(REF),
                         ),
-                        _call("describe", DESCRIBE_TOOL, ref=asdict(SECOND_REF)),
+                        _call("describe", DESCRIBE_TOOL, ref=asdict(REF)),
                         _execute("invoke", REF, value="真实目标"),
                         _execute("offline", SECOND_REF, value="离线目标"),
                     )
-                assert [item["ref"] for item in results["page-two"]["items"]] == [
-                    asdict(SECOND_REF)
-                ]
+                assert results["page-two"]["items"] == []
                 assert results["page-two"]["next_cursor"] is None
                 assert results["describe"]["input_schema"]["required"] == ["value"]
-                assert not results["describe"]["executor_registered"]
+                assert results["describe"]["executor_registered"]
                 assert results["invoke"] == {"value": "真实目标"}
                 assert results["offline"] == {"error": "ABILITY_DENIED"}
                 return "发现与转调完成"

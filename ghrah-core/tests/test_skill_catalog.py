@@ -80,8 +80,7 @@ async def test_bound_skill_body_is_ephemeral_and_rebuilt_from_live_grants(tmp_pa
         assert finished.reply.text == "目录已刷新"
         assert len(requests) == 3
         assert not any(
-            isinstance(item, Message) and "<bound_skills>" in item.text
-            for item in requests[-1][0]
+            isinstance(item, Message) and "<bound_skills>" in item.text for item in requests[-1][0]
         )
 
 

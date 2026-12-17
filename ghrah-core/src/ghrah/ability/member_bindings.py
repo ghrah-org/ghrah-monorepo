@@ -133,9 +133,13 @@ def effective_tools(agent_id: str, entry: dict, all_refs: Sequence[ToolRef]) -> 
         return {}
     axes = entry.get("axes") or {}
     existing = axes.get("tools")
-    tools = {
-        name: dict(meta)
-        for name, meta in existing.items()
-        if isinstance(name, str) and isinstance(meta, dict)
-    } if isinstance(existing, dict) else {}
+    tools = (
+        {
+            name: dict(meta)
+            for name, meta in existing.items()
+            if isinstance(name, str) and isinstance(meta, dict)
+        }
+        if isinstance(existing, dict)
+        else {}
+    )
     return tools or _derived_tool(agent_id, ref, all_refs)

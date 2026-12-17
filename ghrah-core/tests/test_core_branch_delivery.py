@@ -1,5 +1,5 @@
 from contextlib import closing
-from dataclasses import asdict, replace
+from dataclasses import asdict
 
 import pytest
 from ghrah.ability.builtin.core_tools import core_tools
@@ -159,7 +159,7 @@ def test_inherited_attachment_retains_original_room_in_shared_branch(tmp_path):
         assert core.messages.context(inherits)[0].blocks == (reference,)
 
 
-async def test_admission_uses_candidate_tools_and_preserves_original_exclusive_turn(tmp_path):
+async def test_bound_tools_force_exclusive_admission_and_reject_unsupported_endpoint(tmp_path):
     ref = ToolRef("ghrah.core", "0.1.0", "branch_info")
     conversation = ToolRef("ghrah.core", "0.1.0", "conversation")
     slots = SlotLimits(default=2)
@@ -205,20 +205,33 @@ async def test_admission_uses_candidate_tools_and_preserves_original_exclusive_t
             submit(target, key)
             for target, key in ((plain_a, "a"), (plain_b, "b"), (tools, "tool"), (plain_b, "later"))
         )
-        first, second = core.claim_next(run, slots), core.claim_next(run, slots)
-        assert first.turn.turn_id == a.turn_id and not first.turn.delivery.exclusive
-        assert second.turn.turn_id == b.turn_id and not second.turn.delivery.exclusive
+        first = core.claim_next(run, slots)
+        assert first.turn.turn_id == a.turn_id and first.turn.delivery.exclusive
+        assert first.tool_policy.mode == "text_only"
+        assert first.tool_policy.reason == "tool_declarations"
+        assert [tool.name for tool in first.tool_policy.managed] == ["branch_info"]
+        assert [tool.name for tool in first.tool_policy.legacy] == ["branch_info"]
+        assert core.claim_next(run, slots) is None
+        assert core.scheduling_status(run, slots, ()) == (1, "exclusive_running")
+        core.messages.complete(first, "先完成")
+
+        second = core.claim_next(run, slots)
+        assert second.turn.turn_id == b.turn_id and second.turn.delivery.exclusive
+        assert second.tool_policy.mode == "text_only"
+        assert second.tool_policy.reason == "tool_declarations"
         core.messages.complete(second, "先完成")
-        assert core.scheduling_status(run, slots, ()) == (1, "exclusive_wait")
+
         target = core.model_candidate(run, slots, ())
         assert target.turn_id == guarded.turn_id and target.endpoint == "configured-endpoint"
-        stale = TextOnlyModel(replace(target, endpoint="different"), "unrelated")
-        assert core.claim_next(run, slots, text_only_model=stale) is None
-
-        core.messages.complete(first, "释放共享槽")
+        with pytest.raises(CoreError) as unsupported:
+            core.claim_next(run, slots, text_only_model=TextOnlyModel(target, "unrelated"))
+        assert unsupported.value.code == "MODEL_CONFIGURATION_UNAVAILABLE"
+        assert "不支持工具调用" in str(unsupported.value)
         claim = core.claim_next(run, slots)
         assert claim.turn.turn_id == guarded.turn_id and claim.turn.delivery.exclusive
         assert claim.configuration.source_node_id == selected["source_node_id"]
+        assert claim.tool_policy.endpoint == "configured-endpoint"
+        assert claim.tool_policy.reason == "tool_declarations"
         assert core.scheduling_status(run, slots, ()) == (1, "exclusive_running")
         assert core.claim_next(run, slots) is None
         core.messages.controls.request(
@@ -239,9 +252,8 @@ async def test_admission_uses_candidate_tools_and_preserves_original_exclusive_t
             ExecutionCheckpoint([Message("user", "原输入")]),
         )
         concurrently = core.claim_next(run, slots)
-        assert (
-            concurrently.turn.turn_id == later.turn_id and not concurrently.turn.delivery.exclusive
-        )
+        assert concurrently.turn.turn_id == later.turn_id and concurrently.turn.delivery.exclusive
+        assert core.scheduling_status(run, slots, ()) == (1, "branch_head")
         core.abilities.revoke(agent, ref)
         command = TurnControlCommand(
             guarded.delivery.branch_id,
@@ -252,9 +264,9 @@ async def test_admission_uses_candidate_tools_and_preserves_original_exclusive_t
         )
         core.messages.controls.request(agent, command, "resume")
         assert core.model_candidate(run, slots, ()) is None
-        assert core.scheduling_status(run, slots, ()) == (1, "exclusive_wait")
+        assert core.scheduling_status(run, slots, ()) == (1, "exclusive_running")
         assert core.claim_next(run, slots) is None
-        core.messages.complete(concurrently, "释放共享槽")
+        core.messages.complete(concurrently, "释放独占槽")
         resumed = core.claim_next(run, slots)
         assert resumed.turn.delivery.exclusive and resumed.turn.delivery.execution_generation == 2
         assert resumed.configuration == claim.configuration
@@ -265,46 +277,48 @@ async def test_admission_uses_candidate_tools_and_preserves_original_exclusive_t
         shared_without_grant = core.claim_next(run, slots)
         assert shared_without_grant.turn.turn_id == now_unavailable.turn_id
         assert not shared_without_grant.turn.delivery.exclusive
+        assert shared_without_grant.tool_policy.reason == "no_managed_tools"
 
         core.abilities.grant(agent, ref)
-        core.abilities.bind(agent, "branch_info", ref)
+        rebound = core.abilities.bind(agent, "branch_info", ref)
+        configuration = core.contexts.configuration(*scope)
+        stale_pin = configuration["configuration"]["bindings"][0]
+        assert stale_pin["name"] == "branch_info" and stale_pin["binding_id"] != rebound.binding_id
+        (declared_tool,) = configuration["tools"]
+        assert declared_tool["name"] == "branch_info" and declared_tool["declared"]
+        assert declared_tool["reason"] is None and declared_tool["source"] == "agent_default"
+        assert declared_tool["binding_id"] == rebound.binding_id
+        declared_at_step = []
 
         class ToolCapableModel:
             managed_tool_calls = supports_conversation = supports_tool_calls = True
 
             async def step(self, _inputs, declared):
-                assert not declared
-                return "共享轮次维持纯文本"
+                declared_at_step.append([tool.name for tool in declared])
+                return "共享轮次按当前绑定声明工具"
 
         finished = await core.run_claim(shared_without_grant, ToolCapableModel(), TurnSignal())
-        assert finished.reply.text == "共享轮次维持纯文本"
+        assert finished.reply.text == "共享轮次按当前绑定声明工具"
+        assert declared_at_step == [["branch_info"]]
 
-        before = core.contexts.configuration(*scope)
-        assert before["tools"][0]["reason"] == "BINDING_MISMATCH"
-        core.contexts.configure(
-            *scope,
-            before["head_node_id"],
-            before["configuration"],
-            "select-new-binding",
-            tool_selection=[{"ref": asdict(ref)}],
-        )
-        proof_turn = submit(tools, "text-only-proof")
+        proof_turn = submit(tools, "unsupported-runtime")
         target = core.model_candidate(run, slots, ())
-        evidence = TextOnlyModel(target, "proven-revision")
-        shared = core.claim_work(run, slots, text_only_model=evidence)
-        assert shared.turn.turn_id == proof_turn.turn_id and not shared.turn.delivery.exclusive
-        assert shared.endpoint_revision == "proven-revision"
+        assert target.turn_id == proof_turn.turn_id and target.endpoint == "configured-endpoint"
+        pending = core.claim_next(run, slots)
+        assert pending.turn.turn_id == proof_turn.turn_id and pending.turn.delivery.exclusive
 
-        class Model:
+        class UnsupportedModel:
             managed_tool_calls = supports_conversation = True
             supports_tool_calls = False
 
             async def prepare(self, expected):
-                assert expected == "proven-revision"
-                return expected
+                assert expected is None
+                return "prepared-revision"
 
             async def step(self, _inputs, declared):
-                assert not declared
-                return "按核定修订执行"
+                raise AssertionError("不支持工具的端点不应收到空声明降级")
 
-        assert (await core.run_claim(shared, Model(), TurnSignal())).reply.text == "按核定修订执行"
+        failed = await core.run_claim(pending, UnsupportedModel(), TurnSignal())
+        assert failed.delivery.state == DeliveryState.FAILED
+        assert failed.delivery.error == "MODEL_CONFIGURATION_UNAVAILABLE"
+        assert failed.reply is None

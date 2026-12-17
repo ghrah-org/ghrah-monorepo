@@ -14,7 +14,6 @@ from ghrah.ability.system_entries import EXECUTE_TOOL
 from ghrah.agents.model_usage import MeteredReply
 from ghrah.agents.turn_executor import TurnSignal
 from ghrah.agents.turn_state import ToolResult
-from ghrah.chat.actor import Message
 from ghrah_core import open_core
 from ghrah_core.ability.builtin.core_tools import core_tools
 from ghrah_core.ability.package.library import AbilityLibrary
@@ -272,8 +271,9 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
                     managed_tool_calls = supports_tool_calls = supports_conversation = True
 
                     async def step_for_turn(self, inputs, tools, call_id):
-                        assert [tool.ref for tool in tools] == [EXECUTE_TOOL]
-                        if isinstance(inputs[-1], Message):
+                        assert {tool.ref for tool in tools} == {EXECUTE_TOOL, ref}
+                        results = [item for item in inputs if isinstance(item, ToolResult)]
+                        if not results:
                             return MeteredReply(
                                 call_id,
                                 "test",
@@ -292,7 +292,7 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
                                     ),
                                 ),
                             )
-                        assert inputs[-1] == ToolResult("mcp-origin", {"content": "managed"})
+                        assert results[-1] == ToolResult("mcp-origin", {"content": "managed"})
                         return "完成"
 
                 core.messages.accept_external("viewer", target, Submission("mcp", "MCP"))
@@ -310,7 +310,9 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
                 source.mkdir()
                 header = yaml.safe_load((root / "mcp/demo/1.0.0/ability.yaml").read_text())
                 header["identity"]["version"] = "2.0.0"
-                (source / "ability.yaml").write_text(yaml.safe_dump(header))
+                (source / "ability.yaml").write_text(
+                    yaml.safe_dump(header), encoding="utf-8", newline="\n"
+                )
                 declaration = read_mcp_declaration(source, header, "demo.zip")
                 with pytest.raises(CoreError, match="部署配置"):
                     await mcp.discover("unknown")

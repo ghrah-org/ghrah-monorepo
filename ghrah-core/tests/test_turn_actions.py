@@ -177,8 +177,7 @@ async def test_managed_end_task_settles_once_and_skips_remaining_calls(tmp_path,
         later = ToolCall("late", BIND_MEMBER.member, {"ref": asdict(INFO)})
         model = Model(
             (end,) if withdraw else (end, later),
-            {"bind_member", "branch_info"}
-            | (set() if withdraw else {"finish"}),
+            {"bind_member", "branch_info"} | (set() if withdraw else {"finish"}),
             {"finish": {"error": "ABILITY_DENIED"}} if withdraw else None,
         )
         result = await core.run_claim(claim, model, TurnSignal())

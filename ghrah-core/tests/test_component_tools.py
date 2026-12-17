@@ -268,14 +268,22 @@ async def test_component_host_uses_real_turn_authorization_and_ledger(tmp_path):
             return claim
 
         offline = Loopback({"error": "TOOL_UNAVAILABLE"})
-        await roundtrip("offline", offline)
-        assert offline.declaration[0:2] == ("echo", REF)
+        target = BranchTarget(agent, session)
+        pending = core.messages.accept_external(
+            "viewer", target, Submission("offline", "Echo")
+        ).turn
+        with pytest.raises(CoreError) as missing:
+            core.claim_next(run, 1)
+        assert missing.value.code == "BOUND_MEMBER_MISSING"
+        assert "demo.tools@0.1.0/demo.tools.echo（可执行实现未装配）" in str(missing.value)
+        assert offline.declaration is None
+        core.messages.abort(agent, pending.turn_id)
 
         registry.admit(FIRST)
         registry.register(FIRST, SOURCE.contract, (REF,), host.execute)
         online = Loopback({"value": "sample"})
         claim = await roundtrip("online", online)
-        assert offline.declaration == online.declaration
+        assert online.declaration[0:2] == ("echo", REF)
         ref, address, arguments = host.calls[0]
         assert (ref, arguments) == (REF, {"value": "sample"})
         assert (address.agent_id, address.instance_id, address.branch_id) == (

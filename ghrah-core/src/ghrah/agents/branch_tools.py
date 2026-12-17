@@ -89,9 +89,7 @@ def resolve_branch_tools(
     abilities: AbilityAccess, agent_id: str, config: BranchConfiguration, *, strict: bool = True
 ) -> ResolvedTools:
     """从实例当前绑定成员解析全部声明；运行路径严格，管理视图保留缺失诊断。"""
-    current = {
-        tool.name: tool for tool in abilities.authorized_tools(agent_id, strict=strict)
-    }
+    current = {tool.name: tool for tool in abilities.authorized_tools(agent_id, strict=strict)}
     grants = abilities.granted_members(agent_id)
     entries: dict[str, BoundTool] = {}
     for ref in SYSTEM_ENTRIES:
@@ -263,8 +261,7 @@ def pin_branch_bindings(
         return after
     old = {(item.name, item.ref): item for item in before.bindings}
     current = {
-        (tool.name, tool.ref): tool
-        for tool in abilities.authorized_tools(agent_id, strict=False)
+        (tool.name, tool.ref): tool for tool in abilities.authorized_tools(agent_id, strict=False)
     }
     bindings = []
     for binding in after.bindings:
