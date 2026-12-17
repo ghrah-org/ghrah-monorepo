@@ -32,6 +32,7 @@ export const AgentAbilities = defineComponent({
     const packageKey = ref("");
     const versionKey = ref("");
     const memberKey = ref("");
+    const memberQuery = ref("");
     let optionRequest: AbortController | undefined;
 
     const packageGroups = computed(() => {
@@ -66,10 +67,15 @@ export const AgentAbilities = defineComponent({
       const versions = currentPackage.value ? packageVersions(currentPackage.value) : [];
       return versions.find((version) => version.key === versionKey.value) ?? versions[0];
     });
-    const currentMember = computed(() => {
-      const members = currentVersion.value ? versionMembers(currentVersion.value) : [];
-      return members.find((member) => member.member === memberKey.value) ?? members[0];
+    const versionCandidates = computed(() => currentVersion.value ? versionMembers(currentVersion.value) : []);
+    const candidateMembers = computed(() => {
+      const query = memberQuery.value.trim().toLocaleLowerCase();
+      if (!query) return versionCandidates.value;
+      return versionCandidates.value.filter((member) =>
+        `${member.member} ${member.description}`.toLocaleLowerCase().includes(query));
     });
+    const currentMember = computed(() =>
+      candidateMembers.value.find((member) => member.member === memberKey.value) ?? candidateMembers.value[0]);
     const optionId = `${id}-member-option`;
 
     async function loadOptions(): Promise<void> {
@@ -121,37 +127,110 @@ export const AgentAbilities = defineComponent({
       };
       changeItems([...page.data.value.items, added]);
       memberKey.value = "";
+      memberQuery.value = "";
     }
-    function memberOption(member: OptionMember) {
-      return h("option", { key: member.member, value: member.member }, member.description ? `${member.member} · ${member.description}` : member.member);
+    function kindLabel(kind: OptionMember["type"]): string {
+      return kind === "skill" ? "技能" : kind === "mcp" ? "MCP" : "工具";
+    }
+    function memberName(member: string): string {
+      const index = member.lastIndexOf(".");
+      return index >= 0 && index < member.length - 1 ? member.slice(index + 1) : member;
+    }
+    function resetPicker(): void {
+      versionKey.value = "";
+      memberKey.value = "";
+      memberQuery.value = "";
+    }
+    function memberChoice(member: OptionMember) {
+      const selected = member.member === currentMember.value?.member;
+      return h("label", {
+        key: member.member, class: "agent-ability-member-choice", "data-selected": String(selected),
+      }, [
+        h("input", {
+          type: "radio", name: `${id}-member`, value: member.member, checked: selected,
+          disabled: command.busy.value, "aria-label": member.member,
+          onChange: () => { memberKey.value = member.member; },
+        }),
+        h("span", { class: "agent-ability-member-choice-body" }, [
+          h("span", { class: "agent-ability-member-choice-title" }, [
+            h("code", { title: member.member }, memberName(member.member)),
+            h("span", { class: "project-status-chip" }, kindLabel(member.type)),
+          ]),
+          member.description && h("span", { class: "agent-ability-member-choice-description" }, member.description),
+        ]),
+      ]);
     }
     function addMemberForm() {
       if (!props.editable) return null;
-      if (optionsLoading.value) return h("p", { role: "status" }, "正在读取能力目录…");
+      if (optionsLoading.value) return h("p", { role: "status", class: "agent-ability-catalog-status" }, "正在读取能力目录…");
       if (optionsError.value) return notice(optionsError.value);
-      if (!currentPackage.value || !currentVersion.value || !currentMember.value) {
-        return options.value.length === 0 ? h("p", "暂无可添加的能力成员。") : null;
-      }
-      return h("div", { class: "agent-ability-add" }, [
-        h("h5", "添加成员"),
-        h("div", { class: "agent-ability-add-fields" }, [
-          h("label", ["能力包", h("select", {
-            "aria-label": "添加成员的能力包", value: currentPackage.value.full_name, disabled: command.busy.value,
-            onChange: (event: Event) => { packageKey.value = selectedValue(event); versionKey.value = ""; memberKey.value = ""; },
-          }, availablePackages.value.map((pkg) => h("option", { key: pkg.full_name, value: pkg.full_name }, `${pkg.full_name} · ${pkg.title}`)))]),
-          h("label", ["版本", h("select", {
-            "aria-label": "添加成员的版本", value: currentVersion.value.key, disabled: command.busy.value || packageVersions(currentPackage.value).length < 2,
-            onChange: (event: Event) => { versionKey.value = selectedValue(event); memberKey.value = ""; },
-          }, packageVersions(currentPackage.value).map((version) => h("option", { key: version.key, value: version.key }, version.label)))]),
-          h("label", ["成员", h("select", {
-            "aria-label": "添加的成员", value: currentMember.value.member, disabled: command.busy.value,
-            onChange: (event: Event) => { memberKey.value = selectedValue(event); },
-          }, versionMembers(currentVersion.value).map(memberOption))]),
-          h("button", {
-            type: "button", disabled: command.busy.value || page.loading.value, onClick: addMember,
-          }, "添加成员"),
+      if (options.value.length === 0) return h("p", "暂无可添加的能力成员。");
+      if (!currentPackage.value || !currentVersion.value) return null;
+      return h("div", { class: "agent-ability-add", "aria-labelledby": `${id}-add-title` }, [
+        h("div", { class: "agent-ability-add-head" }, [
+          h("div", { class: "agent-ability-add-heading" }, [
+            h("span", { class: "agent-ability-add-icon", "aria-hidden": "true" }, "+"),
+            h("div", [
+              h("h5", { id: `${id}-add-title` }, "添加成员"),
+              h("p", "从能力目录选取一个成员加入实例成员池。"),
+            ]),
+          ]),
+          h("span", { class: "agent-ability-add-count" }, `${candidateMembers.value.length} 个可选`),
         ]),
-        currentMember.value.description && h("p", { id: optionId, class: "agent-ability-member-description" }, currentMember.value.description),
+        h("div", { class: "agent-ability-add-fields" }, [
+          h("label", { class: "agent-ability-add-field" }, [
+            h("span", { class: "agent-ability-add-label" }, "能力包"),
+            h("select", {
+              "aria-label": "添加成员的能力包", value: currentPackage.value.full_name, disabled: command.busy.value,
+              onChange: (event: Event) => { packageKey.value = selectedValue(event); resetPicker(); },
+            }, availablePackages.value.map((pkg) => h("option", { key: pkg.full_name, value: pkg.full_name }, `${pkg.full_name} · ${pkg.title}`))),
+          ]),
+          h("label", { class: "agent-ability-add-field" }, [
+            h("span", { class: "agent-ability-add-label" }, "版本"),
+            h("select", {
+              "aria-label": "添加成员的版本", value: currentVersion.value.key, disabled: command.busy.value || packageVersions(currentPackage.value).length < 2,
+              onChange: (event: Event) => { versionKey.value = selectedValue(event); memberKey.value = ""; memberQuery.value = ""; },
+            }, packageVersions(currentPackage.value).map((version) => h("option", { key: version.key, value: version.key }, version.label))),
+          ]),
+        ]),
+        h("div", { class: "agent-ability-member-picker" }, [
+          h("div", { class: "agent-ability-member-picker-head" }, [
+            h("span", { class: "agent-ability-add-label" }, "成员"),
+            versionCandidates.value.length > 4 && h("label", { class: "agent-ability-add-search" }, [
+              h("span", { class: "agent-ability-add-search-label" }, "搜索"),
+              h("input", {
+                type: "search", value: memberQuery.value, disabled: command.busy.value,
+                placeholder: "按名称或说明筛选", "aria-label": "搜索可添加的成员",
+                onInput: (event: Event) => {
+                  memberQuery.value = event.target instanceof HTMLInputElement ? event.target.value : "";
+                  memberKey.value = "";
+                },
+              }),
+            ]),
+          ]),
+          candidateMembers.value.length === 0
+            ? h("div", { class: "agent-ability-add-empty" }, [
+              h("p", `没有匹配“${memberQuery.value.trim()}”的成员。`),
+              h("button", { type: "button", onClick: () => { memberQuery.value = ""; memberKey.value = ""; } }, "清除搜索"),
+            ])
+            : h("div", { class: "agent-ability-member-list", role: "radiogroup", "aria-label": "选择要添加的成员" },
+              candidateMembers.value.map(memberChoice)),
+          currentMember.value && h("div", { class: "agent-ability-add-selection" }, [
+            h("div", { class: "agent-ability-add-selected" }, [
+              h("span", { class: "agent-ability-add-selected-label" }, "已选成员"),
+              h("div", { class: "agent-ability-add-selected-title" }, [
+                h("code", { title: currentMember.value.member }, currentMember.value.member),
+                h("span", { class: "project-status-chip" }, kindLabel(currentMember.value.type)),
+              ]),
+              h("p", { id: optionId, class: "agent-ability-member-description" },
+                currentMember.value.description || "该成员暂未提供说明。"),
+            ]),
+            h("button", {
+              type: "button", class: "agent-ability-add-submit",
+              disabled: command.busy.value || page.loading.value, onClick: addMember,
+            }, [h("span", { "aria-hidden": "true" }, "+"), "添加到成员池"]),
+          ]),
+        ]),
       ]);
     }
     function versionSelect(item: AgentAbility) {
@@ -171,7 +250,7 @@ export const AgentAbilities = defineComponent({
           h("div", { class: "agent-ability-member-main" }, [
             h("div", { class: "agent-ability-member-head" }, [
               h("h6", item.ref.member),
-              h("span", { class: "project-status-chip" }, item.kind === "skill" ? "技能" : item.kind === "mcp" ? "MCP" : "工具"),
+              h("span", { class: "project-status-chip" }, kindLabel(item.kind)),
               h("span", { class: "project-status-chip" }, item.visible ? "可见" : "不可见"),
               h("span", { class: "project-status-chip" }, item.bind ? "已绑定 · 已授权" : "未绑定 · 未授权"),
               !item.available && h("span", { class: "project-status-chip" }, "当前版本不可用"),
