@@ -312,6 +312,9 @@ export const AgentAbilities = defineComponent({
       ]);
     }
 
+    const missingMembers = computed(() => [...packageGroups.value.values()]
+      .flat().filter((item) => item.bind && item.problem !== null));
+
     function packageActions(name: string) {
       if (!props.editable) return null;
       const versions = switchVersions(name);
@@ -357,6 +360,14 @@ export const AgentAbilities = defineComponent({
         }, "刷新能力"),
       ]),
       notice(page.error.value || command.error.value),
+      missingMembers.value.length > 0 && h("aside", { class: "agent-ability-missing", role: "alert" }, [
+        h("strong", `${missingMembers.value.length} 个已绑定成员缺失实现`),
+        h("p", "这些成员仍在实例成员池中，但当前无法执行；请恢复对应实现、切换到可用版本或解除绑定。"),
+        h("ul", missingMembers.value.map((item) => h("li", { key: `${item.ref.package}:${item.ref.member}` }, [
+          h("code", `${item.ref.member}@${item.ref.version || "未指定版本"}`),
+          h("span", item.problem ?? ""),
+        ]))),
+      ]),
       page.loading.value && !packageGroups.value.size && h("p", { role: "status" }, "正在读取能力…"),
       !page.loading.value && !page.error.value && !packageGroups.value.size && page.data.value.next === null
         && h("p", "该 Agent 的成员池为空，可在下方添加成员。"),

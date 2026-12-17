@@ -166,6 +166,7 @@ export interface AgentAbility {
   visible: boolean;
   bind: boolean;
   available: boolean;
+  problem: string | null;
   versions: string[];
   allowed?: boolean;
   source?: string | null;
@@ -293,7 +294,7 @@ function ability(value: unknown): AgentAbility {
   if (kind !== "operation" && kind !== "skill" && kind !== "mcp") throw new TypeError("实例成员类型无效");
   return {
     ref: abilityRef(data.ref), description: text(data.description), kind,
-    visible: data.visible, bind: data.bind, available: data.available,
+    visible: data.visible, bind: data.bind, available: data.available, problem: nullable(data.problem),
     versions: rows(data.versions, text), bindings: rows(data.bindings, text),
   };
 }

@@ -40,7 +40,7 @@ export function newPoolMember(
   return {
     ref: { package: pkg.full_name, version: version.key, member: member.member },
     description: member.description, kind: member.type, visible: true, bind: false,
-    available: true, versions: pkg.versions.map((row) => row.key), bindings: [],
+    available: true, problem: null, versions: pkg.versions.map((row) => row.key), bindings: [],
   };
 }
 

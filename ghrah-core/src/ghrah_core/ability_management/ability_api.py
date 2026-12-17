@@ -185,19 +185,13 @@ class AbilityApi:
 
     def _instance_members(self, agent_id: str) -> list[dict]:
         raw = self._core.abilities.instance_member_snapshot(agent_id)
-        grants = {
-            (ref.package, ref.member): ref.version
-            for ref in self._core.abilities.granted_members(agent_id)
-        }
         members = []
         for stored in raw:
             package = member_package(stored)
             member = qualified_member_name(package, stored["member"])
             local = runtime_member_name(package, member)
             versions = self._library.member_versions(package, local)
-            version = stored.get("version") or grants.get((package, local))
-            if not version and versions:
-                version = versions[0]
+            version = stored.get("version") or ""
             entry = {
                 **stored,
                 "member": member,
@@ -221,6 +215,11 @@ class AbilityApi:
                 definition = self._library.member(ref)
             except CoreError:
                 definition = None
+            problem = (
+                self._core.abilities.member_problem(ref)
+                if ref.version
+                else "缺少有效版本，无法解析绑定成员"
+            )
             axes = stored.get("axes") or {}
             bind = bool(axes.get("bind"))
             versions = stored.pop("_versions")
@@ -239,8 +238,11 @@ class AbilityApi:
                     "bindable": bool(state and state.bindable),
                     "grantable": bool(state and state.grantable),
                     "available": bool(
-                        definition is not None and self._library.template_candidate(ref)
+                        definition is not None
+                        and problem is None
+                        and self._library.template_candidate(ref)
                     ),
+                    "problem": problem,
                     "bindings": list(self._core.abilities.bindings(agent_id, ref))
                     if state is not None
                     else [],

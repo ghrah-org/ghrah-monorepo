@@ -27,7 +27,7 @@ function installed(name: string, version: string, memberName: string, flags: Par
   const full = name + "." + memberName;
   return {
     ref: { package: name, version, member: full }, description: memberName + " 说明", kind: "operation",
-    visible: true, bind: false, available: true, versions: [version], bindings: [], ...flags,
+    visible: true, bind: false, available: true, problem: null, versions: [version], bindings: [], ...flags,
   };
 }
 

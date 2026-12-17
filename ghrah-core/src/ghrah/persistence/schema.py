@@ -31,12 +31,13 @@ from ghrah.persistence.branch_fork_schema import BRANCH_FORK_SCHEMA
 from ghrah.persistence.context_schema import CONTEXT_SCHEMA
 from ghrah.persistence.database import APPLICATION_ID, transaction
 from ghrah.persistence.human_input_schema import HUMAN_INPUT_SCHEMA
+from ghrah.persistence.member_authority_migration import migrate_member_authority
 from ghrah.persistence.message_schema import (
     MESSAGE_SCHEMA,
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 39
+SCHEMA_VERSION = 40
 _MODEL_OPTIONS = "model_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(model_options))"
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
@@ -182,6 +183,11 @@ def initialize_database(db: sqlite3.Connection) -> None:
     owner = db.execute("PRAGMA application_id").fetchone()[0]
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if (owner, version) == (APPLICATION_ID, SCHEMA_VERSION):
+        return
+    if (owner, version) == (APPLICATION_ID, SCHEMA_VERSION - 1):
+        with transaction(db):
+            migrate_member_authority(db)
+            db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         return
     empty = (owner, version) == (0, 0) and db.execute(
         "SELECT 1 FROM sqlite_schema LIMIT 1"

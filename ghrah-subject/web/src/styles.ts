@@ -350,6 +350,18 @@ export const styles = `
 .subject-project .agent-ability-members { list-style: none; margin: 0; padding: 0; }
 .subject-project .agent-chain-detail dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--project-space-1) 0.75rem; }
 .subject-project .agent-chain-detail dd { margin: 0; overflow-wrap: anywhere; }
+.subject-project .agent-ability-missing {
+  display: grid;
+  gap: var(--project-space-2);
+  padding: var(--project-space-3);
+  border: var(--project-border-width) solid var(--project-warning, #b66a00);
+  border-radius: var(--project-radius-md);
+  background: var(--project-warning-soft, #fff7e6);
+  color: var(--project-text, inherit);
+}
+.subject-project .agent-ability-missing ul { display: grid; gap: 0.25rem; margin: 0; padding: 0; list-style: none; }
+.subject-project .agent-ability-missing li { display: flex; flex-wrap: wrap; gap: 0.5rem; overflow-wrap: anywhere; }
+.subject-project .agent-ability-missing span { color: var(--project-muted); }
 .subject-project .agent-ability-package {
   border: var(--project-border-width) solid var(--project-border);
   border-radius: var(--project-radius-md);
