@@ -49,7 +49,7 @@ def endpoint_profile(name: str | None, database: Path | None) -> dict | None:
         "api_format": format_name,
         "model": endpoint.model.model_name,
         "context_window_tokens": limits.window if limits else None,
-        "tools": format_name == CHAT and caps.supports_function_calling,
+        "tools": format_name in (CHAT, RESPONSES) and caps.supports_function_calling,
         "vision": caps.supports_vision,
         "reasoning": caps.supports_reasoning,
     }

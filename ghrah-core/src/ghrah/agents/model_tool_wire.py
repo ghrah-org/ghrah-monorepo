@@ -193,3 +193,78 @@ def chat_dialogue(inputs: tuple[ModelInput, ...]) -> list[dict]:
         else:
             dialogue.append({"role": item.role, "content": item.text})
     return dialogue
+
+
+def responses_dialogue(inputs: tuple[ModelInput, ...]) -> tuple[list[dict], str | None]:
+    """把工具历史编码为 Responses 输入项，系统消息独立为指令。"""
+    dialogue: list[dict] = []
+    instructions: list[str] = []
+    grouped = False
+    for item in inputs:
+        if isinstance(item, ToolCall):
+            if not grouped and item.visible_text:
+                dialogue.append({"role": "assistant", "content": item.visible_text})
+            grouped = True
+            dialogue.append(
+                {
+                    "type": "function_call",
+                    "call_id": item.call_id,
+                    "name": item.name,
+                    "arguments": encode_tool_json(item.arguments),
+                }
+            )
+        elif isinstance(item, ToolResult):
+            grouped = False
+            dialogue.append(
+                {
+                    "type": "function_call_output",
+                    "call_id": item.call_id,
+                    "output": encode_tool_json(item.value),
+                }
+            )
+        elif item.role == "system":
+            grouped = False
+            instructions.append(item.text)
+        else:
+            grouped = False
+            dialogue.append({"role": item.role, "content": item.text})
+    return dialogue, "\n".join(instructions) or None
+
+
+def read_responses_calls(result: dict) -> tuple[ToolCall, ...]:
+    """解析 Responses 函数调用，保留首个调用旁的可见文本。"""
+    output = result["output"]
+    if not isinstance(output, list):
+        raise ModelError("INVALID_MODEL_OUTPUT")
+    visible = []
+    for item in output:
+        if isinstance(item, dict) and item.get("type") == "message":
+            content = item.get("content", [])
+            if isinstance(content, list):
+                visible.extend(
+                    part["text"]
+                    for part in content
+                    if isinstance(part, dict)
+                    and part.get("type") == "output_text"
+                    and isinstance(part.get("text"), str)
+                )
+    calls = []
+    try:
+        text = "\n".join(visible)
+        for item in output:
+            if not isinstance(item, dict) or item.get("type") != "function_call":
+                continue
+            arguments = item["arguments"]
+            if not isinstance(arguments, str) or len(arguments.encode()) > MAX_TOOL_BYTES:
+                raise ValueError
+            calls.append(
+                {
+                    "call_id": item["call_id"],
+                    "name": item["name"],
+                    "arguments": json.loads(arguments),
+                    "visible_text": text if not calls else "",
+                }
+            )
+    except (KeyError, TypeError, ValueError, RecursionError) as exc:
+        raise ModelError("INVALID_MODEL_OUTPUT") from exc
+    return read_calls(calls)

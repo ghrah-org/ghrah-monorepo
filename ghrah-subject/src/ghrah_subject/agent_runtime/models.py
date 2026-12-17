@@ -1,6 +1,8 @@
 """现有 Agentconf 端点的最小文本适配。"""
 
 import asyncio
+import json
+import logging
 import math
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -11,7 +13,14 @@ from urllib.parse import urlsplit
 from agentconf.models.resolved import ResolvedModelEndpoint
 from aiohttp import ClientError, ClientSession, ClientTimeout
 from ghrah.agents.model_options import ModelOptions
-from ghrah.agents.model_tool_wire import ToolDefinition, chat_dialogue, input_wire, read_chat_calls
+from ghrah.agents.model_tool_wire import (
+    ToolDefinition,
+    chat_dialogue,
+    input_wire,
+    read_chat_calls,
+    read_responses_calls,
+    responses_dialogue,
+)
 from ghrah.agents.turn_state import ModelInput
 from ghrah.chat.actor import Message, ModelError, TextModel
 from ghrah_core.project_runtime.endpoint_token_budget import (
@@ -29,6 +38,8 @@ ENDPOINTS = {
     RESPONSES: ("https://api.openai.com/v1", "/responses"),
     MESSAGES: ("https://api.anthropic.com/v1", "/messages"),
 }
+
+LOGGER = logging.getLogger(__name__)
 
 
 def _texts(items: list[dict], kind: str) -> str:
@@ -104,7 +115,7 @@ class EndpointModel:
         connection = endpoint.connection
         self.format = connection.api_format
         self.supports_tool_calls = (
-            self.format == CHAT
+            self.format in (CHAT, RESPONSES)
             and (caps.supports_function_calling if overrides.tools is None else overrides.tools)
             is True
         )
@@ -213,16 +224,30 @@ class EndpointModel:
         token: str | None,
         read: ReadBlock,
     ) -> EndpointReply:
-        """在已验证的 Chat Completions 端点续跑工具对话。"""
+        """在已验证的 Chat Completions 或 Responses 端点续跑工具对话。"""
         if not self.supports_tool_calls:
             raise ModelError("MODEL_TOOLS_UNSUPPORTED")
-        dialogue = chat_dialogue(inputs)
-        sources = (item for item in inputs if isinstance(item, Message))
-        targets = (item for item in dialogue if item["role"] != "tool" and "tool_calls" not in item)
+        if self.format == RESPONSES:
+            dialogue, instructions = responses_dialogue(inputs)
+            sources = (
+                item for item in inputs if isinstance(item, Message) and item.role != "system"
+            )
+            targets = (item for item in dialogue if item.get("role") in ("user", "assistant"))
+            body = {"model": self.model, "input": dialogue, "store": False}
+            if instructions:
+                body["instructions"] = instructions
+            if tools:
+                body["tools"] = [{"type": "function", **tool} for tool in tools]
+        else:
+            dialogue = chat_dialogue(inputs)
+            sources = (item for item in inputs if isinstance(item, Message))
+            targets = (
+                item for item in dialogue if item["role"] != "tool" and "tool_calls" not in item
+            )
+            body = {"model": self.model, "messages": dialogue}
+            if tools:
+                body["tools"] = [{"type": "function", "function": tool} for tool in tools]
         await self._attach_assets(list(zip(targets, sources, strict=True)), token, read)
-        body = {"model": self.model, "messages": dialogue}
-        if tools:
-            body["tools"] = [{"type": "function", "function": tool} for tool in tools]
         return await self._send(body)
 
     async def _attach_assets(
@@ -259,6 +284,20 @@ class EndpointModel:
         body.update(self.parameters)
         if self.token_limits is not None:
             self.token_limits.cap_response(self.format, body)
+        messages = body.get("messages", body.get("input", []))
+        tools = body.get("tools", body.get("functions", []))
+        LOGGER.info(
+            "模型调用实际请求 %s",
+            json.dumps(
+                {
+                    "model": self.model,
+                    "messages": messages,
+                    "tools": tools,
+                },
+                ensure_ascii=False,
+                default=str,
+            ),
+        )
         try:
             async with self.session.post(
                 self.url,
@@ -309,6 +348,25 @@ class EndpointModel:
                 if not isinstance(text, str):
                     raise ModelError("INVALID_MODEL_OUTPUT")
                 return EndpointReply(text, usage)
+            if self.format == RESPONSES:
+                output = result.get("output")
+                items = output if isinstance(output, list) else []
+                calls = [
+                    item
+                    for item in items
+                    if isinstance(item, dict) and item.get("type") == "function_call"
+                ]
+                shape = (
+                    f"status={result.get('status')} output={type(output).__name__} "
+                    f"tool_calls={len(calls)}"
+                )
+                if result.get("status", "completed") != "completed":
+                    raise ModelError("MODEL_INCOMPLETE")
+                if calls:
+                    stage = "tool_calls"
+                    if "tools" not in body:
+                        raise ModelError("MODEL_TOOLS_UNSUPPORTED")
+                    return EndpointReply(None, usage, tool_calls=read_responses_calls(result))
             if self.format == MESSAGES and result.get("stop_reason") == "max_tokens":
                 shape = "finish=max_tokens"
                 raise ModelError("MODEL_INCOMPLETE")

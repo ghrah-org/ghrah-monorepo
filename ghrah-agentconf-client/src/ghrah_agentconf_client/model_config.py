@@ -349,7 +349,7 @@ class ModelConfig:
                     "api_format": api_format,
                     "model": resolved.model.model_name,
                     "context_window_tokens": window,
-                    "tools": api_format == "openai.chat_completions"
+                    "tools": api_format in ("openai.chat_completions", "openai.responses")
                     and caps.supports_function_calling,
                     "vision": caps.supports_vision,
                     "reasoning": caps.supports_reasoning,
