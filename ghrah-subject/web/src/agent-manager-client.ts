@@ -292,7 +292,7 @@ function ability(value: unknown): AgentAbility {
   const kind = text(data.kind);
   if (kind !== "operation" && kind !== "skill" && kind !== "mcp") throw new TypeError("实例成员类型无效");
   return {
-    ref: abilityRef(data), description: text(data.description), kind,
+    ref: abilityRef(data.ref), description: text(data.description), kind,
     visible: data.visible, bind: data.bind, available: data.available,
     versions: rows(data.versions, text), bindings: rows(data.bindings, text),
   };
