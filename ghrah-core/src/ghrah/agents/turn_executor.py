@@ -252,18 +252,19 @@ class TurnExecutor:
         )
 
     async def _generate(self, execution: _Execution, model: ToolModel, signal: TurnSignal) -> None:
-        self._refresh_tool_policy(execution, model)
         claim, state = execution.claim, execution.state
         prepare = getattr(model, "prepare", None)
         managed = getattr(model, "managed_tool_calls", False) is True
+        if callable(prepare):
+            state.endpoint_revision = await signal.work(prepare(state.endpoint_revision))
+        self._refresh_tool_policy(execution, model)
+        claim = execution.claim
         policy = claim.tool_policy
         tools = (policy.managed if managed else policy.legacy) if policy is not None else ()
         if claim.checkpoint is not None and not tools:
             self._require_conversation(claim, model)
         if self._messages.require_claim(claim).delivery.pause_mode:
             return
-        if callable(prepare):
-            state.endpoint_revision = await signal.work(prepare(state.endpoint_revision))
         previous_text = next(
             (
                 item.visible_text
