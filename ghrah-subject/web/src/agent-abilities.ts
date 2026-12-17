@@ -439,6 +439,7 @@ export const AgentAbilities = defineComponent({
         ]),
       ]),
       notice(page.error.value || command.error.value),
+      addMemberForm(),
       counts.value.total > 0 && h("dl", { class: "agent-ability-stats", "aria-label": "成员池概览" }, [
         h("div", { class: "agent-ability-stat", "data-tone": "total" }, [
           h("dt", "成员总数"), h("dd", counts.value.total), h("small", "能力池内全部成员"),
@@ -493,7 +494,6 @@ export const AgentAbilities = defineComponent({
       filteredPackages.value.length > 0 && h("div", { class: "agent-ability-packages" },
         filteredPackages.value.map((entry, index) => packageCard(entry.name, entry.all, entry.items, index))),
       more(page.data.value.next !== null, page.loading.value || command.busy.value, () => page.read(true)),
-      addMemberForm(),
     ]);
   },
 });
