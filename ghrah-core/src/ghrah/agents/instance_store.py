@@ -4,6 +4,7 @@ import json
 import sqlite3
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Protocol
+from uuid import uuid4
 
 if TYPE_CHECKING:
     from ghrah.ability.records import ToolRef
@@ -91,26 +92,10 @@ def record_created_instance(
     selected: tuple[ToolRef, ...] | None = None,
 ) -> None:
     """把新建 Agent 的完整配置和冻结成员定义写入实例表。"""
-    from ghrah.ability.records import ToolRef
-
     row = db.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
     if row is None:
         raise ValueError("新建 Agent 缺少身份记录")
-    granted = [
-        ToolRef(r["package"], r["version"], r["member"])
-        for r in db.execute(
-            "SELECT package, version, member FROM allowed_tool_grants "
-            "WHERE agent_id = ? ORDER BY package, version, member",
-            (agent_id,),
-        )
-    ]
-    refs = list(visible) if visible is not None else granted
-    bound = {
-        f"{r['package']}.{r['member']}"
-        for r in db.execute(
-            "SELECT package, member FROM tool_bindings WHERE agent_id = ?", (agent_id,)
-        )
-    }
+    refs = list(visible or ())
     chosen = None if selected is None else set(selected)
     members = []
     mcp_refs: set[str] = set()
@@ -126,10 +111,12 @@ def record_created_instance(
             member["data"].update(server=mcp["server"], tool=mcp["tool"])
             if mcp.get("read_only"):
                 member["data"]["read_only"] = True
-        member["axes"] = {
-            "visible": True,
-            "bind": (ref in chosen if chosen is not None else definition["member"] in bound),
-        }
+        bound = ref in chosen if chosen is not None else False
+        axes: dict = {"visible": True, "bind": bound}
+        alias = str(definition.get("member", ref.member)).rsplit(".", 1)[-1]
+        if bound and definition.get("type") != "skill" and alias != "conversation":
+            axes["tools"] = {alias: {"id": uuid4().hex, "default": True}}
+        member["axes"] = axes
         members.append(member)
     config = _config(row, agent_id, name)
     now = _now()
@@ -160,9 +147,33 @@ def read_instance_members(db: sqlite3.Connection, agent_id: str) -> list[dict] |
 
 def write_instance_members(db: sqlite3.Connection, agent_id: str, members: list[dict]) -> None:
     """在当前事务中保存实例成员池的完整快照。"""
-    db.execute(
+    payload = json.dumps(members, ensure_ascii=False, sort_keys=True)
+    cursor = db.execute(
         "UPDATE agent_instances SET members = ?, updated_at = ? WHERE agent_id = ?",
-        (json.dumps(members, ensure_ascii=False, sort_keys=True), _now(), agent_id),
+        (payload, _now(), agent_id),
+    )
+    if cursor.rowcount == 1:
+        return
+    row = db.execute(
+        "SELECT a.*, COALESCE(c.name, a.name) AS snapshot_name FROM agents a "
+        "LEFT JOIN agent_creations c ON c.agent_id = a.agent_id WHERE a.agent_id = ?",
+        (agent_id,),
+    ).fetchone()
+    if row is None:
+        return
+    config = _config(row, agent_id, row["snapshot_name"])
+    now = _now()
+    db.execute(
+        "INSERT INTO agent_instances (agent_id, name, config, members, surface, mcp_refs, "
+        "incarnation_id, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, '[]', NULL, ?, ?)",
+        (
+            agent_id,
+            row["snapshot_name"],
+            json.dumps(config, ensure_ascii=False, sort_keys=True),
+            payload,
+            now,
+            now,
+        ),
     )
 
 

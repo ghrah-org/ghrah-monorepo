@@ -218,15 +218,11 @@ class AgentDirectory:
             )
             if not created.rowcount:
                 raise CoreError("AGENT_NAME_CONFLICT", "此调用者已有同名 Agent")
-            db.executemany(
-                """INSERT INTO ability_grants (agent_id, package, version, member, source, allowed)
-                   VALUES (?, ?, ?, ?, 'template', 1)""",
-                ((agent_id, *ref) for ref in refs),
-            )
-            if bind is not None:
-                bind(db, agent_id)
+            refs = tuple(refs)
             if snapshot is not None:
                 snapshot(db, agent_id, name)
+            if bind is not None:
+                bind(db, agent_id)
             seed_agent_configuration(db, agent_id)
             ensure_main_root(db, agent_id)
         return agent_id, True

@@ -144,41 +144,6 @@ SCHEMA = (
         FOREIGN KEY (package, version) REFERENCES ability_packages(package, version)
     )
     """,
-    """
-    CREATE TABLE ability_grants (
-        agent_id TEXT NOT NULL REFERENCES agents(agent_id),
-        package TEXT NOT NULL,
-        version TEXT NOT NULL,
-        member TEXT NOT NULL,
-        source TEXT NOT NULL CHECK (source IN ('admin', 'template')),
-        allowed INTEGER NOT NULL CHECK (allowed IN (0, 1)),
-        PRIMARY KEY (agent_id, package, version, member, source),
-        FOREIGN KEY (package, version, member) REFERENCES ability_members(package, version, member)
-    )
-    """,
-    """
-    CREATE VIEW allowed_tool_grants AS
-    SELECT agent_id, package, version, member
-    FROM ability_grants
-    GROUP BY agent_id, package, version, member
-    HAVING COALESCE(
-        MAX(CASE WHEN source = 'admin' THEN allowed END),
-        MAX(CASE WHEN source = 'template' THEN allowed END)
-    ) = 1
-    """,
-    f"""
-    CREATE TABLE tool_bindings (
-        binding_id TEXT PRIMARY KEY,
-        agent_id TEXT NOT NULL REFERENCES agents(agent_id),
-        name TEXT NOT NULL,
-        package TEXT NOT NULL,
-        version TEXT NOT NULL,
-        member TEXT NOT NULL,
-        {_AGENT_DEFAULT_BINDING},
-        UNIQUE (agent_id, name),
-        FOREIGN KEY (package, version, member) REFERENCES ability_members(package, version, member)
-    )
-    """,
     CREATIONS,
     *MODEL_USAGE_SCHEMA,
     *ACTION_CHAIN_STORAGE_SCHEMA,

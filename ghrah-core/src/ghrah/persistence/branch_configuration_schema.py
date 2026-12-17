@@ -52,10 +52,16 @@ _SEED_CONFIGURATION = """
         'max_iterations', a.max_iterations,
         'communication_timeout', a.communication_timeout,
         'tool_mode', 'inherit',
-        'abilities', json((SELECT json_group_array(json_object(
-            'package', g.package, 'version', g.version, 'member', g.member
-        )) FROM (SELECT package, version, member FROM allowed_tool_grants
-                 WHERE agent_id = a.agent_id ORDER BY package, version, member) g)),
+        'abilities', json(COALESCE((SELECT json_group_array(json_object(
+            'package', CASE WHEN COALESCE(json_extract(m.value, '$.name'), '') = ''
+                THEN json_extract(m.value, '$.namespace')
+                ELSE json_extract(m.value, '$.namespace') || '.'
+                     || json_extract(m.value, '$.name') END,
+            'version', json_extract(m.value, '$.version'),
+            'member', json_extract(m.value, '$.member')
+        )) FROM json_each((SELECT i.members FROM agent_instances i
+                           WHERE i.agent_id = a.agent_id)) AS m
+           WHERE json_extract(m.value, '$.axes.bind') = 1), '[]')),
         'bindings', json('[]')
     )
     FROM agents a

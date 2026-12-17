@@ -96,14 +96,18 @@ def test_creation_persists_original_instance_model_without_normalized_fields(tmp
         member = next(item for item in members if item["member"] == "ghrah.core.branch_info")
         assert member["namespace"] == "ghrah"
         assert member["name"] == "core"
-        assert member["version"] is None
+        assert member["version"] == "0.1.0"
         assert member["type"] == "operation"
         assert member["ability_type"] == "kernel"
-        assert member["axes"] == {"visible": True, "bind": True}
+        assert member["axes"]["visible"] is True
+        assert member["axes"]["bind"] is True
+        assert "branch_info" in member["axes"]["tools"]
         assert member["data"]
-        # 旧运行器只读取老表，不需要理解规范化授权和绑定索引。
-        db.execute("DROP TABLE tool_bindings")
-        db.execute("DROP TABLE ability_grants")
+        # 运行器只依赖实例成员池，不需要独立的授权或工具绑定索引表。
+        assert not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+            "AND name IN ('ability_grants', 'tool_bindings')"
+        ).fetchall()
         manager_view = snapshot(core, agent_id)[1]
         assert manager_view["name"] == "资料助手"
         assert all("axes" in item for item in snapshot(core, agent_id)[2])
@@ -146,9 +150,11 @@ def test_snapshot_tracks_config_bindings_replay_and_retirement(tmp_path):
         core.abilities.unbind(agent_id, "info")
         assert snapshot(core, agent_id)[2][0]["axes"]["bind"] is True
         core.abilities.unbind(agent_id, "branch_info")
-        assert snapshot(core, agent_id)[2][0]["axes"]["bind"] is False
+        assert snapshot(core, agent_id)[2][0]["axes"]["bind"] is True
+        assert core.abilities.binding_snapshot(agent_id)["bindings"] == []
         core.abilities.bind(agent_id, "lookup", info)
         assert snapshot(core, agent_id)[2][0]["axes"]["bind"] is True
+        assert core.abilities.binding_snapshot(agent_id)["bindings"][0]["name"] == "lookup"
         assert snapshot(core, agent_id)[1] == config
 
         core.agents.update_config(

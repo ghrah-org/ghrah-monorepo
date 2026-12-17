@@ -50,8 +50,6 @@ def retire(db: sqlite3.Connection, agent_id: str, *, finish: bool) -> bool:
             "SELECT 1 FROM agent_runs WHERE agent_id = ? AND active = 1", (agent_id,)
         ).fetchone():
             raise CoreError("AGENT_BUSY", "原 Agent 实例尚未退出")
-        db.execute("DELETE FROM tool_bindings WHERE agent_id = ?", (agent_id,))
-        db.execute("DELETE FROM ability_grants WHERE agent_id = ?", (agent_id,))
         db.execute("DELETE FROM agent_execution_policies WHERE agent_id = ?", (agent_id,))
         db.execute(
             "UPDATE agents SET model_endpoint = NULL, system_prompt = '' WHERE agent_id = ?",

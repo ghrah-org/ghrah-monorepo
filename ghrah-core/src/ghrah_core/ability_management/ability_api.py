@@ -3,7 +3,9 @@
 import re
 from dataclasses import asdict
 from inspect import signature
+from uuid import uuid4
 
+from ghrah.ability.member_bindings import member_package
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import (
     MAX_MODEL_TOOLS,
@@ -189,7 +191,7 @@ class AbilityApi:
         }
         members = []
         for stored in raw:
-            package = f"{stored['namespace']}.{stored['name']}"
+            package = member_package(stored)
             member = qualified_member_name(package, stored["member"])
             local = runtime_member_name(package, member)
             versions = self._library.member_versions(package, local)
@@ -211,7 +213,7 @@ class AbilityApi:
         identifier(agent_id, "Agent 标识")
         items = []
         for stored in self._instance_members(agent_id):
-            package = f"{stored['namespace']}.{stored['name']}"
+            package = member_package(stored)
             local = runtime_member_name(package, stored["member"])
             ref = ToolRef(package, stored["version"], local)
             state = self._library.state(ref) if ref.version else None
@@ -299,7 +301,16 @@ class AbilityApi:
             else:
                 assert old is not None
                 entry = {name: old[name] for name in _MEMBER_KEYS}
-            entry["axes"] = {"visible": visible, "bind": bind}
+            axes: dict = {"visible": visible, "bind": bind}
+            if bind:
+                old_tools = (old.get("axes") or {}).get("tools") if old is not None else None
+                if isinstance(old_tools, dict) and old_tools:
+                    axes["tools"] = {name: dict(meta) for name, meta in old_tools.items()}
+                else:
+                    local = str(entry["member"]).rsplit(".", 1)[-1]
+                    if entry["type"] != "skill" and local != "conversation":
+                        axes["tools"] = {local: {"id": uuid4().hex, "default": True}}
+            entry["axes"] = axes
             desired.append(entry)
         desired.sort(
             key=lambda item: (item["namespace"], item["name"], item["version"], item["member"])
@@ -308,7 +319,7 @@ class AbilityApi:
         for item in desired:
             if not item["axes"]["bind"]:
                 continue
-            package = f"{item['namespace']}.{item['name']}"
+            package = member_package(item)
             bound.append(
                 ToolRef(package, item["version"], runtime_member_name(package, item["member"]))
             )
@@ -325,7 +336,7 @@ class AbilityApi:
         members, found = [], False
         for entry in entries:
             entry.pop("_versions", None)
-            package = f"{entry['namespace']}.{entry['name']}"
+            package = member_package(entry)
             local = runtime_member_name(package, entry["member"])
             current = ToolRef(package, entry["version"], local)
             if (package, local) == (tool.package, tool.member):
