@@ -1,4 +1,5 @@
 import { agentCreationStyles } from "./agent-creation-styles.ts";
+import { agentAbilityStyles } from "./agent-ability-styles.ts";
 
 export const styles = `
 .subject-project {
@@ -1098,4 +1099,5 @@ export const styles = `
   background: color-mix(in srgb, var(--project-highlight) 10%, transparent);
 }
 ${agentCreationStyles}
+${agentAbilityStyles}
 `;

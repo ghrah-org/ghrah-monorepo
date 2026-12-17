@@ -10,6 +10,10 @@ import {
   addablePackageVersions, switchablePackageVersions, newPoolMember, unaddedVersionMembers,
   withPackageMembers, withoutPackage, withSwitchedPackage,
 } from "./agent-ability-pool.ts";
+import {
+  abilityCounts, abilityFilters, abilityKindLabel, abilityLeaf, abilityMatches, abilityMonogram,
+  type AbilityFilter,
+} from "./agent-ability-view.ts";
 
 type MemberPayload = { ref: AgentAbility["ref"]; visible: boolean; bind: boolean };
 
@@ -37,6 +41,10 @@ export const AgentAbilities = defineComponent({
     const versionKey = ref("");
     const memberKey = ref("");
     const memberQuery = ref("");
+    const search = ref("");
+    const filter = ref<AbilityFilter>("all");
+    const addOpen = ref(false);
+    const collapsed = ref<Record<string, boolean>>({});
     let optionRequest: AbortController | undefined;
 
     const packageGroups = computed(() => {
@@ -48,6 +56,12 @@ export const AgentAbilities = defineComponent({
       }
       return groups;
     });
+    const counts = computed(() => abilityCounts(page.data.value.items));
+    const filteredPackages = computed(() => [...packageGroups.value].flatMap(([name, all]) => {
+      const items = all.filter((item) => abilityMatches(item, filter.value, search.value));
+      return items.length ? [{ name, all, items }] : [];
+    }));
+    const filtering = computed(() => filter.value !== "all" || search.value.trim() !== "");
     const optionPackages = computed(() =>
       new Map(options.value.map((pkg) => [pkg.full_name, pkg])));
     const installed = computed(() =>
@@ -166,17 +180,14 @@ export const AgentAbilities = defineComponent({
       changeItems(withPackageMembers(page.data.value.items, pkg, version));
       resetPicker();
     }
-    function kindLabel(kind: OptionMember["type"]): string {
-      return kind === "skill" ? "技能" : kind === "mcp" ? "MCP" : "工具";
-    }
-    function memberName(member: string): string {
-      const index = member.lastIndexOf(".");
-      return index >= 0 && index < member.length - 1 ? member.slice(index + 1) : member;
-    }
     function resetPicker(): void {
       versionKey.value = "";
       memberKey.value = "";
       memberQuery.value = "";
+    }
+    function resetFilters(): void {
+      filter.value = "all";
+      search.value = "";
     }
     function memberChoice(member: OptionMember) {
       const selected = member.member === currentMember.value?.member;
@@ -190,28 +201,28 @@ export const AgentAbilities = defineComponent({
         }),
         h("span", { class: "agent-ability-member-choice-body" }, [
           h("span", { class: "agent-ability-member-choice-title" }, [
-            h("code", { title: member.member }, memberName(member.member)),
-            h("span", { class: "project-status-chip" }, kindLabel(member.type)),
+            h("code", { title: member.member }, abilityLeaf(member.member)),
+            h("span", { class: "agent-ability-kind", "data-kind": member.type }, abilityKindLabel(member.type)),
           ]),
           member.description && h("span", { class: "agent-ability-member-choice-description" }, member.description),
         ]),
       ]);
     }
     function addMemberForm() {
-      if (!props.editable) return null;
+      if (!props.editable || !addOpen.value) return null;
       if (optionsLoading.value) return h("p", { role: "status", class: "agent-ability-catalog-status" }, "正在读取能力目录…");
       if (optionsError.value) return notice(optionsError.value);
       if (options.value.length === 0) return h("p", "暂无可添加的能力成员。");
       if (!currentPackage.value || !currentVersion.value) return null;
-      return h("div", { class: "agent-ability-add", "aria-labelledby": `${id}-add-title` }, [
+      return h("div", { class: "agent-ability-add", id: `${id}-add-panel`, "aria-labelledby": `${id}-add-title` }, [
         h("div", { class: "agent-ability-add-head" }, [
           h("div", { class: "agent-ability-add-heading" }, [
             h("span", { class: "agent-ability-add-icon", "aria-hidden": "true" }, "+"),
             h("div", [
-              h("h5", { id: `${id}-add-title` }, "添加成员"),
+              h("h5", { id: `${id}-add-title` }, "从能力目录添加"),
               h("p", installed.value.has(currentPackage.value.full_name)
                 ? "已安装该能力包，只能继续补全当前版本的未添加成员；更换版本请使用包卡片上的整包切换。"
-                : "从能力目录选择一个版本，可添加单个成员或一次添加整包；新成员默认可见但不绑定授权。"),
+                : "选择一个版本，可添加单个成员或一次添加整包；新成员默认可见但不绑定授权。"),
             ]),
           ]),
           h("span", { class: "agent-ability-add-count" }, `${versionCandidates.value.length} 个未添加`),
@@ -230,12 +241,12 @@ export const AgentAbilities = defineComponent({
             h("select", {
               "aria-label": "添加成员的版本", value: currentVersion.value.key, disabled: command.busy.value || packageVersions(currentPackage.value).length < 2,
               onChange: (event: Event) => { versionKey.value = selectedValue(event); memberKey.value = ""; memberQuery.value = ""; },
-            }, packageVersions(currentPackage.value).map((version) => h("option", { key: version.key, value: version.key }, version.label))),
+            }, packageVersions(currentPackage.value).map((version) => h("option", { key: version.key, value: version.key }, version.label + (version.is_latest ? " · 最新" : "")))),
           ]),
         ]),
         h("div", { class: "agent-ability-member-picker" }, [
           h("div", { class: "agent-ability-member-picker-head" }, [
-            h("span", { class: "agent-ability-add-label" }, "成员"),
+            h("span", { class: "agent-ability-add-label" }, `成员 · ${candidateMembers.value.length}`),
             versionCandidates.value.length > 4 && h("label", { class: "agent-ability-add-search" }, [
               h("span", { class: "agent-ability-add-search-label" }, "搜索"),
               h("input", {
@@ -260,7 +271,7 @@ export const AgentAbilities = defineComponent({
               h("span", { class: "agent-ability-add-selected-label" }, "已选成员"),
               h("div", { class: "agent-ability-add-selected-title" }, [
                 h("code", { title: currentMember.value.member }, currentMember.value.member),
-                h("span", { class: "project-status-chip" }, kindLabel(currentMember.value.type)),
+                h("span", { class: "agent-ability-kind" }, abilityKindLabel(currentMember.value.type)),
               ]),
               h("p", { id: optionId, class: "agent-ability-member-description" },
                 currentMember.value.description || "该成员暂未提供说明。"),
@@ -281,39 +292,63 @@ export const AgentAbilities = defineComponent({
         ]),
       ]);
     }
+    function bindingControl(item: AgentAbility) {
+      const label = item.bind ? "已授权" : "未授权";
+      const track = [
+        h("span", { class: "agent-ability-switch-track", "aria-hidden": "true" }, h("span", { class: "agent-ability-switch-thumb" })),
+        h("span", { class: "agent-ability-switch-text" }, label),
+      ];
+      if (!props.editable) {
+        return h("span", { class: "agent-ability-switch is-readonly", "data-on": String(item.bind) }, track);
+      }
+      return h("button", {
+        type: "button", role: "switch", class: "agent-ability-switch", "aria-checked": String(item.bind),
+        "aria-label": `${label} ${abilityLeaf(item.ref.member)}，切换授权`,
+        disabled: command.busy.value || page.loading.value, onClick: () => toggleBinding(item),
+      }, track);
+    }
     function memberRow(item: AgentAbility) {
-      return h("li", { key: item.ref.member }, [
-        h("div", { class: "agent-ability-member-overview" }, [
-          h("div", { class: "agent-ability-member-main" }, [
-            h("div", { class: "agent-ability-member-head" }, [
-              h("h6", item.ref.member),
-              h("span", { class: "project-status-chip" }, kindLabel(item.kind)),
-              h("span", { class: "project-status-chip" }, item.visible ? "可见" : "不可见"),
-              h("span", { class: "project-status-chip" }, item.bind ? "已绑定 · 已授权" : "未绑定 · 未授权"),
-              !item.available && h("span", { class: "project-status-chip" }, "当前版本不可用"),
+      const leaf = abilityLeaf(item.ref.member);
+      return h("li", { key: item.ref.member, "data-bound": String(item.bind), title: item.problem ?? undefined }, [
+        h("div", { class: "agent-ability-row-control" }, bindingControl(item)),
+        h("div", { class: "agent-ability-row-content" }, [
+          h("div", { class: "agent-ability-row-heading" }, [
+            h("div", { class: "agent-ability-row-title" }, [
+              h("strong", { class: "agent-ability-row-name" }, leaf),
+              h("code", { class: "agent-ability-row-id", title: item.ref.member }, item.ref.member),
             ]),
-            h("span", { class: "project-status-chip" }, `版本 ${item.ref.version}`),
-            item.description && h("p", item.description),
+            h("div", { class: "agent-ability-row-badges" }, [
+              h("span", { class: "agent-ability-kind", "data-kind": item.kind }, abilityKindLabel(item.kind)),
+              h("span", { class: "agent-ability-visibility", "data-visible": String(item.visible) }, item.visible ? "可见" : "不可见"),
+              h("span", { class: "agent-ability-version-badge" }, item.ref.version ? `v${item.ref.version}` : "未指定版本"),
+            ]),
           ]),
-          props.editable && h("button", {
-            type: "button", disabled: command.busy.value || page.loading.value, onClick: () => toggleBinding(item),
-          }, item.bind ? "解除绑定（撤销授权）" : "绑定并授权"),
-          props.editable && h("button", {
-            type: "button", disabled: command.busy.value || page.loading.value, onClick: () => removeMember(item),
-          }, "移除成员"),
+          item.description && h("p", { class: "agent-ability-description" }, item.description),
+          item.problem !== null && h("p", { class: "agent-ability-problem" }, [
+            h("strong", "实现不可用"), h("span", item.problem),
+          ]),
+          h("div", { class: "agent-ability-row-meta" }, [
+            item.bindings.length > 0 && h("ul", { class: "agent-ability-aliases", "aria-label": "现有工具绑定" }, item.bindings.map((name) =>
+              h("li", { key: name, class: "agent-ability-alias" }, [
+                h("span", { class: "agent-ability-alias-label" }, "调用名"),
+                h("code", { title: name }, name),
+                props.editable && h("button", {
+                  type: "button", disabled: command.busy.value, "aria-label": `解绑 ${name}`,
+                  onClick: () => void command.run("project-agent-ability-unbind", { ...props.scope, name }),
+                }, "×"),
+              ]))),
+            item.bindings.length === 0 && item.kind === "operation" && h("span", { class: "agent-ability-fallback" }, "直接使用成员名调用"),
+          ]),
         ]),
-        item.bindings.length > 0 && h("ul", { "aria-label": "现有工具绑定" }, item.bindings.map((name) => h("li", { key: name }, [
-          h("code", name),
-          props.editable && h("button", {
-            type: "button", disabled: command.busy.value,
-            onClick: () => void command.run("project-agent-ability-unbind", { ...props.scope, name }),
-          }, `解绑 ${name}`),
-        ]))),
+        props.editable && h("button", {
+          type: "button", class: "agent-ability-remove-member",
+          disabled: command.busy.value || page.loading.value, onClick: () => removeMember(item),
+        }, "移除成员"),
       ]);
     }
 
-    const missingMembers = computed(() => [...packageGroups.value.values()]
-      .flat().filter((item) => item.bind && item.problem !== null));
+    const missingMembers = computed(() => page.data.value.items
+      .filter((item) => item.bind && item.problem !== null));
 
     function packageActions(name: string) {
       if (!props.editable) return null;
@@ -321,8 +356,8 @@ export const AgentAbilities = defineComponent({
       const target = switchTarget(name);
       const placeholder = optionsLoading.value ? "正在读取版本…" : optionsError.value ? "版本目录不可用" : "暂无其他可用版本";
       return h("div", { class: "agent-ability-package-actions" }, [
-        h("label", [
-          "整包切换版本",
+        h("label", { class: "agent-ability-version-switch" }, [
+          h("span", "切换版本"),
           h("select", {
             "aria-label": `${name} 整包切换版本`, value: target?.key ?? "",
             disabled: command.busy.value || page.loading.value || !target,
@@ -335,13 +370,45 @@ export const AgentAbilities = defineComponent({
             : [h("option", { value: "" }, placeholder)]),
         ]),
         target && h("button", {
-          type: "button", disabled: command.busy.value || page.loading.value || !props.editable,
+          type: "button", class: "agent-ability-version-apply",
+          disabled: command.busy.value || page.loading.value || !props.editable,
           onClick: () => switchPackage(name),
         }, `切换版本到 ${target.label}`),
         h("button", {
-          type: "button", disabled: command.busy.value || page.loading.value || !props.editable,
+          type: "button", class: "agent-ability-package-remove",
+          disabled: command.busy.value || page.loading.value || !props.editable,
           onClick: () => removePackage(name),
         }, "移除整包"),
+      ]);
+    }
+
+    function packageCard(name: string, all: AgentAbility[], items: AgentAbility[], index: number) {
+      const isCollapsed = collapsed.value[name] ?? false;
+      const regionId = `${id}-package-${index}-members`;
+      const versions = [...new Set(all.map((item) => item.ref.version || "未指定"))];
+      const bound = all.filter((item) => item.bind).length;
+      const subtitle = filtering.value
+        ? `显示 ${items.length} / ${all.length} 个成员 · ${versions.map((v) => `v${v}`).join(" / ")}`
+        : `${all.length} 个成员 · ${versions.map((v) => `v${v}`).join(" / ")} · 已授权 ${bound}`;
+      return h("section", {
+        class: "agent-ability-package", key: name, "aria-labelledby": `${id}-package-${index}`, "data-collapsed": String(isCollapsed),
+      }, [
+        h("header", { class: "agent-ability-package-head" }, [
+          h("h5", { id: `${id}-package-${index}` }, h("button", {
+            type: "button", class: "agent-ability-package-toggle",
+            "aria-expanded": String(!isCollapsed), "aria-controls": regionId,
+            onClick: () => { collapsed.value = { ...collapsed.value, [name]: !isCollapsed }; },
+          }, [
+            h("span", { class: "agent-ability-monogram", "aria-hidden": "true" }, abilityMonogram(name)),
+            h("span", { class: "agent-ability-package-title" }, [
+              h("strong", name),
+              h("span", subtitle),
+            ]),
+            h("span", { class: "agent-ability-chevron", "aria-hidden": "true" }),
+          ])),
+          packageActions(name),
+        ]),
+        !isCollapsed && h("ul", { class: "agent-ability-members", id: regionId }, items.map(memberRow)),
       ]);
     }
 
@@ -349,37 +416,82 @@ export const AgentAbilities = defineComponent({
     onUnmounted(() => { optionRequest?.abort(); });
 
     return () => h("section", {
-      class: "project-agent-block", "aria-label": "Agent 能力管理", "aria-busy": page.loading.value || command.busy.value,
+      class: "project-agent-block agent-ability-workbench", "aria-label": "Agent 能力管理", "aria-busy": page.loading.value || command.busy.value,
     }, [
-      h("header", { class: "project-agent-block-head" }, [
-        h("h4", "能力管理"),
-        h("p", "以下为当前 Agent 实例的成员池；版本、可见与绑定状态均为实例数据，绑定即授权。"),
-        h("button", {
-          type: "button", disabled: page.loading.value || command.busy.value,
-          onClick: () => { void page.read(); void loadOptions(); },
-        }, "刷新能力"),
+      h("header", { class: "project-agent-block-head agent-ability-head" }, [
+        h("div", { class: "agent-ability-heading" }, [
+          h("div", { class: "agent-ability-heading-line" }, [
+            h("h4", "能力管理"),
+            h("span", { class: "agent-ability-total-chip" }, `${counts.value.total} 个成员`),
+          ]),
+          h("p", "当前 Agent 实例的成员池。版本、可见性与授权均以实例数据为准，授权即允许调用该成员。"),
+        ]),
+        h("div", { class: "agent-ability-toolbar" }, [
+          props.editable && h("button", {
+            type: "button", class: "agent-ability-add-toggle", "aria-expanded": String(addOpen.value),
+            "aria-controls": `${id}-add-panel`, disabled: page.loading.value || command.busy.value,
+            onClick: () => { addOpen.value = !addOpen.value; },
+          }, [h("span", { "aria-hidden": "true" }, "+"), addOpen.value ? "收起添加" : "添加成员"]),
+          h("button", {
+            type: "button", class: "agent-ability-refresh", disabled: page.loading.value || command.busy.value,
+            onClick: () => { void page.read(); void loadOptions(); },
+          }, page.loading.value ? "正在刷新…" : "刷新能力"),
+        ]),
       ]),
       notice(page.error.value || command.error.value),
+      counts.value.total > 0 && h("dl", { class: "agent-ability-stats", "aria-label": "成员池概览" }, [
+        h("div", { class: "agent-ability-stat", "data-tone": "total" }, [
+          h("dt", "成员总数"), h("dd", counts.value.total), h("small", "能力池内全部成员"),
+        ]),
+        h("div", { class: "agent-ability-stat", "data-tone": "authorized" }, [
+          h("dt", "已授权"), h("dd", counts.value.bound), h("small", `未授权 ${counts.value.unbound} 个`),
+        ]),
+        h("div", { class: "agent-ability-stat", "data-tone": "visible" }, [
+          h("dt", "可见"), h("dd", counts.value.visible), h("small", counts.value.visible === counts.value.total ? "模板成员全部可见" : `${counts.value.total - counts.value.visible} 个仅授权可见`),
+        ]),
+      ]),
       missingMembers.value.length > 0 && h("aside", { class: "agent-ability-missing", role: "alert" }, [
         h("strong", `${missingMembers.value.length} 个已绑定成员缺失实现`),
-        h("p", "这些成员仍在实例成员池中，但当前无法执行；请恢复对应实现、切换到可用版本或解除绑定。"),
+        h("p", "这些成员仍在实例成员池中，但当前无法执行；请恢复对应实现、切换到可用版本或解除授权。"),
         h("ul", missingMembers.value.map((item) => h("li", { key: `${item.ref.package}:${item.ref.member}` }, [
-          h("code", `${item.ref.member}@${item.ref.version || "未指定版本"}`),
+          h("code", { title: item.ref.member }, `${abilityLeaf(item.ref.member)}@${item.ref.version || "未指定版本"}`),
           h("span", item.problem ?? ""),
         ]))),
       ]),
-      page.loading.value && !packageGroups.value.size && h("p", { role: "status" }, "正在读取能力…"),
-      !page.loading.value && !page.error.value && !packageGroups.value.size && page.data.value.next === null
-        && h("p", "该 Agent 的成员池为空，可在下方添加成员。"),
-      [...packageGroups.value].map(([name, items], index) => h("section", {
-        class: "agent-ability-package", key: name, "aria-labelledby": `${id}-package-${index}`,
-      }, [
-        h("header", { class: "agent-ability-package-head" }, [
-          h("h5", { id: `${id}-package-${index}` }, name),
-          packageActions(name),
+      counts.value.total > 0 && h("div", { class: "agent-ability-controls" }, [
+        h("label", { class: "agent-ability-search" }, [
+          h("span", { "aria-hidden": "true", class: "agent-ability-search-icon" }),
+          h("span", { class: "agent-ability-search-label" }, "搜索成员"),
+          h("input", {
+            type: "search", value: search.value, placeholder: "名称、说明或调用名…",
+            onInput: (event: Event) => { search.value = event.target instanceof HTMLInputElement ? event.target.value : ""; },
+          }),
         ]),
-        h("ul", { class: "agent-ability-members" }, items.map(memberRow)),
-      ])),
+        h("div", { class: "agent-ability-filters", role: "group", "aria-label": "按授权状态筛选" },
+          abilityFilters.map((entry) => {
+            const value = entry.key === "all" ? counts.value.total
+              : entry.key === "bound" ? counts.value.bound
+                : entry.key === "unbound" ? counts.value.unbound : counts.value.attention;
+            return h("button", {
+              key: entry.key, type: "button", class: "agent-ability-filter",
+              "aria-pressed": String(filter.value === entry.key),
+              onClick: () => { filter.value = entry.key; },
+            }, [entry.label, h("span", { class: "agent-ability-filter-count" }, value)]);
+          })),
+      ]),
+      page.loading.value && !packageGroups.value.size && h("p", { role: "status", class: "agent-ability-loading" }, "正在读取能力…"),
+      !page.loading.value && !page.error.value && !packageGroups.value.size && page.data.value.next === null
+        && h("div", { class: "agent-ability-empty" }, [
+          h("strong", "成员池还是空的"),
+          h("p", props.editable ? "点击右上角「添加成员」，从能力目录选择一个版本开始配置。" : "当前 Agent 尚未绑定任何能力成员。"),
+        ]),
+      counts.value.total > 0 && !page.loading.value && filteredPackages.value.length === 0 && h("div", { class: "agent-ability-empty" }, [
+        h("strong", "没有符合条件的成员"),
+        h("p", filter.value === "attention" && counts.value.attention === 0 ? "当前成员池没有缺失实现的成员。" : "换个关键词，或清除筛选查看完整成员池。"),
+        h("button", { type: "button", onClick: resetFilters }, "清除筛选"),
+      ]),
+      filteredPackages.value.length > 0 && h("div", { class: "agent-ability-packages" },
+        filteredPackages.value.map((entry, index) => packageCard(entry.name, entry.all, entry.items, index))),
       more(page.data.value.next !== null, page.loading.value || command.busy.value, () => page.read(true)),
       addMemberForm(),
     ]);
