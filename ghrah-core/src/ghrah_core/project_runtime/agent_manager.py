@@ -398,11 +398,11 @@ class AgentManager:
     def ability_write(self, action: str, /, *, agent_id: str, **arguments) -> ProviderResult:
         """在确认项目归属后更新实例成员池或工具别名。"""
         identifier(agent_id, "Agent 标识")
-        if action == "project_agent_ability_grant":
+        if action == "ability_grant":
             result = self._abilities.set_member_bound(
                 agent_id=agent_id, ref=arguments["ref"], bind=True
             )
-        elif action == "project_agent_ability_revoke":
+        elif action == "ability_revoke":
             result = self._abilities.set_member_bound(
                 agent_id=agent_id, ref=arguments["ref"], bind=False
             )

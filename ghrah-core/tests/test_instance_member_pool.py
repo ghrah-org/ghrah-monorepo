@@ -6,6 +6,7 @@ from ghrah.ability.package.library import AbilityLibrary
 from ghrah.agents.management import AgentManagement
 from ghrah.core import open_core
 from ghrah_core.ability_management.ability_api import AbilityApi
+from ghrah_core.project_runtime.agent_manager import AgentManager
 
 
 def test_instance_member_pool_uses_catalog_names_and_runtime_refs(tmp_path):
@@ -55,6 +56,19 @@ def test_instance_member_pool_uses_catalog_names_and_runtime_refs(tmp_path):
         api.set_member_bound(agent_id=agent_id, ref=item["ref"], bind=True)
         rebound = api.list_instance_members(agent_id=agent_id).value["items"][0]
         assert rebound["bind"] is True
+        assert [row["name"] for row in core.abilities.binding_snapshot(agent_id)["bindings"]] == [
+            "branch_info"
+        ]
+
+        handlers = AgentManager(core, api, None).handlers()
+        handlers["project_agent_ability_revoke"](agent_id=agent_id, ref=item["ref"])
+        revoked = api.list_instance_members(agent_id=agent_id).value["items"][0]
+        assert revoked["bind"] is False
+        assert core.abilities.binding_snapshot(agent_id)["bindings"] == []
+
+        handlers["project_agent_ability_grant"](agent_id=agent_id, ref=item["ref"])
+        granted = api.list_instance_members(agent_id=agent_id).value["items"][0]
+        assert granted["bind"] is True
         assert [row["name"] for row in core.abilities.binding_snapshot(agent_id)["bindings"]] == [
             "branch_info"
         ]
