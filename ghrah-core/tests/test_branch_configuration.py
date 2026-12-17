@@ -35,35 +35,22 @@ def test_branch_tool_configuration_rejects_new_conflicts_and_preserves_historica
         initial = core.contexts.configuration(*scope)
         assert initial["tools"][0]["declared"] and initial["tools"][0]["source"] == "agent_default"
         binding = {"name": "branch_info", "ref": asdict(ref)}
-        with pytest.raises(CoreError, match="ABILITY_NOT_SELECTED") as invalid_config:
-            core.contexts.configure(
-                *scope,
-                initial["head_node_id"],
-                {**initial["configuration"], "tool_mode": "override", "bindings": [binding]},
-                "bad-selection",
-            )
-        assert invalid_config.value.code == "INVALID_TOOL_SELECTION"
-        assert core.contexts.configuration(*scope) == initial
-
+        core.contexts.configure(
+            *scope,
+            initial["head_node_id"],
+            {**initial["configuration"], "tool_mode": "override", "bindings": [binding]},
+            "branch-cannot-hide",
+        )
+        filtered = core.contexts.configuration(*scope)
+        assert filtered["tools"][0]["declared"]
+        assert filtered["tools"][0]["source"] == "agent_default"
         selected = {
             **initial["configuration"],
             "tool_mode": "override",
             "abilities": [asdict(ref)],
             "bindings": [binding],
         }
-        wrong_ref = asdict(ToolRef("ghrah.core", "0.2.0", "branch_info"))
-        with pytest.raises(CoreError, match="BINDING_MISMATCH"):
-            core.contexts.configure(
-                *scope,
-                initial["head_node_id"],
-                {
-                    **selected,
-                    "abilities": [wrong_ref],
-                    "bindings": [{**binding, "ref": wrong_ref}],
-                },
-                "wrong-version",
-            )
-        saved, _ = core.contexts.configure(*scope, initial["head_node_id"], selected, "select")
+        saved, _ = core.contexts.configure(*scope, filtered["head_node_id"], selected, "select")
         assert core.contexts.configuration(*scope)["tools"][0]["declared"]
         core.abilities.revoke(agent, ref)
         revoked = core.contexts.configuration(*scope)
@@ -243,7 +230,7 @@ def test_batch_tools_commit_bindings_and_selection_with_one_receipt(tmp_path):
         assert set(candidates) == {left.package, right.package, list_files.package, offline.package}
         assert candidates[right.package]["aliases"] == ["right_render"]
         assert candidates[offline.package]["executor_registered"] is False
-        assert candidates[list_files.package]["aliases"] == []
+        assert candidates[list_files.package]["aliases"] == ["list_files"]
 
         def select(key, picks, head=None, configuration=None):
             return core.contexts.configure(
@@ -279,8 +266,9 @@ def test_batch_tools_commit_bindings_and_selection_with_one_receipt(tmp_path):
                     for name in ("test.left@1.0.0/render", "test.right@1.0.0/render")
                 )
             assert core.contexts.configuration(*scope) == initial
-            assert not core.abilities.bindings(agent, list_files)
-            assert not core.abilities.bindings(agent, left)
+            assert core.abilities.bindings(agent, list_files) == ("list_files",)
+            assert core.abilities.bindings(agent, left) == ("render",)
+            assert not core.abilities.bindings(agent, denied)
 
         selected = {**initial["configuration"], "abilities": [asdict(note)]}
         additions = [*picks, {"ref": asdict(offline)}]
@@ -319,7 +307,13 @@ def test_batch_tools_commit_bindings_and_selection_with_one_receipt(tmp_path):
         assert not changed and later == custom
 
         core.abilities.unbind(agent, "preferred_render")
-        assert not any(item["declared"] for item in core.contexts.configuration(*scope)["tools"])
+        aliases = {
+            item["name"]
+            for item in core.contexts.configuration(*scope)["tools"]
+            if item["declared"]
+        }
+        assert "preferred_render" not in aliases
+        assert {"right_render", "render", "list_files", "read_offline"} <= aliases
         restored, changed = select(
             "restore-binding", new_pick, custom["head_node_id"], custom["configuration"]
         )
@@ -334,5 +328,11 @@ def test_batch_tools_commit_bindings_and_selection_with_one_receipt(tmp_path):
             handlers, (note,), readonly=handlers, managed_declarations=(offline,)
         )
         state = core.contexts.configuration(*scope)
-        assert [item["name"] for item in state["tools"] if item["declared"]] == ["preferred_render"]
+        assert {item["name"] for item in state["tools"] if item["declared"]} == {
+            "list_files",
+            "render",
+            "right_render",
+            "read_offline",
+            "preferred_render",
+        }
         assert core.contexts.configuration(*other_scope)["configuration"] == untouched

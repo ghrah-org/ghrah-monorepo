@@ -57,7 +57,8 @@ def test_installed_versions_and_admin_permissions_survive_template_reconciliatio
         core.abilities.grant(agent.agent_id, ECHO)
         new_binding = core.abilities.bind(agent.agent_id, "echo", ECHO)
         assert new_binding.binding_id != old_binding.binding_id
-        assert [bound.ref for bound in core.abilities.tools(run)] == [SEND]
+        with pytest.raises(CoreError, match="绑定的能力成员缺失"):
+            core.abilities.tools(run)
 
 
 async def test_model_tool_results_drive_a_directed_exchange_between_two_agents(tmp_path):

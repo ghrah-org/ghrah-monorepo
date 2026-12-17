@@ -170,7 +170,7 @@ class ContextOperations:
         with transaction(self._db):
             snapshot = self._messages.action_chains.configuration(agent_id, branch_id)
             config = snapshot.configuration
-            tools = resolve_branch_tools(self._abilities, agent_id, config)
+            tools = resolve_branch_tools(self._abilities, agent_id, config, strict=False)
             claimed = self._messages.tool_policies.latest(agent_id, branch_id)
             support = None
             if claimed and claimed["source_node_id"] == snapshot.source_node_id:

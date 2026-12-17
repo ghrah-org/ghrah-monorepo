@@ -18,6 +18,7 @@ from ghrah.ability.member_access import MemberAccessMixin
 from ghrah.ability.member_access import same_member as _same_member
 from ghrah.ability.member_bindings import (
     bound_member_ref,
+    derived_aliases,
     effective_tools,
     is_member_bound,
     materialize_tools,
@@ -54,6 +55,7 @@ class AbilityAccess(MemberAccessMixin):
         self._package_handlers: dict[ToolRef, ToolHandler] = {}
         self._hosted: dict[ToolRef, HostedTool] = {}
         self._skills: set[ToolRef] = set()
+        self._skill_documents: dict[ToolRef, str] = {}
         self._skill_scripts: dict[ToolRef, tuple[str, ...]] = {}
         self._conversations: frozenset[ToolRef] = frozenset()
         self._managed_declarations: frozenset[ToolRef] = frozenset()
@@ -74,12 +76,14 @@ class AbilityAccess(MemberAccessMixin):
         managed_declarations: Iterable[ToolRef] = (),
         hosted: Mapping[ToolRef, HostedTool] | None = None,
         skill_scripts: Mapping[ToolRef, tuple[str, ...]] | None = None,
+        skill_documents: Mapping[ToolRef, str] | None = None,
         transactional_actions: Iterable[ToolRef] = (),
     ) -> None:
-        """替换能力声明、执行器及已捕获技能。"""
+        """替换能力声明、执行器、已捕获技能及其正文。"""
         self._package_handlers = dict(handlers)
         self._hosted = dict(hosted or {})
         self._skills = set(skills)
+        self._skill_documents = dict(skill_documents or {})
         self._skill_scripts = dict(skill_scripts or {})
         self._conversations = frozenset(conversations)
         self._readonly = frozenset(readonly) & handlers.keys()
@@ -154,6 +158,11 @@ class AbilityAccess(MemberAccessMixin):
                 changed = axes.get("bind") is not True or axes.get("grant_source") != "admin"
                 axes.update(visible=True, bind=True, grant_source="admin")
                 axes.pop("admin_denied", None)
+                if changed and not axes.get("tools"):
+                    refs = self._tool_refs(members)
+                    alias = derived_aliases(tuple(refs)).get(ref)
+                    if alias is not None:
+                        axes["tools"] = {alias: {"id": uuid4().hex, "default": True}}
             else:
                 changed = axes.get("bind") is True or axes.get("admin_denied") is not True
                 axes.update(bind=False, grant_source="admin", admin_denied=True)
@@ -170,11 +179,27 @@ class AbilityAccess(MemberAccessMixin):
         """撤销绑定并移除该成员的工具别名。"""
         return self._admin_decision(agent_id, ref, False)
 
+    def _tool_refs(self, entries: Iterable[dict]) -> list[ToolRef]:
+        """列出参与工具名派生的绑定成员，不含会话、技能及系统入口。"""
+        refs: list[ToolRef] = []
+        for entry in entries:
+            ref = bound_member_ref(entry)
+            if ref in self._conversations or ref.member == "conversation":
+                continue
+            if ref in SYSTEM_ENTRIES or self.skill_available(ref):
+                continue
+            component = self.component_tools.version(ref.package, ref.version)
+            if component and component.definition and ref.member in component.definition.skills:
+                continue
+            refs.append(ref)
+        return refs
+
     def bindings(self, agent_id: str, ref: ToolRef) -> tuple[str, ...]:
         """列出该成员当前有效的工具名。"""
         require_agent(self._db, agent_id)
-        refs = self._bound_refs(agent_id)
-        for entry in self._bound_entries(agent_id):
+        entries = self._bound_entries(agent_id)
+        refs = self._tool_refs(entries)
+        for entry in entries:
             if bound_member_ref(entry) == ref:
                 return tuple(sorted(effective_tools(agent_id, entry, refs)))
         return ()
@@ -215,6 +240,31 @@ class AbilityAccess(MemberAccessMixin):
         """从绑定成员实时生成精确引用，缺失实现时显式失败。"""
         require_agent(self._db, agent_id)
         return self._validate_bound_entries(self._bound_entries(agent_id))
+
+    def bound_skill_documents(self, agent_id: str) -> tuple[tuple[ToolRef, str], ...]:
+        """读取全部已绑定技能的正文，缺实现或缺正文时显式失败。"""
+        require_agent(self._db, agent_id)
+        result: list[tuple[ToolRef, str]] = []
+        for entry in self._bound_entries(agent_id):
+            ref = bound_member_ref(entry)
+            skill = self.skill_available(ref)
+            if not skill:
+                component = self.component_tools.version(ref.package, ref.version)
+                skill = bool(
+                    component and component.definition and ref.member in component.definition.skills
+                )
+            if not skill:
+                continue
+            problem = self.member_problem(ref)
+            if problem is None and ref not in self._skill_documents:
+                problem = "技能正文未装配"
+            if problem is not None:
+                raise CoreError(
+                    "BOUND_MEMBER_MISSING",
+                    f"绑定的能力成员缺失：{member_label(entry)}（{problem}）",
+                )
+            result.append((ref, self._skill_documents[ref]))
+        return tuple(result)
 
     def apply_template_grants(self, agent_id: str, refs: Iterable[ToolRef]) -> None:
         """同步规则来源绑定并保留管理员显式授予或撤销。"""
@@ -299,7 +349,7 @@ class AbilityAccess(MemberAccessMixin):
         require_live_agent(db, agent_id)
         members = self._raw_members(agent_id)
         entries = [item for item in members if is_member_bound(item)]
-        refs = [bound_member_ref(entry) for entry in entries]
+        refs = self._tool_refs(entries)
         entry = next((item for item in entries if bound_member_ref(item) == ref), None)
         if entry is None:
             raise CoreError("ABILITY_DENIED", "Agent 尚未获授该能力成员")
@@ -327,6 +377,17 @@ class AbilityAccess(MemberAccessMixin):
         ):
             validate_alias(name, ref)
         tools = materialize_tools(agent_id, entry, refs)
+        if agent_default:
+            for alias in list(tools):
+                if alias != name:
+                    tools.pop(alias)
+            for bound_entry in entries:
+                if bound_entry is entry:
+                    continue
+                bound_tools = materialize_tools(agent_id, bound_entry, refs)
+                for meta in bound_tools.values():
+                    if meta.get("default") is True:
+                        meta["default"] = False
         tools[name] = {"id": uuid4().hex, "default": agent_default}
         write_instance_members(db, agent_id, members)
         return self._tool_from_entry(agent_id, entry, name, tools[name])
@@ -383,7 +444,7 @@ class AbilityAccess(MemberAccessMixin):
         require_agent(self._db, agent_id)
         members = self._raw_members(agent_id)
         entries = [entry for entry in members if is_member_bound(entry)]
-        refs = [bound_member_ref(entry) for entry in entries]
+        refs = self._tool_refs(entries)
         target: tuple[dict, dict] | None = None
         for entry in entries:
             tools = effective_tools(agent_id, entry, refs)
@@ -395,27 +456,31 @@ class AbilityAccess(MemberAccessMixin):
         entry, tools = target
         explicit = materialize_tools(agent_id, entry, refs)
         explicit.pop(name, None)
+        if not explicit:
+            entry["axes"].pop("tools", None)
+            entry["axes"]["bind"] = False
         write_instance_members(self._db, agent_id, members)
         return True
 
     def authorized_tools(
-        self, agent_id: str, *, defaults_only: bool = False
+        self, agent_id: str, *, defaults_only: bool = False, strict: bool = True
     ) -> tuple[BoundTool, ...]:
-        """读取绑定成员当前有效的工具名与实际定义。"""
+        """读取绑定成员当前有效的工具名与定义；缺实现时运行路径严格失败，管理视图可跳过。"""
         require_agent(self._db, agent_id)
         entries = self._bound_entries(agent_id)
-        refs = self._validate_bound_entries(entries)
-        all_refs = list(refs)
+        self._validate_bound_entries(entries)
+        all_refs = self._tool_refs(entries)
         tools: list[BoundTool] = []
         for entry in entries:
             ref = bound_member_ref(entry)
-            if ref in self._conversations or ref.member == "conversation":
+            if ref not in all_refs:
                 continue
-            if self.skill_available(ref):
-                continue
-            component = self.component_tools.version(ref.package, ref.version)
-            if component and component.definition and ref.member in component.definition.skills:
-                continue
+            problem = self.member_problem(ref)
+            if problem is not None and strict:
+                raise CoreError(
+                    "BOUND_MEMBER_MISSING",
+                    f"绑定的能力成员缺失：{member_label(entry)}（{problem}）",
+                )
             for alias, meta in effective_tools(agent_id, entry, all_refs).items():
                 if defaults_only and meta.get("default") is not True:
                     continue
@@ -423,28 +488,26 @@ class AbilityAccess(MemberAccessMixin):
         return tuple(sorted(tools, key=lambda item: item.name))
 
     def clear_default(self, agent_id: str, name: str, ref: ToolRef) -> bool:
-        """把指定别名改为非默认，保留其绑定身份与授权。"""
+        """撤销指定别名；别名全部移除时从成员池解除该成员绑定。"""
         if not self._db.in_transaction:
             raise RuntimeError("默认工具变更须在写事务内提交")
         members = self._raw_members(agent_id)
         entries = [entry for entry in members if is_member_bound(entry)]
-        refs = [bound_member_ref(entry) for entry in entries]
+        refs = self._tool_refs(entries)
         entry = next((item for item in entries if bound_member_ref(item) == ref), None)
         if entry is None:
             return False
-        tools = effective_tools(agent_id, entry, refs)
-        if name not in tools or tools[name].get("default") is not True:
+        if name not in effective_tools(agent_id, entry, refs):
             return False
-        materialize_tools(agent_id, entry, refs)[name]["default"] = False
-        write_instance_members(self._db, agent_id, members)
-        return True
+        return self.unbind(agent_id, name)
 
     def binding_current(self, agent_id: str, tool: BoundTool, *, managed: bool) -> bool:
         """核对冻结声明仍对应实例当前绑定与别名身份。"""
         try:
             require_agent(self._db, agent_id)
             entries = self._bound_entries(agent_id)
-            refs = self._validate_bound_entries(entries)
+            self._validate_bound_entries(entries)
+            refs = self._tool_refs(entries)
         except CoreError:
             return False
         if managed and not self.managed_declarable(tool.ref):
@@ -455,7 +518,7 @@ class AbilityAccess(MemberAccessMixin):
             ref = bound_member_ref(entry)
             if ref != tool.ref:
                 continue
-            meta = effective_tools(agent_id, entry, list(refs)).get(tool.name)
+            meta = effective_tools(agent_id, entry, refs).get(tool.name)
             return meta is not None and meta.get("id") == tool.binding_id
         return False
 

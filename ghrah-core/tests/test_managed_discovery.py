@@ -67,11 +67,10 @@ async def test_managed_discovery_lists_exact_versions_and_executes_unbound_targe
     ):
         _declare(core, host)
         agent = core.agents.create("Agent", "worker").agent_id
-        for ref in (*DISCOVERY_ENTRIES, DIALOGUE, REF, SECOND_REF, SKILL):
+        for ref in (*DISCOVERY_ENTRIES, DIALOGUE, REF, SKILL):
             core.abilities.grant(agent, ref)
         with pytest.raises(CoreError, match="自动声明"):
             core.abilities.bind(agent, "dispatch_alias", EXECUTE_TOOL)
-        core.abilities.bind(agent, "echo_alias", SECOND_REF)
         session = core.contexts.create_branch(agent, "发现工具", "create")[0]["branch_id"]
         target = BranchTarget(agent, session)
         scope = agent, target.branch_id
@@ -85,11 +84,11 @@ async def test_managed_discovery_lists_exact_versions_and_executes_unbound_targe
             managed_tool_calls = supports_tool_calls = supports_conversation = True
 
             async def step_for_turn(self, inputs, tools, call_id):
-                assert {tool.ref for tool in tools} == set(DISCOVERY_ENTRIES)
+                assert {tool.ref for tool in tools} == {*DISCOVERY_ENTRIES, REF}
                 if not any(isinstance(item, ToolResult) for item in inputs):
                     reminder = inputs[-1]
                     assert isinstance(reminder, Message) and reminder.role == "user"
-                    assert reminder.text.startswith("<system-reminder>\n<available_skills>")
+                    assert reminder.text.startswith("<system-reminder>\n<bound_skills>")
                     assert json.dumps(asdict(SKILL), separators=(",", ":")) in reminder.text
                     assert reminder.text.count("\n  ref: `") == 1
                     return _reply(
@@ -138,7 +137,7 @@ async def test_managed_discovery_lists_exact_versions_and_executes_unbound_targe
                 assert results["describe"]["input_schema"]["required"] == ["value"]
                 assert not results["describe"]["executor_registered"]
                 assert results["invoke"] == {"value": "真实目标"}
-                assert results["offline"] == {"error": "TOOL_UNAVAILABLE"}
+                assert results["offline"] == {"error": "ABILITY_DENIED"}
                 return "发现与转调完成"
 
         turn = core.messages.accept_external("viewer", target, Submission("request", "读取")).turn
@@ -148,7 +147,7 @@ async def test_managed_discovery_lists_exact_versions_and_executes_unbound_targe
         assert finished.reply is not None, finished.delivery.error
         assert finished.reply.text == "发现与转调完成"
         assert len(host.calls) == 1 and host.calls[0][0] == REF
-        assert not core.abilities.bindings(agent, REF)
+        assert core.abilities.bindings(agent, REF)
         with closing(sqlite3.connect(database)) as db:
             outer, target_ref = db.execute(
                 "SELECT tool_ref, target_ref FROM managed_tool_calls WHERE call_id = 'invoke'"
@@ -173,7 +172,6 @@ async def test_managed_dispatch_checks_scope_and_both_live_grants(tmp_path, with
         run = core.agents.attach_run(agent, "worker")
         core.messages.accept_external("viewer", target, Submission("request", "读取"))
         claim = core.claim_next(run, 1)
-        core.abilities.grant(agent, SECOND_REF)
         if withdraw:
             core.abilities.revoke(agent, EXECUTE_TOOL if withdraw == "entry" else REF)
 
@@ -199,6 +197,11 @@ async def test_managed_dispatch_checks_scope_and_both_live_grants(tmp_path, with
                     assert results["invalid"] == {"error": "INVALID_TOOL_ARGUMENTS"}
                 return "范围已核对"
 
+        if withdraw == "entry":
+            result = await core.run_claim(claim, Model(), TurnSignal())
+            assert result.reply.text == "范围已核对"
+            assert host.calls == []
+            return
         assert (await core.run_claim(claim, Model(), TurnSignal())).reply.text == "范围已核对"
         assert len(host.calls) == (0 if withdraw else 1)
 
@@ -241,7 +244,9 @@ async def test_managed_dispatch_never_replays_an_interrupted_call(tmp_path):
         signal.hard_pause()
         assert (await running).delivery.state == "paused"
 
+    reopened_host = EchoHost()
     with open_core(database) as core, closing(AbilityLibrary(core, None, core_tools)):
+        _declare(core, reopened_host)
         run = core.agents.attach_run(agent, "next-worker")
         core.messages.controls.request(
             agent, replace(command, instance_id=None, request_id="resume"), "resume"
@@ -249,4 +254,4 @@ async def test_managed_dispatch_never_replays_an_interrupted_call(tmp_path):
         claim = core.claim_next(run, 1)
         reply = await core.run_claim(claim, Model(), TurnSignal())
         assert reply.reply.text == "已记录未知效果"
-        assert len(host.calls) == 1
+        assert reopened_host.calls == []

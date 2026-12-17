@@ -148,10 +148,10 @@ def test_snapshot_tracks_config_bindings_replay_and_retirement(tmp_path):
         core.abilities.bind(agent_id, "info", info)
         assert snapshot(core, agent_id)[2][0]["axes"]["bind"] is True
         core.abilities.unbind(agent_id, "info")
-        assert snapshot(core, agent_id)[2][0]["axes"]["bind"] is True
-        core.abilities.unbind(agent_id, "branch_info")
-        assert snapshot(core, agent_id)[2][0]["axes"]["bind"] is True
+        assert snapshot(core, agent_id)[2][0]["axes"]["bind"] is False
+        assert not core.abilities.unbind(agent_id, "branch_info")
         assert core.abilities.binding_snapshot(agent_id)["bindings"] == []
+        core.abilities.grant(agent_id, info)
         core.abilities.bind(agent_id, "lookup", info)
         assert snapshot(core, agent_id)[2][0]["axes"]["bind"] is True
         assert core.abilities.binding_snapshot(agent_id)["bindings"][0]["name"] == "lookup"

@@ -96,18 +96,36 @@ def stable_binding_id(agent_id: str, ref: ToolRef, alias: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()[:32]
 
 
+def _derived_tool(agent_id: str, ref: ToolRef, all_refs: Sequence[ToolRef]) -> dict[str, dict]:
+    """为没有显式别名的绑定成员派生稳定工具名与绑定标识。"""
+    names = derived_aliases(tuple(all_refs) or (ref,))
+    if ref not in names:
+        return {}
+    alias = names[ref]
+    return {
+        alias: {
+            "id": stable_binding_id(agent_id, ref, alias),
+            "default": True,
+        }
+    }
+
+
 def materialize_tools(agent_id: str, entry: dict, all_refs: Sequence[ToolRef]) -> dict[str, dict]:
-    """取得节点上显式保存的模型工具别名表。"""
+    """取得可写别名表；首次写入前先固化该成员自动派生的工具名。"""
     axes = entry.setdefault("axes", {})
     existing = axes.get("tools")
-    if not isinstance(existing, dict):
+    if not isinstance(existing, dict) or not existing:
         existing = {}
+        if is_member_bound(entry):
+            ref = bound_member_ref(entry)
+            if _tool_candidate(ref):
+                existing.update(_derived_tool(agent_id, ref, all_refs))
         axes["tools"] = existing
     return existing
 
 
 def effective_tools(agent_id: str, entry: dict, all_refs: Sequence[ToolRef]) -> dict[str, dict]:
-    """读取授权成员上显式保存的有效别名；未命名成员不自动声明成工具。"""
+    """读取绑定成员的模型工具名；绑定即声明，显式别名只决定名字。"""
     if not is_member_bound(entry):
         return {}
     ref = bound_member_ref(entry)
@@ -115,10 +133,9 @@ def effective_tools(agent_id: str, entry: dict, all_refs: Sequence[ToolRef]) -> 
         return {}
     axes = entry.get("axes") or {}
     existing = axes.get("tools")
-    if not isinstance(existing, dict):
-        return {}
-    return {
+    tools = {
         name: dict(meta)
         for name, meta in existing.items()
         if isinstance(name, str) and isinstance(meta, dict)
-    }
+    } if isinstance(existing, dict) else {}
+    return tools or _derived_tool(agent_id, ref, all_refs)

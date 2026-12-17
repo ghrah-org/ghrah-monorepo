@@ -106,6 +106,7 @@ class AbilityLibrary:
         hosted: dict[ToolRef, HostedTool] = {}
         declarations: set[ToolRef] = set()
         skills: set[ToolRef] = set()
+        skill_documents: dict[ToolRef, str] = {}
         components = {
             (row.full_name, row.version): row
             for row in self._core.abilities.component_tools.versions()
@@ -154,6 +155,13 @@ class AbilityLibrary:
         readonly = tuple(
             ref for ref in _MANAGED_BUILTINS if ref in declared and ref != DIRECTED_SEND
         )
+        for row in loaded.values():
+            if row.problem is not None or row.definition is None or row.digest is None:
+                continue
+            for name, skill in row.definition.skills.items():
+                ref = ToolRef(row.full_name, row.version, name)
+                if ref in skills:
+                    skill_documents[ref] = read_skill(row, ref, skill, None)["content"]
         scripts = self._script_keys(loaded)
         if scripts and RUN_SCRIPT in declared:
             hosted[RUN_SCRIPT] = self._run_script
@@ -166,6 +174,7 @@ class AbilityLibrary:
             managed_declarations=declared | declarations,
             hosted=hosted,
             skill_scripts=scripts,
+            skill_documents=skill_documents,
             transactional_actions=declared.intersection(TRANSACTIONAL_ACTIONS),
         )
         changed = (self._available, self._rows) != (available, loaded)

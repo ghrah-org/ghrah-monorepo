@@ -70,82 +70,88 @@ def tool_effect(abilities: AbilityAccess, ref: ToolRef) -> ToolEffect:
 
 def _eligibility(
     abilities: AbilityAccess,
-    config: BranchConfiguration,
     binding: BranchBinding,
     current: BoundTool | None,
 ) -> str | None:
-    if config.tool_mode == "text_only":
-        return "TEXT_ONLY_POLICY"
-    if config.tool_mode == "override" and binding.ref not in config.abilities:
-        return "ABILITY_NOT_SELECTED"
+    """核定一个已绑定工具的声明资格，不再受分支覆盖策略影响。"""
     if current is None:
         return "BINDING_UNAVAILABLE"
     if current.ref != binding.ref or binding.binding_id not in (None, current.binding_id):
         return "BINDING_MISMATCH"
+    if not valid_model_tool_name(binding.name):
+        raise CoreError("INVALID_TOOL_SELECTION", f"绑定的工具名无效：{binding.name}")
     if not abilities.managed_declarable(binding.ref):
         return "TOOL_NOT_MANAGED"
-    if not valid_model_tool_name(binding.name):
-        return "INVALID_TOOL_NAME"
     return None
 
 
 def resolve_branch_tools(
-    abilities: AbilityAccess, agent_id: str, config: BranchConfiguration
+    abilities: AbilityAccess, agent_id: str, config: BranchConfiguration, *, strict: bool = True
 ) -> ResolvedTools:
-    """从当前有效授权、分支策略和经核定的效果契约解析一次候选。"""
-    current = {tool.name: tool for tool in abilities.authorized_tools(agent_id)}
-    defaults = {tool.name for tool in abilities.authorized_tools(agent_id, defaults_only=True)}
+    """从实例当前绑定成员解析全部声明；运行路径严格，管理视图保留缺失诊断。"""
+    current = {
+        tool.name: tool for tool in abilities.authorized_tools(agent_id, strict=strict)
+    }
     grants = abilities.granted_members(agent_id)
-    mode = config.tool_mode
-    entries = {}
-    if mode != "text_only":
-        for ref in SYSTEM_ENTRIES:
-            if ref in grants and abilities.managed_declarable(ref):
-                spec = abilities.catalog.tool_spec(ref)
-                if spec is not None:
-                    entries[ref.member] = system_binding(ref, spec)
+    entries: dict[str, BoundTool] = {}
+    for ref in SYSTEM_ENTRIES:
+        if ref not in grants:
+            continue
+        problem = abilities.member_problem(ref)
+        if problem is not None:
+            if strict:
+                raise CoreError("BOUND_MEMBER_MISSING", f"绑定的能力成员缺失：{ref}（{problem}）")
+            continue
+        if not abilities.managed_declarable(ref):
+            if strict:
+                raise CoreError(
+                    "BOUND_MEMBER_MISSING", f"绑定的能力成员缺失：{ref}（受管实现未装配）"
+                )
+            continue
+        spec = abilities.catalog.tool_spec(ref)
+        if spec is None:
+            if strict:
+                raise CoreError(
+                    "BOUND_MEMBER_MISSING", f"绑定的能力成员缺失：{ref}（能力定义不存在）"
+                )
+            continue
+        entries[ref.member] = system_binding(ref, spec)
 
-    chosen = (
-        config.bindings
-        if mode == "override"
-        else tuple(
-            _binding(tool)
-            for name, tool in current.items()
-            if mode == "text_only" or name in defaults
-        )
-    )
-    source = "branch_override" if mode == "override" else "agent_default"
     rows = [BranchTool(_binding(tool), tool, None, "system") for tool in entries.values()]
     managed = list(entries.values())
-    legacy = []
-    selected_names = set()
-    for binding in sorted(chosen, key=lambda item: item.name):
-        tool = current.get(binding.name)
-        if binding.name in entries and binding.ref == entries[binding.name].ref:
-            selected_names.add(binding.name)
-            continue
-        reason = _eligibility(abilities, config, binding, tool)
-        if binding.name in entries:
-            reason = "SYSTEM_NAME_RESERVED"
-        if reason is None and len(managed) == MAX_MODEL_TOOLS:
-            reason = "TOOL_LIMIT"
-        if reason is None:
+    legacy: list[BoundTool] = []
+    for tool in sorted(current.values(), key=lambda item: item.name):
+        if tool.name in entries:
+            if entries[tool.name].ref == tool.ref:
+                continue
+            raise CoreError("TOOL_NAME_CONFLICT", f"绑定工具名冲突：{tool.name}")
+        binding = _binding(tool)
+        reason = _eligibility(abilities, binding, tool)
+        if reason == "TOOL_NOT_MANAGED":
+            if not abilities.executable(tool.ref):
+                if strict:
+                    raise CoreError(
+                        "BOUND_MEMBER_MISSING",
+                        f"绑定的能力成员缺失：{tool.ref}（可执行实现未装配）",
+                    )
+                rows.append(BranchTool(binding, None, reason, "agent_default"))
+                continue
+        elif reason is not None:
+            raise CoreError("BOUND_MEMBER_MISSING", f"绑定的能力成员缺失：{tool.ref}（{reason}）")
+        else:
+            if len(managed) >= MAX_MODEL_TOOLS:
+                raise CoreError("TOOL_LIMIT_EXCEEDED", f"绑定工具数超过上限 {MAX_MODEL_TOOLS}")
             managed.append(tool)
-        if reason in (None, "TOOL_NOT_MANAGED", "INVALID_TOOL_NAME") and tool is not None:
-            if abilities.executable(tool.ref) and len(legacy) < MAX_MODEL_TOOLS:
-                legacy.append(tool)
-        rows.append(BranchTool(binding, tool if reason is None else None, reason, source))
-        selected_names.add(binding.name)
-    rows.extend(
-        BranchTool(
-            _binding(tool),
-            None,
-            "TOOL_NOT_SELECTED",
-            "agent_default" if name in defaults else "branch_binding",
-        )
-        for name, tool in current.items()
-        if name not in selected_names and name not in entries
-    )
+        if abilities.executable(tool.ref):
+            if len(legacy) >= MAX_MODEL_TOOLS:
+                raise CoreError("TOOL_LIMIT_EXCEEDED", f"绑定工具数超过上限 {MAX_MODEL_TOOLS}")
+            legacy.append(tool)
+        rows.append(BranchTool(binding, tool if reason is None else None, reason, "agent_default"))
+    if not strict:
+        for binding in config.bindings:
+            if binding.name in current or binding.name in entries:
+                continue
+            rows.append(BranchTool(binding, None, "BINDING_UNAVAILABLE", "agent_default"))
     reachable = []
     if EXECUTE_TOOL.member in entries:
         reachable.extend(
@@ -178,7 +184,7 @@ def _selectable_aliases(abilities: AbilityAccess, agent_id: str) -> dict[ToolRef
         for ref in abilities.granted_members(agent_id)
         if ref not in SYSTEM_ENTRIES and abilities.managed_declarable(ref)
     }
-    for tool in abilities.authorized_tools(agent_id):
+    for tool in abilities.authorized_tools(agent_id, strict=False):
         if tool.ref in aliases and valid_model_tool_name(tool.name):
             aliases[tool.ref][tool.name] = tool.binding_id
     return aliases
@@ -256,7 +262,10 @@ def pin_branch_bindings(
     if after.tool_mode != "override":
         return after
     old = {(item.name, item.ref): item for item in before.bindings}
-    current = {(tool.name, tool.ref): tool for tool in abilities.authorized_tools(agent_id)}
+    current = {
+        (tool.name, tool.ref): tool
+        for tool in abilities.authorized_tools(agent_id, strict=False)
+    }
     bindings = []
     for binding in after.bindings:
         key = binding.name, binding.ref
@@ -282,9 +291,10 @@ def validate_tool_selection(
     ):
         return
     previous = {
-        (row.binding, row.reason) for row in resolve_branch_tools(abilities, agent_id, before).rows
+        (row.binding, row.reason)
+        for row in resolve_branch_tools(abilities, agent_id, before, strict=False).rows
     }
-    for row in resolve_branch_tools(abilities, agent_id, after).rows:
+    for row in resolve_branch_tools(abilities, agent_id, after, strict=False).rows:
         if (
             row.reason is not None
             and row.reason not in ("TOOL_NOT_SELECTED", "TOOL_NOT_MANAGED", "TOOL_LIMIT")

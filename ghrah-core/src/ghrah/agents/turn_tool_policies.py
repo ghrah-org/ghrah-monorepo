@@ -23,10 +23,9 @@ class TurnToolPolicies:
         self._db, self._abilities = db, abilities
 
     def has_tools(self, agent_id: str, config: BranchConfiguration) -> bool:
-        """判断候选是否需要预检模型端点的工具能力。"""
-        return config.model_options.tools is not False and bool(
-            resolve_branch_tools(self._abilities, agent_id, config).managed
-        )
+        """判断候选是否带有绑定工具；绑定不受分支文本模式影响。"""
+        tools = resolve_branch_tools(self._abilities, agent_id, config)
+        return bool(tools.managed or tools.legacy)
 
     def decide(
         self,
@@ -51,7 +50,13 @@ class TurnToolPolicies:
         tool_support = match.supports_tool_calls if match else None
         if config.model_options.tools is False:
             tool_support = False
+        if (tools.managed or tools.legacy) and tool_support is False:
+            raise CoreError(
+                "MODEL_CONFIGURATION_UNAVAILABLE",
+                "实例已绑定工具，但当前模型端点不支持工具调用",
+            )
         managed = tools.managed if tool_support is not False else ()
+        legacy_tools = tools.legacy if tool_support is not False else ()
         if legacy_resume:
             known = {
                 (row["binding_id"], row["tool_name"], tuple(json.loads(row["tool_ref"])))
@@ -78,11 +83,7 @@ class TurnToolPolicies:
             exclusive, reason = True, "structured_input"
         elif forced is not None:
             exclusive, reason = forced is TurnAdmission.EXCLUSIVE, "host_admission"
-        elif config.tool_mode == "text_only":
-            exclusive, reason = False, "text_only_policy"
-        elif tool_support is False:
-            exclusive, reason = False, "endpoint_tools_unsupported"
-        elif managed:
+        elif managed or legacy_tools:
             exclusive = True
             reason = "on_demand_scope" if tools.on_demand_targets else "tool_declarations"
         else:
@@ -101,7 +102,7 @@ class TurnToolPolicies:
                 if self._abilities.conversation_available(ref)
             ),
             managed=managed if exclusive else (),
-            legacy=tools.legacy if exclusive and tool_support is not False else (),
+            legacy=legacy_tools if exclusive else (),
             direct_targets=tuple(t for t in tools.direct_targets if t.ref in refs)
             if exclusive
             else (),

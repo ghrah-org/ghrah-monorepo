@@ -4,7 +4,7 @@ import asyncio
 import sqlite3
 import traceback
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 from uuid import uuid4
 
@@ -13,6 +13,7 @@ from ghrah.ability.records import BoundTool, JsonValue, ToolRef
 from ghrah.ability.system_entries import CONFIGURATION_ACTIONS, END_TASK
 from ghrah.agents.action_chain import StepKind
 from ghrah.agents.branch_compaction import BranchCompactions
+from ghrah.agents.branch_tools import resolve_branch_tools
 from ghrah.agents.directory import AgentRun
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.managed_input import HumanInputPort, InputRequest, needs_input, prepare_input
@@ -21,7 +22,7 @@ from ghrah.agents.managed_tools import (
     ManagedToolLedger,
 )
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
-from ghrah.agents.skill_catalog import skill_catalog_message
+from ghrah.agents.skill_catalog import bound_skills_message
 from ghrah.agents.termination import TurnCompletion, completion_text
 from ghrah.agents.tool_approval import ApprovedPlan
 from ghrah.agents.tool_invocation import ManagedInvocation, resolve_invocation
@@ -208,29 +209,61 @@ class TurnExecutor:
             inputs, endpoint_revision=claim.endpoint_revision, uncompressed_history=history
         )
 
+    def _refresh_tool_policy(self, execution: _Execution, model: ToolModel) -> None:
+        """每次模型调用前直接从实例成员池重建声明与可达范围。"""
+        claim = execution.claim
+        original = claim.tool_policy
+        if original is None:
+            return
+        current = resolve_branch_tools(
+            self._abilities, claim.run.agent_id, claim.configuration.configuration
+        )
+        managed_mode = getattr(model, "managed_tool_calls", False) is True
+        supports = getattr(model, "supports_tool_calls", False) is True
+        selected = current.managed if managed_mode else current.legacy
+        allowed = supports if managed_mode else True
+        if (
+            managed_mode
+            and original.supports_tool_calls not in (None, supports)
+            or managed_mode
+            and selected
+            and not supports
+        ):
+            raise CoreError("MODEL_CONFIGURATION_UNAVAILABLE", "模型端点的工具能力与领取时不一致")
+        exclusive = original.exclusive or bool(selected)
+        conversation = tuple(
+            ref
+            for ref in self._abilities.granted_members(claim.run.agent_id)
+            if self._abilities.conversation_available(ref)
+        )
+        execution.claim = replace(
+            claim,
+            tool_policy=original.model_copy(
+                update={
+                    "conversation": conversation,
+                    "managed": current.managed if exclusive and allowed else (),
+                    "legacy": current.legacy if exclusive and allowed else (),
+                    "direct_targets": current.direct_targets if exclusive and allowed else (),
+                    "on_demand_targets": current.on_demand_targets
+                    if exclusive and allowed and current.managed
+                    else (),
+                }
+            ),
+        )
+
     async def _generate(self, execution: _Execution, model: ToolModel, signal: TurnSignal) -> None:
+        self._refresh_tool_policy(execution, model)
         claim, state = execution.claim, execution.state
         prepare = getattr(model, "prepare", None)
         managed = getattr(model, "managed_tool_calls", False) is True
         policy = claim.tool_policy
-        saved_tools = (policy.managed if managed else policy.legacy) if policy is not None else ()
-        if claim.checkpoint is not None and not saved_tools:
+        tools = (policy.managed if managed else policy.legacy) if policy is not None else ()
+        if claim.checkpoint is not None and not tools:
             self._require_conversation(claim, model)
         if self._messages.require_claim(claim).delivery.pause_mode:
             return
         if callable(prepare):
             state.endpoint_revision = await signal.work(prepare(state.endpoint_revision))
-        supports_tools = getattr(model, "supports_tool_calls", False) is True
-        if (
-            managed
-            and policy
-            and (
-                policy.supports_tool_calls not in (None, supports_tools)
-                or (saved_tools and not supports_tools)
-            )
-        ):
-            raise CoreError("MODEL_CONFIGURATION_UNAVAILABLE", "模型端点的工具能力与领取时不一致")
-        tools = saved_tools
         previous_text = next(
             (
                 item.visible_text
@@ -246,8 +279,11 @@ class TurnExecutor:
         while state.reply is None and not self._messages.require_claim(claim).delivery.pause_mode:
             if budget >= 0 and state.iterations >= budget:
                 raise CoreError("TURN_BUDGET_EXHAUSTED", "轮次已用尽迭代预算")
+            self._refresh_tool_policy(execution, model)
+            policy = execution.claim.tool_policy
+            tools = (policy.managed if managed else policy.legacy) if policy is not None else ()
             call_id = uuid4().hex
-            reminder = skill_catalog_message(self._abilities, claim.run.agent_id, policy, tools)
+            reminder = bound_skills_message(self._abilities, claim.run.agent_id)
             requested = (*state.inputs, reminder) if reminder is not None else tuple(state.inputs)
             if managed or (state.iterations == 0 and not tools):
                 await self._budget.prepare(

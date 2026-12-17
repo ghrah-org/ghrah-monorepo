@@ -100,7 +100,11 @@ async def test_explicit_end_task_tool_and_alternative_completion_settle_once(tmp
         for index, granted in enumerate((False, True)):
             if granted:
                 core.abilities.apply_template_grants(agent.agent_id, [end])
-            assert core.abilities.tools(run) == ()
+            exposed = core.abilities.tools(run)
+            if granted:
+                assert [(tool.name, tool.ref) for tool in exposed] == [("end_task", end)]
+            else:
+                assert exposed == ()
             submit(f"unbound-{index}")
             turn = await core.run_next(run, Model(ToolCall("finish", "finish", {})))
             assert turn.delivery.error == "ABILITY_DENIED"
