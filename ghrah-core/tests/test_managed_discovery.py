@@ -86,7 +86,12 @@ async def test_managed_discovery_lists_exact_versions_and_executes_unbound_targe
 
             async def step_for_turn(self, inputs, tools, call_id):
                 assert {tool.ref for tool in tools} == set(DISCOVERY_ENTRIES)
-                if isinstance(inputs[-1], Message):
+                if not any(isinstance(item, ToolResult) for item in inputs):
+                    reminder = inputs[-1]
+                    assert isinstance(reminder, Message) and reminder.role == "user"
+                    assert reminder.text.startswith("<system-reminder>\n<available_skills>")
+                    assert json.dumps(asdict(SKILL), separators=(",", ":")) in reminder.text
+                    assert reminder.text.count("\n  ref: `") == 1
                     return _reply(
                         call_id,
                         _call("page-one", SEARCH_TOOLS, query="echo", limit=1),
@@ -94,6 +99,12 @@ async def test_managed_discovery_lists_exact_versions_and_executes_unbound_targe
                         _call("missing", DESCRIBE_TOOL, ref=asdict(missing)),
                         _call("load", LOAD_SKILL, ref=asdict(SKILL)),
                     )
+                assert isinstance(inputs[-1], Message)
+                assert "<available_skills>" in inputs[-1].text
+                assert not any(
+                    isinstance(item, Message) and "<available_skills>" in item.text
+                    for item in inputs[:-1]
+                )
                 results = {
                     item.call_id: item.value for item in inputs if isinstance(item, ToolResult)
                 }
@@ -134,6 +145,7 @@ async def test_managed_discovery_lists_exact_versions_and_executes_unbound_targe
         claim = core.claim_next(run, 1)
         assert claim.turn.turn_id == turn.turn_id and claim.turn.delivery.exclusive
         finished = await core.run_claim(claim, Model(), TurnSignal())
+        assert finished.reply is not None, finished.delivery.error
         assert finished.reply.text == "发现与转调完成"
         assert len(host.calls) == 1 and host.calls[0][0] == REF
         assert not core.abilities.bindings(agent, REF)

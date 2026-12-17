@@ -1,0 +1,114 @@
+import json
+from contextlib import closing
+from dataclasses import asdict
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from ghrah.ability.builtin.core_tools import core_tools
+from ghrah.ability.package.library import AbilityLibrary
+from ghrah.ability.records import ToolRef
+from ghrah.ability.system_entries import DISCOVERY_ENTRIES, SEARCH_SKILLS
+from ghrah.agents.directory import AgentTemplate
+from ghrah.agents.model_usage import MeteredReply
+from ghrah.agents.turn_budget import TurnBudget
+from ghrah.agents.turn_contracts import ModelInputBudget
+from ghrah.agents.turn_executor import TurnSignal
+from ghrah.agents.turn_state import ExecutionCheckpoint, ToolCall, ToolResult
+from ghrah.chat.actor import Message
+from ghrah.communication.records import BranchTarget
+from ghrah.communication.submission import Submission
+from ghrah.core import open_core
+from test_component_tools import DIALOGUE
+
+SKILL = ToolRef("ghrah.ability-builder", "0.1.1", "ability-package-development-guide")
+
+
+async def test_skill_catalog_is_ephemeral_and_rebuilt_from_live_grants(tmp_path):
+    with (
+        open_core(tmp_path / "core.db", templates=(AgentTemplate("worker"),)) as core,
+        closing(AbilityLibrary(core, None, core_tools)),
+    ):
+        agent = core.agents.create("Agent", "worker").agent_id
+        for ref in (*DISCOVERY_ENTRIES, DIALOGUE, SKILL):
+            core.abilities.grant(agent, ref)
+        session = core.contexts.create_branch(agent, "技能目录", "create")[0]["branch_id"]
+        target = BranchTarget(agent, session)
+        scope = agent, target.branch_id
+        base = core.contexts.configuration(*scope)
+        core.contexts.configure(
+            *scope, base["head_node_id"], {**base["configuration"], "tool_mode": "override"}, "set"
+        )
+        run = core.agents.attach_run(agent, "worker")
+        requests = []
+
+        class Model:
+            managed_tool_calls = supports_tool_calls = supports_conversation = True
+
+            async def step_for_turn(self, inputs, tools, call_id):
+                reminders = [
+                    item
+                    for item in inputs
+                    if isinstance(item, Message) and "<available_skills>" in item.text
+                ]
+                requests.append((inputs, reminders))
+                assert {tool.ref for tool in tools} == set(DISCOVERY_ENTRIES)
+                if len(requests) == 1:
+                    assert isinstance(inputs[-1], Message) and len(reminders) == 1
+                    assert json.dumps(asdict(SKILL), separators=(",", ":")) in reminders[0].text
+                    call = ToolCall("search-1", SEARCH_SKILLS.member, {"query": "Ability"})
+                    return MeteredReply(call_id, "test", "model", None, None, None, (call,))
+                if len(requests) == 2:
+                    assert isinstance(inputs[-2], ToolResult)
+                    assert isinstance(inputs[-1], Message) and len(reminders) == 1
+                    assert core.abilities.revoke(agent, SKILL)
+                    call = ToolCall("search-2", SEARCH_SKILLS.member, {"query": "Ability"})
+                    return MeteredReply(call_id, "test", "model", None, None, None, (call,))
+                assert isinstance(inputs[-1], ToolResult)
+                assert reminders == []
+                return "目录已刷新"
+
+        turn = core.messages.accept_external(
+            "viewer", target, Submission("request", "列出技能")
+        ).turn
+        claim = core.claim_next(run, 1)
+        assert claim.turn.turn_id == turn.turn_id
+        finished = await core.run_claim(claim, Model(), TurnSignal())
+        assert finished.reply is not None, finished.delivery.error
+        assert finished.reply.text == "目录已刷新"
+        assert len(requests) == 3
+        assert not any(
+            isinstance(item, Message) and "<available_skills>" in item.text
+            for item in requests[-1][0]
+        )
+
+
+async def test_transient_reminder_is_measured_with_the_model_request_only():
+    class Model:
+        def __init__(self):
+            self.measured = []
+
+        def measure_input(self, inputs, tools, call_id):
+            self.measured.append(inputs)
+            return ModelInputBudget(encoded_bytes=len(inputs), ipc_limit_bytes=1024)
+
+    messages = Mock()
+    messages.require_claim.return_value.delivery.pause_mode = None
+    service = TurnBudget(messages, Mock(), Mock())
+    claim = Mock()
+    claim.configuration.configuration.model_options.compaction_threshold = 85
+    state = ExecutionCheckpoint([Message("user", "查询")])
+    model = Model()
+    reminder = Message(
+        "user", "<system-reminder><available_skills>技能</available_skills></system-reminder>"
+    )
+    await service.prepare(
+        SimpleNamespace(claim=claim, state=state),
+        model,
+        TurnSignal(),
+        (),
+        "first",
+        managed=True,
+        reminder=reminder,
+    )
+    assert model.measured == [(Message("user", "查询"), reminder)]
+    assert state.inputs == [Message("user", "查询")]

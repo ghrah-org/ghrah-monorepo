@@ -37,15 +37,17 @@ class TurnBudget:
         call_id: str,
         *,
         managed: bool,
+        reminder: Message | None = None,
     ) -> None:
         """预检即将提交的真实输入，在适用时尝试压缩已完成的旧历史。"""
         claim, state = execution.claim, execution.state
         measure_input = getattr(model, "measure_input", None)
         if not callable(measure_input):
             return
+        addition = (reminder,) if reminder is not None else ()
 
         def measure(inputs: tuple[ModelInput, ...]) -> ModelInputBudget:
-            return measure_input(inputs, tools, call_id)
+            return measure_input((*inputs, *addition), tools, call_id)
 
         budget = measure(tuple(state.inputs))
         self._messages.require_claim(claim)

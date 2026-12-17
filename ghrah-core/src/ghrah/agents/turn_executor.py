@@ -21,6 +21,7 @@ from ghrah.agents.managed_tools import (
     ManagedToolLedger,
 )
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
+from ghrah.agents.skill_catalog import skill_catalog_message
 from ghrah.agents.termination import TurnCompletion, completion_text
 from ghrah.agents.tool_approval import ApprovedPlan
 from ghrah.agents.tool_invocation import ManagedInvocation, resolve_invocation
@@ -246,15 +247,17 @@ class TurnExecutor:
             if budget >= 0 and state.iterations >= budget:
                 raise CoreError("TURN_BUDGET_EXHAUSTED", "轮次已用尽迭代预算")
             call_id = uuid4().hex
+            reminder = skill_catalog_message(self._abilities, claim.run.agent_id, policy, tools)
+            requested = (*state.inputs, reminder) if reminder is not None else tuple(state.inputs)
             if managed or (state.iterations == 0 and not tools):
                 await self._budget.prepare(
-                    execution, model, signal, tools, call_id, managed=managed
+                    execution, model, signal, tools, call_id, managed=managed, reminder=reminder
                 )
                 if self._messages.require_claim(claim).delivery.pause_mode:
                     return
             self._step(execution, "model_requested", call_id=call_id)
             try:
-                answer = await signal.work(_model_step(model, tuple(state.inputs), tools, call_id))
+                answer = await signal.work(_model_step(model, requested, tools, call_id))
             except ModelError as exc:
                 self._step(execution, "model_replied", call_id=call_id, error_code=exc.code)
                 raise
