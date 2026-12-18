@@ -11,12 +11,17 @@ from ghrah_core.legacy.ability.builtin.core_tools import core_tools
 from ghrah_core.legacy.ability.package.library import AbilityLibrary, BuiltinHandlers
 from ghrah_core.legacy.core import Core
 
-from ..adapters.ability import AbilityCatalogAdapter, AbilityMembersAdapter
+from ..adapters.ability import (
+    AbilityCatalogAdapter,
+    AbilityImportStaging,
+    AbilityMembersAdapter,
+    AbilityPackageInstaller,
+)
+from ..entity.ability_import import IMPORT_ACTIONS, IMPORT_MAX_BYTES
 from ..executor_registry import ACTION, EXECUTOR_CONTROL
-from ..service.ability import CatalogService, InstanceMembersService
+from ..service.ability import AbilityImportService, CatalogService, InstanceMembersService
 from .ability_api import ACTIONS as API_ACTIONS
 from .ability_api import AbilityApi
-from .ability_import import IMPORT_ACTIONS, IMPORT_MAX_BYTES, AbilityImport
 from .ability_settings import execution_pins, mcp_tools
 
 MOUNT = "/scheme/ability/default"
@@ -46,8 +51,10 @@ class AbilityManagement:
         self.catalog = CatalogService(AbilityCatalogAdapter(core.abilities.catalog, self.library))
         self.members = InstanceMembersService(AbilityMembersAdapter(core.abilities, self.library))
         self.api = AbilityApi(core, self.library, self.catalog, self.members)
-        self._importer = AbilityImport(
-            core, self.library, self._root, Path(config["data_dir"]), mcp
+        self._importer = AbilityImportService(
+            AbilityImportStaging(Path(config["data_dir"])),
+            AbilityPackageInstaller(core, self.library, mcp),
+            self._root,
         )
 
     def close(self) -> None:
