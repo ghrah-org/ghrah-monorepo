@@ -160,9 +160,10 @@ def read_chat_calls(message: dict) -> tuple[ToolCall, ...]:
     return read_calls(calls)
 
 
-def chat_dialogue(inputs: tuple[ModelInput, ...]) -> list[dict]:
-    """把同一响应中的连续调用保留在一个 assistant 消息内。"""
+def chat_wire(inputs: tuple[ModelInput, ...]) -> tuple[list[dict], list[Message | None]]:
+    """编码 Chat 消息，并逐项给出对应的源消息；合成项对应 None。"""
     dialogue: list[dict] = []
+    sources: list[Message | None] = []
     group: dict | None = None
     for item in inputs:
         if isinstance(item, ToolCall):
@@ -173,6 +174,7 @@ def chat_dialogue(inputs: tuple[ModelInput, ...]) -> list[dict]:
                     "tool_calls": [],
                 }
                 dialogue.append(group)
+                sources.append(None)
             group["tool_calls"].append(
                 {
                     "id": item.call_id,
@@ -190,20 +192,31 @@ def chat_dialogue(inputs: tuple[ModelInput, ...]) -> list[dict]:
                     "content": encode_tool_json(item.value),
                 }
             )
+            sources.append(None)
         else:
             dialogue.append({"role": item.role, "content": item.text})
-    return dialogue
+            sources.append(item)
+    return dialogue, sources
 
 
-def responses_dialogue(inputs: tuple[ModelInput, ...]) -> tuple[list[dict], str | None]:
-    """把工具历史编码为 Responses 输入项，系统消息独立为指令。"""
+def chat_dialogue(inputs: tuple[ModelInput, ...]) -> list[dict]:
+    """把同一响应中的连续调用保留在一个 assistant 消息内。"""
+    return chat_wire(inputs)[0]
+
+
+def responses_wire(
+    inputs: tuple[ModelInput, ...],
+) -> tuple[list[dict], str | None, list[Message | None]]:
+    """编码 Responses 输入项，并逐项给出对应的源消息；合成项对应 None。"""
     dialogue: list[dict] = []
+    sources: list[Message | None] = []
     instructions: list[str] = []
     grouped = False
     for item in inputs:
         if isinstance(item, ToolCall):
             if not grouped and item.visible_text:
                 dialogue.append({"role": "assistant", "content": item.visible_text})
+                sources.append(None)
             grouped = True
             dialogue.append(
                 {
@@ -213,6 +226,7 @@ def responses_dialogue(inputs: tuple[ModelInput, ...]) -> tuple[list[dict], str 
                     "arguments": encode_tool_json(item.arguments),
                 }
             )
+            sources.append(None)
         elif isinstance(item, ToolResult):
             grouped = False
             dialogue.append(
@@ -222,13 +236,21 @@ def responses_dialogue(inputs: tuple[ModelInput, ...]) -> tuple[list[dict], str 
                     "output": encode_tool_json(item.value),
                 }
             )
+            sources.append(None)
         elif item.role == "system":
             grouped = False
             instructions.append(item.text)
         else:
             grouped = False
             dialogue.append({"role": item.role, "content": item.text})
-    return dialogue, "\n".join(instructions) or None
+            sources.append(item)
+    return dialogue, "\n".join(instructions) or None, sources
+
+
+def responses_dialogue(inputs: tuple[ModelInput, ...]) -> tuple[list[dict], str | None]:
+    """把工具历史编码为 Responses 输入项，系统消息独立为指令。"""
+    dialogue, instructions, _ = responses_wire(inputs)
+    return dialogue, instructions
 
 
 def read_responses_calls(result: dict) -> tuple[ToolCall, ...]:

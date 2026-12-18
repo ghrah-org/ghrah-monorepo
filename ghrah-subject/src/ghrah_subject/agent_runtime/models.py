@@ -15,11 +15,11 @@ from aiohttp import ClientError, ClientSession, ClientTimeout
 from ghrah.agents.model_options import ModelOptions
 from ghrah.agents.model_tool_wire import (
     ToolDefinition,
-    chat_dialogue,
+    chat_wire,
     input_wire,
     read_chat_calls,
     read_responses_calls,
-    responses_dialogue,
+    responses_wire,
 )
 from ghrah.agents.turn_state import ModelInput
 from ghrah.chat.actor import Message, ModelError, TextModel
@@ -228,26 +228,23 @@ class EndpointModel:
         if not self.supports_tool_calls:
             raise ModelError("MODEL_TOOLS_UNSUPPORTED")
         if self.format == RESPONSES:
-            dialogue, instructions = responses_dialogue(inputs)
-            sources = (
-                item for item in inputs if isinstance(item, Message) and item.role != "system"
-            )
-            targets = (item for item in dialogue if item.get("role") in ("user", "assistant"))
+            dialogue, instructions, sources = responses_wire(inputs)
             body = {"model": self.model, "input": dialogue, "store": False}
             if instructions:
                 body["instructions"] = instructions
             if tools:
                 body["tools"] = [{"type": "function", **tool} for tool in tools]
         else:
-            dialogue = chat_dialogue(inputs)
-            sources = (item for item in inputs if isinstance(item, Message))
-            targets = (
-                item for item in dialogue if item["role"] != "tool" and "tool_calls" not in item
-            )
+            dialogue, sources = chat_wire(inputs)
             body = {"model": self.model, "messages": dialogue}
             if tools:
                 body["tools"] = [{"type": "function", "function": tool} for tool in tools]
-        await self._attach_assets(list(zip(targets, sources, strict=True)), token, read)
+        attached = [
+            (target, source)
+            for target, source in zip(dialogue, sources, strict=True)
+            if source is not None
+        ]
+        await self._attach_assets(attached, token, read)
         return await self._send(body)
 
     async def _attach_assets(
