@@ -30,17 +30,29 @@ CONTROL_ACTIONS = {Action.ADMIT, Action.WITHDRAW}
 async def test_ability_facade_delegates_each_action_once() -> None:
     calls: list[tuple[str, str]] = []
 
-    def invoke(action, arguments):
-        """记录同步目录动作。"""
-        calls.append(("api", action))
-        return ProviderResult({"ok": True}, "NO_EFFECT")
+    def catalog_action(name):
+        """构造记录同步目录动作的替身方法。"""
+
+        def call(**arguments):
+            calls.append(("catalog", name))
+            assert arguments == {"x": 1}
+            return ActionOutcome({"ok": True})
+
+        return call
 
     async def import_action(owner, action, arguments):
         """记录导入动作并返回已生效结果。"""
         calls.append(("import", action))
         return ProviderResult({"changed": True}, "EFFECT_OCCURRED")
 
-    abilities = SimpleNamespace(api=SimpleNamespace(invoke=invoke), import_action=import_action)
+    catalog = SimpleNamespace(
+        **{
+            action.value: catalog_action(action.value)
+            for action in Action
+            if action.value.startswith("catalog_") and action not in IMPORT_ACTIONS
+        }
+    )
+    abilities = SimpleNamespace(catalog=catalog, import_action=import_action)
     arguments = RawArguments({"x": 1})
     for spec in AbilityFacade(abilities).routes():
         calls.clear()
@@ -52,7 +64,7 @@ async def test_ability_facade_delegates_each_action_once() -> None:
         assert calls == [
             ("import", spec.action.value)
             if spec.action in IMPORT_ACTIONS
-            else ("api", spec.action.value)
+            else ("catalog", spec.action.value)
         ]
 
 

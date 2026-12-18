@@ -10,7 +10,9 @@ from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
+from ..adapters.ability import AbilityCatalogAdapter
 from ..executor_registry import ACTION, EXECUTOR_CONTROL
+from ..service.ability import CatalogService
 from .ability_api import ACTIONS as API_ACTIONS
 from .ability_api import AbilityApi
 from .ability_import import IMPORT_ACTIONS, IMPORT_MAX_BYTES, AbilityImport
@@ -40,7 +42,8 @@ class AbilityManagement:
         self.library = AbilityLibrary(
             core, self._root, handlers, mcp=mcp, python_readonly=python, scripts=scripts
         )
-        self.api = AbilityApi(core, self.library)
+        self.catalog = CatalogService(AbilityCatalogAdapter(core.abilities.catalog, self.library))
+        self.api = AbilityApi(core, self.library, self.catalog)
         self._importer = AbilityImport(
             core, self.library, self._root, Path(config["data_dir"]), mcp
         )

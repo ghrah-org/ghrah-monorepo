@@ -32,9 +32,6 @@ class AbilityFacade:
             RouteSpec(Action.IMPORT_ABORT, RawArguments, self.import_abort),
         )
 
-    def _api(self, action: Action, arguments: RawArguments) -> ActionOutcome:
-        return as_outcome(self._abilities.api.invoke(action.value, dict(arguments.values)))
-
     async def _import(self, action: Action, context: CallContext, arguments: RawArguments):
         owner = context.caller_domain_id or context.session_id
         return as_outcome(
@@ -43,23 +40,23 @@ class AbilityFacade:
 
     async def catalog_list(self, context: CallContext, arguments: RawArguments) -> ActionOutcome:
         """读取能力目录列表。"""
-        return self._api(Action.CATALOG_LIST, arguments)
+        return self._abilities.catalog.catalog_list(**dict(arguments.values))
 
     async def catalog_groups(self, context: CallContext, arguments: RawArguments) -> ActionOutcome:
         """读取能力目录分组。"""
-        return self._api(Action.CATALOG_GROUPS, arguments)
+        return self._abilities.catalog.catalog_groups(**dict(arguments.values))
 
     async def catalog_member(self, context: CallContext, arguments: RawArguments) -> ActionOutcome:
         """读取一个目录成员的说明。"""
-        return self._api(Action.CATALOG_MEMBER, arguments)
+        return self._abilities.catalog.catalog_member(**dict(arguments.values))
 
     async def catalog_profile(self, context: CallContext, arguments: RawArguments) -> ActionOutcome:
         """读取一个能力包或成员配置档。"""
-        return self._api(Action.CATALOG_PROFILE, arguments)
+        return self._abilities.catalog.catalog_profile(**dict(arguments.values))
 
     async def catalog_reload(self, context: CallContext, arguments: RawArguments) -> ActionOutcome:
         """重新装载能力目录。"""
-        return self._api(Action.CATALOG_RELOAD, arguments)
+        return self._abilities.catalog.catalog_reload(**dict(arguments.values))
 
     async def catalog_import_status(
         self, context: CallContext, arguments: RawArguments

@@ -13,18 +13,14 @@ from ghrah.errors import CoreError
 from ghrah.validation import identifier
 from ghrah_kernel.provider import ProviderResult
 
-ACTIONS = (
-    "catalog_list",
-    "catalog_groups",
-    "catalog_member",
-    "catalog_profile",
-    "catalog_reload",
-    "agent_ability_update_members",
-)
+from ghrah_core.adapters.ability import AbilityCatalogAdapter
+from ghrah_core.entity import ActionOutcome
+from ghrah_core.entity.ability import CATALOG_ACTIONS
+from ghrah_core.service.ability import CatalogService
+
+ACTIONS = (*CATALOG_ACTIONS, "agent_ability_update_members")
 
 _MEMBER_KEYS = ("namespace", "name", "member", "type", "version", "ability_type", "data")
-
-PAGE_SIZE = 20
 
 
 def _ref(value: dict) -> ToolRef:
@@ -40,9 +36,14 @@ def _result(value: dict, changed: bool = False) -> ProviderResult:
 class AbilityApi:
     """同一 Core 数据所有者提供的能力目录与 Agent 授权操作。"""
 
-    def __init__(self, core: Core, library: AbilityLibrary) -> None:
+    def __init__(
+        self, core: Core, library: AbilityLibrary, catalog: CatalogService | None = None
+    ) -> None:
         self._core = core
         self._library = library
+        self._catalog = catalog or CatalogService(
+            AbilityCatalogAdapter(core.abilities.catalog, library)
+        )
         handlers = {
             "catalog_list": self.catalog_list,
             "catalog_groups": self.catalog_groups,
@@ -68,64 +69,31 @@ class AbilityApi:
             raise CoreError("INVALID_ARGUMENT", "Ability 动作的参数不完整或多余") from exc
         return handler(**arguments)
 
+    def _catalog_result(self, outcome: ActionOutcome) -> ProviderResult:
+        """把目录服务的结果信封转换为旧 Provider 结果。"""
+        return ProviderResult(outcome.value, outcome.effect)
+
     def catalog_list(self, *, cursor: dict | None = None) -> ProviderResult:
-        """分页提供模板可选择的能力成员和宿主条件。"""
-        after = _ref(cursor) if cursor is not None else None
-        access = self._core.abilities
-        rows = access.catalog.member_page(after, PAGE_SIZE + 1)
-        members = []
-        for ref, description in rows[:PAGE_SIZE]:
-            if (candidate := self._library.template_candidate(ref)) is not None:
-                members.append(
-                    {
-                        **asdict(ref),
-                        "description": description[:320],
-                        **candidate,
-                    }
-                )
-        return _result(
-            {
-                "items": members,
-                "next_cursor": asdict(rows[PAGE_SIZE - 1][0]) if len(rows) > PAGE_SIZE else None,
-            }
-        )
+        """兼容旧 Provider：转调目录服务。"""
+        return self._catalog_result(self._catalog.catalog_list(cursor=cursor))
 
     def catalog_groups(self) -> ProviderResult:
-        """读取按 v0.2 wire 分组的版本、Operation 和 Skill。"""
-        return _result(self._library.groups())
+        """兼容旧 Provider：转调目录服务。"""
+        return self._catalog_result(self._catalog.catalog_groups())
 
     def catalog_member(self, *, ref: dict) -> ProviderResult:
-        """读取单个成员的完整契约和装配状态。"""
-        return _result(self._library.member(_ref(ref)))
+        """兼容旧 Provider：转调目录服务。"""
+        return self._catalog_result(self._catalog.catalog_member(ref=ref))
 
     def catalog_profile(self, *, package: str, version: str) -> ProviderResult:
-        """读取版本的校验和 MCP 快照读面。"""
-        ref = ToolRef(package, version, "profile")
-        return _result(self._library.profile(ref.package, ref.version))
+        """兼容旧 Provider：转调目录服务。"""
+        return self._catalog_result(self._catalog.catalog_profile(package=package, version=version))
 
     def catalog_reload(
         self, *, package: str | None = None, version: str | None = None
     ) -> ProviderResult:
-        """重新装配实际安装目录。"""
-        if (package is None) != (version is None):
-            raise CoreError("INVALID_ARGUMENT", "校验单个版本时需同时指定包和版本")
-        ref = ToolRef(package, version, "profile") if package is not None else None
-        changed = self._library.reload(refresh_connections=True)
-        result = {"reloaded": True}
-        if ref is not None:
-            try:
-                profile = self._library.profile(ref.package, ref.version)
-            except CoreError as exc:
-                if exc.code != "NOT_FOUND":
-                    raise
-                profile = {"problem": "NOT_FOUND", "verify": None}
-            result.update(
-                package=ref.package,
-                version=ref.version,
-                problem=profile["problem"],
-                package_digest=(profile["verify"] or {}).get("package_digest"),
-            )
-        return _result(result, changed)
+        """兼容旧 Provider：转调目录服务。"""
+        return self._catalog_result(self._catalog.catalog_reload(package=package, version=version))
 
     def _instance_members(self, agent_id: str) -> list[dict]:
         raw = self._core.abilities.instance_member_snapshot(agent_id)
