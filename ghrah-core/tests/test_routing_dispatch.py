@@ -1,14 +1,16 @@
-"""核验路由表冻结、DTO 严格性和契约校验报错。"""
+"""核验路由表冻结、DTO 严格解码和契约校验报错。"""
 
 import copy
-from types import MappingProxyType, SimpleNamespace
+import re
+from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 import pytest
 from bootstrap import (
     load_manifest,
     validate_contract,
 )
-from entity import ActionOutcome
+from entity import ActionOutcome, InputDTO
 from project_runtime.core_management import SCHEMES
 from routing import (
     Action,
@@ -21,10 +23,35 @@ from routing import (
     build_routes,
 )
 from routing.codec import (
-    RawArguments,
     decode_input,
     encode_output,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class _MessageDTO(InputDTO):
+    """路由与解码测试使用的最小输入 DTO。"""
+
+    message_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class _NullableDTO(InputDTO):
+    """必填但允许为 null 的输入 DTO。"""
+
+    note: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class _RichDTO(InputDTO):
+    """覆盖必填、可空、容器和默认值的最小输入 DTO。"""
+
+    name: str
+    count: int
+    enabled: bool = True
+    note: str | None = None
+    tags: list[str] = field(default_factory=list)
+    metadata: dict[str, str] = field(default_factory=dict)
 
 
 @pytest.mark.asyncio
@@ -33,15 +60,15 @@ async def test_dispatcher_resolves_known_action_and_returns_action_outcome() -> 
 
     async def handler(context, dto):
         """记录严格 DTO 并返回中立结果。"""
-        seen.append((context.principal, dto.values))
+        seen.append((context.principal, dto))
         return ActionOutcome({"ok": True}, "NO_EFFECT")
 
-    dispatcher = Dispatcher(build_routes([RouteSpec(Action.MESSAGE_GET, RawArguments, handler)]))
+    dispatcher = Dispatcher(build_routes([RouteSpec(Action.MESSAGE_GET, _MessageDTO, handler)]))
     result = await dispatcher.dispatch(
         "message_get", SimpleNamespace(principal="alice"), {"message_id": "m1"}
     )
     assert result == ActionOutcome({"ok": True}, "NO_EFFECT")
-    assert seen == [("alice", MappingProxyType({"message_id": "m1"}))]
+    assert seen == [("alice", _MessageDTO("m1"))]
 
 
 @pytest.mark.asyncio
@@ -56,21 +83,81 @@ async def test_dispatcher_rejects_unknown_and_unrouted_actions() -> None:
 
 
 def test_build_routes_rejects_duplicate_or_undeclared_action() -> None:
-    spec = RouteSpec(Action.MESSAGE_GET, RawArguments, lambda context, dto: None)
+    spec = RouteSpec(Action.MESSAGE_GET, _MessageDTO, lambda context, dto: None)
     with pytest.raises(ValueError, match="重复注册"):
         build_routes([spec, spec])
     with pytest.raises(TypeError):
-        build_routes([("not-an-action", RawArguments, lambda context, dto: None)])
+        build_routes([("not-an-action", _MessageDTO, lambda context, dto: None)])
+    with pytest.raises(TypeError, match="dataclass"):
+        build_routes([RouteSpec(Action.MESSAGE_GET, object, lambda context, dto: None)])
 
 
-def test_decode_input_requires_mapping_and_encode_output_requires_action_outcome() -> None:
-    dto = decode_input(RawArguments, {"k": 1})
-    assert isinstance(dto, RawArguments)
-    assert isinstance(dto.values, MappingProxyType)
-    for invalid in (None, [], "text"):
-        with pytest.raises(InvalidArgumentsError) as error:
-            decode_input(RawArguments, invalid)
-        assert error.value.code == "INVALID_ARGUMENT"
+def test_decode_input_builds_typed_dto_and_applies_defaults() -> None:
+    dto = decode_input(_RichDTO, {"name": "alice", "count": 2})
+    assert dto == _RichDTO(name="alice", count=2)
+    assert dto.as_wire() == {
+        "name": "alice",
+        "count": 2,
+        "enabled": True,
+        "tags": [],
+        "metadata": {},
+    }
+    full = decode_input(
+        _RichDTO,
+        {
+            "name": "alice",
+            "count": 2,
+            "enabled": False,
+            "note": None,
+            "tags": ["a"],
+            "metadata": {"k": "v"},
+        },
+    )
+    assert full.as_wire() == {
+        "name": "alice",
+        "count": 2,
+        "enabled": False,
+        "tags": ["a"],
+        "metadata": {"k": "v"},
+    }
+    assert isinstance(full.tags, list)
+    assert type(full.metadata) is dict
+    nullable = decode_input(_NullableDTO, {"note": None})
+    assert nullable.as_wire() == {"note": None}
+    with pytest.raises(InvalidArgumentsError, match="缺少字段: note"):
+        decode_input(_NullableDTO, {})
+
+
+@pytest.mark.parametrize(
+    ("arguments", "fragment"),
+    [
+        (None, "映射"),
+        ([], "映射"),
+        ("text", "映射"),
+        ({1: "value"}, "字符串"),
+        ({"name": "alice", "count": 2, "extra": 1}, "未知字段"),
+        ({"name": "alice"}, "缺少字段: count"),
+        ({"name": "alice", "count": True}, "类型错误: count"),
+        ({"name": "alice", "count": "2"}, "类型错误: count"),
+        ({"name": 1, "count": 2}, "类型错误: name"),
+        ({"name": "alice", "count": 2, "enabled": 1}, "类型错误: enabled"),
+        ({"name": "alice", "count": 2, "tags": ("a",)}, "类型错误: tags"),
+        ({"name": "alice", "count": 2, "tags": [1]}, "类型错误: tags[0]"),
+        ({"name": "alice", "count": 2, "metadata": []}, "类型错误: metadata"),
+        ({"name": "alice", "count": 2, "note": 3}, "类型错误: note"),
+    ],
+)
+def test_decode_input_rejects_invalid_arguments_as_invalid_argument(
+    arguments: object, fragment: str
+) -> None:
+    with pytest.raises(InvalidArgumentsError, match=re.escape(fragment)) as error:
+        decode_input(_RichDTO, arguments)
+    assert error.value.code == "INVALID_ARGUMENT"
+
+
+def test_decode_input_requires_dataclass_input_type_and_encode_output_requires_outcome() -> None:
+    with pytest.raises(InvalidArgumentsError):
+        decode_input(dict, {})
     with pytest.raises(RoutingError) as error:
         encode_output({"not": "an outcome"})
     assert error.value.code == "INTERNAL_ERROR"
@@ -86,7 +173,6 @@ def test_validate_contract_accepts_runtime_view_and_reports_every_difference() -
     broken = copy.deepcopy(manifest)
     broken["providers"]["core-abilities"]["schemes"]["lifecycle"]["actions"] = ["publish_v2"]
     broken["providers"]["core-abilities"]["schemes"]["agent"]["actions"].append("not_an_action")
-    issues = []
     with pytest.raises(ValueError) as error:
         validate_contract(broken, SCHEMES, routes)
     issues = str(error.value).splitlines()

@@ -7,10 +7,10 @@ from entity import (
     ActionOutcome,
     CallContext,
 )
+from entity.lifecycle import PublishInputDTO
 from legacy.errors import CoreError
 
 from routing.actions import Action
-from routing.codec import RawArguments
 from routing.facades.base import as_outcome
 from routing.routes import RouteSpec
 
@@ -27,10 +27,10 @@ class LifecycleFacade:
 
     def routes(self) -> tuple[RouteSpec, ...]:
         """显式列出生命周期发布动作路由。"""
-        return (RouteSpec(Action.PUBLISH, RawArguments, self.publish),)
+        return (RouteSpec(Action.PUBLISH, PublishInputDTO, self.publish),)
 
-    async def publish(self, context: CallContext, arguments: RawArguments) -> ActionOutcome:
+    async def publish(self, context: CallContext, arguments: PublishInputDTO) -> ActionOutcome:
         """发布 Core 受管构件到观测壳。"""
         if context.principal != self._administrator:
             raise CoreError("ACCESS_DENIED", "需要系统管理权限")
-        return as_outcome(await self._publish(dict(arguments.values)))
+        return as_outcome(await self._publish(dict(arguments.as_wire())))

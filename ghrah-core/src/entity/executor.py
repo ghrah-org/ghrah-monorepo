@@ -5,7 +5,33 @@ from dataclasses import dataclass
 
 from legacy.errors import CoreError
 
-from entity.common import JsonValue
+from entity.common import InputDTO, JsonValue
+
+
+@dataclass(frozen=True, slots=True)
+class RegisterExecutorInputDTO(InputDTO):
+    """登记执行器能力包引用的输入。"""
+
+    contract: str
+    refs: list[dict[str, str]]
+
+
+@dataclass(frozen=True, slots=True)
+class AdmitExecutorInputDTO(InputDTO):
+    """接纳执行器实例的输入。"""
+
+    service: str
+    domain_id: str
+    generation: int
+
+
+@dataclass(frozen=True, slots=True)
+class WithdrawExecutorInputDTO(InputDTO):
+    """撤回执行器实例接纳的输入。"""
+
+    service: str
+    domain_id: str
+    generation: int
 
 
 @dataclass(frozen=True, slots=True)

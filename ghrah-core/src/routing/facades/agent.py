@@ -6,10 +6,24 @@ from entity import (
     ActionOutcome,
     CallContext,
 )
+from entity.agent import (
+    AdmitInputDTO,
+    AgentBranchConfigurationInputDTO,
+    AgentBranchConfigureInputDTO,
+    AgentBranchCreateInputDTO,
+    AgentConfigureInputDTO,
+    AgentCreateInputDTO,
+    AgentExecutionConfigureInputDTO,
+    AgentGetInputDTO,
+    AgentRetireInputDTO,
+    AgentStartInputDTO,
+    AgentStopInputDTO,
+    WithdrawInputDTO,
+)
+from entity.common import InputDTO
 from legacy.errors import CoreError
 
 from routing.actions import Action
-from routing.codec import RawArguments
 from routing.facades.base import as_outcome
 from routing.routes import RouteSpec
 
@@ -36,36 +50,42 @@ class AgentFacade:
     def routes(self) -> tuple[RouteSpec, ...]:
         """显式列出 Agent 管理与控制动作路由。"""
         return (
-            RouteSpec(Action.AGENT_CREATE, RawArguments, self.agent_create),
-            RouteSpec(Action.AGENT_GET, RawArguments, self.agent_get),
-            RouteSpec(Action.AGENT_CONFIGURE, RawArguments, self.agent_configure),
+            RouteSpec(Action.AGENT_CREATE, AgentCreateInputDTO, self.agent_create),
+            RouteSpec(Action.AGENT_GET, AgentGetInputDTO, self.agent_get),
+            RouteSpec(Action.AGENT_CONFIGURE, AgentConfigureInputDTO, self.agent_configure),
             RouteSpec(
                 Action.AGENT_EXECUTION_CONFIGURE,
-                RawArguments,
+                AgentExecutionConfigureInputDTO,
                 self.agent_execution_configure,
             ),
-            RouteSpec(Action.AGENT_BRANCH_CREATE, RawArguments, self.agent_branch_create),
+            RouteSpec(
+                Action.AGENT_BRANCH_CREATE, AgentBranchCreateInputDTO, self.agent_branch_create
+            ),
             RouteSpec(
                 Action.AGENT_BRANCH_CONFIGURATION,
-                RawArguments,
+                AgentBranchConfigurationInputDTO,
                 self.agent_branch_configuration,
             ),
-            RouteSpec(Action.AGENT_BRANCH_CONFIGURE, RawArguments, self.agent_branch_configure),
-            RouteSpec(Action.AGENT_START, RawArguments, self.agent_start),
-            RouteSpec(Action.AGENT_STOP, RawArguments, self.agent_stop),
-            RouteSpec(Action.AGENT_RETIRE, RawArguments, self.agent_retire),
-            RouteSpec(Action.ADMIT, RawArguments, self.admit),
-            RouteSpec(Action.WITHDRAW, RawArguments, self.withdraw),
+            RouteSpec(
+                Action.AGENT_BRANCH_CONFIGURE,
+                AgentBranchConfigureInputDTO,
+                self.agent_branch_configure,
+            ),
+            RouteSpec(Action.AGENT_START, AgentStartInputDTO, self.agent_start),
+            RouteSpec(Action.AGENT_STOP, AgentStopInputDTO, self.agent_stop),
+            RouteSpec(Action.AGENT_RETIRE, AgentRetireInputDTO, self.agent_retire),
+            RouteSpec(Action.ADMIT, AdmitInputDTO, self.admit),
+            RouteSpec(Action.WITHDRAW, WithdrawInputDTO, self.withdraw),
         )
 
-    async def _managed(self, action: Action, context: CallContext, arguments: RawArguments):
+    async def _managed(self, action: Action, context: CallContext, arguments: InputDTO):
         try:
             grant = self._identities.grant(context.principal, "system", self._service)
         except ValueError as exc:
             raise CoreError("ACCESS_DENIED", str(exc)) from exc
         permissions = set(grant["allowed_actions"])
         result = await self._agent_provider.invoke(
-            context.principal, action.value, dict(arguments.values), permissions=permissions
+            context.principal, action.value, dict(arguments.as_wire()), permissions=permissions
         )
         return as_outcome(result)
 
@@ -73,60 +93,68 @@ class AgentFacade:
         if context.principal != self._administrator:
             raise CoreError("ACCESS_DENIED", "需要系统管理权限")
 
-    async def agent_create(self, context: CallContext, arguments: RawArguments) -> ActionOutcome:
+    async def agent_create(
+        self, context: CallContext, arguments: AgentCreateInputDTO
+    ) -> ActionOutcome:
         """创建一个受管 Agent。"""
         return await self._managed(Action.AGENT_CREATE, context, arguments)
 
-    async def agent_get(self, context: CallContext, arguments: RawArguments) -> ActionOutcome:
+    async def agent_get(self, context: CallContext, arguments: AgentGetInputDTO) -> ActionOutcome:
         """读取一个受管 Agent。"""
         return await self._managed(Action.AGENT_GET, context, arguments)
 
-    async def agent_configure(self, context: CallContext, arguments: RawArguments) -> ActionOutcome:
+    async def agent_configure(
+        self, context: CallContext, arguments: AgentConfigureInputDTO
+    ) -> ActionOutcome:
         """修改 Agent 基础配置。"""
         return await self._managed(Action.AGENT_CONFIGURE, context, arguments)
 
     async def agent_execution_configure(
-        self, context: CallContext, arguments: RawArguments
+        self, context: CallContext, arguments: AgentExecutionConfigureInputDTO
     ) -> ActionOutcome:
         """修改 Agent 执行配置。"""
         return await self._managed(Action.AGENT_EXECUTION_CONFIGURE, context, arguments)
 
     async def agent_branch_create(
-        self, context: CallContext, arguments: RawArguments
+        self, context: CallContext, arguments: AgentBranchCreateInputDTO
     ) -> ActionOutcome:
         """为 Agent 创建分支。"""
         return await self._managed(Action.AGENT_BRANCH_CREATE, context, arguments)
 
     async def agent_branch_configuration(
-        self, context: CallContext, arguments: RawArguments
+        self, context: CallContext, arguments: AgentBranchConfigurationInputDTO
     ) -> ActionOutcome:
         """读取 Agent 分支配置。"""
         return await self._managed(Action.AGENT_BRANCH_CONFIGURATION, context, arguments)
 
     async def agent_branch_configure(
-        self, context: CallContext, arguments: RawArguments
+        self, context: CallContext, arguments: AgentBranchConfigureInputDTO
     ) -> ActionOutcome:
         """修改 Agent 分支配置。"""
         return await self._managed(Action.AGENT_BRANCH_CONFIGURE, context, arguments)
 
-    async def agent_start(self, context: CallContext, arguments: RawArguments) -> ActionOutcome:
+    async def agent_start(
+        self, context: CallContext, arguments: AgentStartInputDTO
+    ) -> ActionOutcome:
         """启动一个受管 Agent。"""
         return await self._managed(Action.AGENT_START, context, arguments)
 
-    async def agent_stop(self, context: CallContext, arguments: RawArguments) -> ActionOutcome:
+    async def agent_stop(self, context: CallContext, arguments: AgentStopInputDTO) -> ActionOutcome:
         """停止一个受管 Agent。"""
         return await self._managed(Action.AGENT_STOP, context, arguments)
 
-    async def agent_retire(self, context: CallContext, arguments: RawArguments) -> ActionOutcome:
+    async def agent_retire(
+        self, context: CallContext, arguments: AgentRetireInputDTO
+    ) -> ActionOutcome:
         """退役一个受管 Agent。"""
         return await self._managed(Action.AGENT_RETIRE, context, arguments)
 
-    async def admit(self, context: CallContext, arguments: RawArguments) -> ActionOutcome:
+    async def admit(self, context: CallContext, arguments: AdmitInputDTO) -> ActionOutcome:
         """由系统管理员接纳一个 Agent 实例。"""
         self._require_admin(context)
-        return as_outcome(await self._admissions.admit(dict(arguments.values)))
+        return as_outcome(await self._admissions.admit(dict(arguments.as_wire())))
 
-    async def withdraw(self, context: CallContext, arguments: RawArguments) -> ActionOutcome:
+    async def withdraw(self, context: CallContext, arguments: WithdrawInputDTO) -> ActionOutcome:
         """由系统管理员撤回一个 Agent 实例。"""
         self._require_admin(context)
-        return as_outcome(await self._admissions.withdraw(dict(arguments.values)))
+        return as_outcome(await self._admissions.withdraw(dict(arguments.as_wire())))

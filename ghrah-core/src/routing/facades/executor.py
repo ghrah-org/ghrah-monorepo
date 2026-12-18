@@ -6,10 +6,14 @@ from entity import (
     ActionOutcome,
     CallContext,
 )
+from entity.executor import (
+    AdmitExecutorInputDTO,
+    RegisterExecutorInputDTO,
+    WithdrawExecutorInputDTO,
+)
 from legacy.errors import CoreError
 
 from routing.actions import Action
-from routing.codec import RawArguments
 from routing.routes import RouteSpec
 
 
@@ -24,32 +28,36 @@ class ExecutorFacade:
     def routes(self) -> tuple[RouteSpec, ...]:
         """显式列出执行器相关动作路由。"""
         return (
-            RouteSpec(Action.REGISTER_EXECUTOR, RawArguments, self.register_executor),
-            RouteSpec(Action.ADMIT_EXECUTOR, RawArguments, self.admit_executor),
-            RouteSpec(Action.WITHDRAW_EXECUTOR, RawArguments, self.withdraw_executor),
+            RouteSpec(Action.REGISTER_EXECUTOR, RegisterExecutorInputDTO, self.register_executor),
+            RouteSpec(Action.ADMIT_EXECUTOR, AdmitExecutorInputDTO, self.admit_executor),
+            RouteSpec(Action.WITHDRAW_EXECUTOR, WithdrawExecutorInputDTO, self.withdraw_executor),
         )
 
     async def register_executor(
-        self, context: CallContext, arguments: RawArguments
+        self, context: CallContext, arguments: RegisterExecutorInputDTO
     ) -> ActionOutcome:
         """从受信调用上下文登记当前执行器句柄。"""
-        changed = await self._registry.register(context, dict(arguments.values))
+        changed = await self._registry.register(context, dict(arguments.as_wire()))
         return ActionOutcome({"changed": changed}, "NO_EFFECT")
 
     def _require_admin(self, context: CallContext) -> None:
         if context.principal != self._administrator:
             raise CoreError("ACCESS_DENIED", "需要系统管理权限")
 
-    async def admit_executor(self, context: CallContext, arguments: RawArguments) -> ActionOutcome:
+    async def admit_executor(
+        self, context: CallContext, arguments: AdmitExecutorInputDTO
+    ) -> ActionOutcome:
         """接纳一个已配置的执行器实例。"""
         self._require_admin(context)
-        changed = self._registry.lifecycle(Action.ADMIT_EXECUTOR.value, dict(arguments.values))
+        changed = self._registry.lifecycle(Action.ADMIT_EXECUTOR.value, dict(arguments.as_wire()))
         return ActionOutcome({"changed": changed}, "NO_EFFECT")
 
     async def withdraw_executor(
-        self, context: CallContext, arguments: RawArguments
+        self, context: CallContext, arguments: WithdrawExecutorInputDTO
     ) -> ActionOutcome:
         """撤回一个执行器实例的接纳。"""
         self._require_admin(context)
-        changed = self._registry.lifecycle(Action.WITHDRAW_EXECUTOR.value, dict(arguments.values))
+        changed = self._registry.lifecycle(
+            Action.WITHDRAW_EXECUTOR.value, dict(arguments.as_wire())
+        )
         return ActionOutcome({"changed": changed}, "NO_EFFECT")

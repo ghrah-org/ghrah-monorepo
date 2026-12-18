@@ -10,6 +10,7 @@ from bootstrap import (
     load_manifest,
     validate_contract,
 )
+from entity.messages import MessageGetInputDTO
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.mapping import MappingWindow
 from ghrah_kernel.provider import ProviderFault
@@ -108,7 +109,9 @@ async def test_missing_route_is_rejected_even_when_action_is_known() -> None:
         build_routes,
     )
 
-    partial = Dispatcher(build_routes([RouteSpec(Action.MESSAGE_GET, object, AsyncMock())]))
+    partial = Dispatcher(
+        build_routes([RouteSpec(Action.MESSAGE_GET, MessageGetInputDTO, AsyncMock())])
+    )
     with pytest.raises(RouteNotRegisteredError) as error:
         await partial.dispatch("message_send", SimpleNamespace(), {})
     assert error.value.code == "NOT_SUPPORTED"
@@ -123,15 +126,16 @@ async def test_host_maps_core_errors_and_storage_errors() -> None:
         RouteSpec,
         build_routes,
     )
-    from routing.codec import RawArguments
 
     async def failing(context, arguments):
         """模拟门面抛出的领域错误。"""
         raise CoreError("INVALID_ARGUMENT", "参数无效")
 
-    dispatcher = Dispatcher(build_routes([RouteSpec(Action.MESSAGE_GET, RawArguments, failing)]))
+    dispatcher = Dispatcher(
+        build_routes([RouteSpec(Action.MESSAGE_GET, MessageGetInputDTO, failing)])
+    )
     with pytest.raises(ProviderFault) as fault:
-        await CoreProviderHost(dispatcher).invoke(_context(), "message_get", {})
+        await CoreProviderHost(dispatcher).invoke(_context(), "message_get", {"message_id": "m1"})
     assert fault.value.code == "INVALID_ARGUMENT"
     assert fault.value.effect == "NO_EFFECT"
 
@@ -140,10 +144,10 @@ async def test_host_maps_core_errors_and_storage_errors() -> None:
         raise sqlite3.OperationalError("disk unavailable")
 
     dispatcher = Dispatcher(
-        build_routes([RouteSpec(Action.MESSAGE_GET, RawArguments, broken_storage)])
+        build_routes([RouteSpec(Action.MESSAGE_GET, MessageGetInputDTO, broken_storage)])
     )
     with pytest.raises(ProviderFault) as storage:
-        await CoreProviderHost(dispatcher).invoke(_context(), "message_get", {})
+        await CoreProviderHost(dispatcher).invoke(_context(), "message_get", {"message_id": "m1"})
     assert storage.value.code == "STORAGE_UNAVAILABLE"
     assert storage.value.effect == "UNKNOWN"
 

@@ -1,10 +1,25 @@
 """跨层共享的中性调用上下文与结果信封。"""
 
-from dataclasses import dataclass
+from dataclasses import MISSING, dataclass, fields
 from typing import Any, Literal
 
 Effect = Literal["NO_EFFECT", "EFFECT_OCCURRED", "UNKNOWN"]
 type JsonValue = None | bool | int | float | str | list[JsonValue] | dict[str, JsonValue]
+
+
+@dataclass(frozen=True, slots=True)
+class InputDTO:
+    """路由输入 DTO 的公共边界；字段由各动作自己声明，不承载业务行为。"""
+
+    def as_wire(self) -> dict[str, Any]:
+        """还原为下游旧服务的参数字典；必填字段保留 None，可选空值省略。"""
+        wire: dict[str, Any] = {}
+        for field in fields(self):
+            value = getattr(self, field.name)
+            required = field.default is MISSING and field.default_factory is MISSING
+            if required or value is not None:
+                wire[field.name] = value
+        return wire
 
 
 @dataclass(frozen=True, slots=True)

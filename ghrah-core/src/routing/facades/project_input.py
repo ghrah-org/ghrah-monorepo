@@ -6,10 +6,9 @@ from entity import (
     ActionOutcome,
     CallContext,
 )
+from entity.project_input import ProjectModelInputInputDTO
 
 from routing.actions import Action
-from routing.codec import RawArguments
-from routing.errors import InvalidArgumentsError
 from routing.routes import RouteSpec
 
 
@@ -22,21 +21,19 @@ class ProjectInputFacade:
 
     def routes(self) -> tuple[RouteSpec, ...]:
         """显式列出模型输入映射动作路由。"""
-        return (RouteSpec(Action.PROJECT_MODEL_INPUT, RawArguments, self.project_model_input),)
+        return (
+            RouteSpec(
+                Action.PROJECT_MODEL_INPUT,
+                ProjectModelInputInputDTO,
+                self.project_model_input,
+            ),
+        )
 
-    def project_model_input(self, context: CallContext, arguments: RawArguments) -> ActionOutcome:
+    def project_model_input(
+        self, context: CallContext, arguments: ProjectModelInputInputDTO
+    ) -> ActionOutcome:
         """按一次性许可把模型输入快照写入本次共享映射窗口。"""
-        values = arguments.values
-        if not all(key in values for key in ("arguments", "offset", "target")):
-            raise InvalidArgumentsError("模型输入映射请求缺少必要字段")
-        raw_arguments = values["arguments"]
-        offset = values["offset"]
-        target = values["target"]
-        if (
-            not isinstance(offset, int)
-            or isinstance(offset, bool)
-            or not isinstance(target, memoryview)
-        ):
-            raise InvalidArgumentsError("模型输入映射参数无效")
-        window = self._model_inputs.publish(context, raw_arguments, offset, target)
+        window = self._model_inputs.publish(
+            context, arguments.arguments, arguments.offset, arguments.target
+        )
         return ActionOutcome(window, "NO_EFFECT")
