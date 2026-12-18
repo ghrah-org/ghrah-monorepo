@@ -7,6 +7,7 @@ from pathlib import Path
 import httpx2 as httpx
 from ability_management.service import SCHEME as ABILITY_SCHEME
 from ability_management.service import AbilityManagement
+from adapters.agents import AgentChainQueryAdapter
 from adapters.kernel.model_inputs import ProjectModelInputs
 from adapters.model import ChatModel
 from agent_management import ACTIONS as MANAGEMENT_ACTIONS
@@ -53,6 +54,7 @@ from project_runtime.project_message_tool import DirectedMessageTool
 from project_runtime.room_messages import ACTIONS as ROOM_ACTIONS
 from project_runtime.room_messages import RoomMessages
 from project_runtime.workspace_publication import workspace_definitions
+from service.agents import AgentChainQueryService
 from service.messages import MessageService
 
 from bootstrap.composition import build_dispatcher
@@ -131,12 +133,14 @@ class CoreApplication:
             maximum=config.get("max_turn_slots", MAX_TURN_SLOTS),
         )
         self.scheduler = AgentScheduler(core, self._tasks, limits)
+        self.agent_queries = AgentChainQueryService(AgentChainQueryAdapter(core))
         management = AgentManagement(core, self.abilities.library, self.scheduler)
         self.agents = ProjectAgents(
             core,
             self.abilities.library,
             abilities=self.abilities.api,
             scheduler=self.scheduler,
+            queries=self.agent_queries,
         )
         self.execution = ProjectExecution(core, worker.caller, self.assets, self.model_inputs)
         self.admissions = AgentAdmissions(

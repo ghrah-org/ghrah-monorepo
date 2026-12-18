@@ -1,36 +1,30 @@
-"""Core 的 Project Agent 执行链读取和能力管理投影。"""
+"""Core 的 Project Agent 执行链旧管理入口：读取委托服务，保留写入与能力操作。"""
 
-from dataclasses import asdict
 from functools import partial
 
 from ability_management.ability_api import AbilityApi
+from adapters.agents import AgentChainQueryAdapter
+from entity.common import ActionOutcome
 from ghrah_kernel.provider import ProviderResult
 from legacy.agents.service.action_chain import init_id
 from legacy.agents.service.scheduler import AgentScheduler
-from legacy.chat.actor import MAX_REPLY_BYTES
 from legacy.communication.records import (
     BranchTarget,
-    RoomAddress,
     TurnControlCommand,
 )
 from legacy.communication.turn_control import ControlAction
 from legacy.core import Core
 from legacy.errors import CoreError
-from legacy.validation import (
-    encoded_size,
-    identifier,
+from legacy.validation import identifier
+from service.agents import AgentChainQueryService
+from service.agents.views import (
+    PAGE_SIZE,
+    branch_data,
+    message_room,
+    turn_control_wire,
+    turn_wire,
 )
 
-from project_runtime.branch_graph import (
-    branch_cursor,
-    history_items,
-    init_data,
-    node_data,
-)
-from project_runtime.chain_topology import (
-    MAX_BRANCHES,
-    topology,
-)
 from project_runtime.manager_contract import (
     ABILITY_LIST,
     ABILITY_UPDATE_MEMBERS,
@@ -50,19 +44,20 @@ from project_runtime.manager_contract import (
     TURN_PAUSE,
     TURN_RESUME,
 )
-from project_runtime.room_messages import (
-    PAGE_SIZE,
-    history_before,
-    turn_control_wire,
-    turn_wire,
-)
 
 
 class AgentManager:
-    """复用 Core 链读取与 Ability 权威，核定项目作用域。"""
+    """复用 Core 链读取与 Ability 权威，读取走应用服务并核定项目作用域。"""
 
-    def __init__(self, core: Core, abilities: AbilityApi, execution: AgentScheduler | None) -> None:
+    def __init__(
+        self,
+        core: Core,
+        abilities: AbilityApi,
+        execution: AgentScheduler | None,
+        queries: AgentChainQueryService | None = None,
+    ) -> None:
         self._core, self._abilities, self._execution = core, abilities, execution
+        self._queries = queries or AgentChainQueryService(AgentChainQueryAdapter(core))
 
     def handlers(self) -> dict:
         """登记管理读面与已存在的能力管理操作。"""
@@ -104,7 +99,7 @@ class AgentManager:
     ) -> ProviderResult:
         """以原轮次的 Project、Room 和分支归属限定精确控制请求。"""
         self._core.action_chains.read_branch(agent_id, branch_id)
-        scope = _message_room(project_id, room_id)
+        scope = message_room(project_id, room_id)
         target = BranchTarget(agent_id, branch_id)
         if (
             action == "pause"
@@ -147,14 +142,7 @@ class AgentManager:
         order: str = "id",
     ) -> ProviderResult:
         """按 Agent 分页列出分支及链头。"""
-        rows = self._core.action_chains.directory(
-            agent_id, after=cursor, limit=PAGE_SIZE + 1, order=order
-        )
-        items = [
-            {**_branch_data(asdict(branch)), **activity} for branch, activity in rows[:PAGE_SIZE]
-        ]
-        next_cursor = branch_cursor(order, items[-1]) if len(rows) > PAGE_SIZE else None
-        return ProviderResult({"items": items, "next_cursor": next_cursor}, "NO_EFFECT")
+        return _query_result(self._queries.branches(agent_id=agent_id, cursor=cursor, order=order))
 
     def history(
         self,
@@ -165,41 +153,15 @@ class AgentManager:
         limit: int = PAGE_SIZE,
     ) -> ProviderResult:
         """使用十进制游标倒序读取有界节点页。"""
-        self._core.action_chains.read_branch(agent_id, branch_id)
-        if type(limit) is not int or not 1 <= limit <= PAGE_SIZE:
-            raise CoreError("INVALID_ARGUMENT", "ActionChain 分页条数无效")
-        before_sequence = history_before(before)
-        chains = self._core.action_chains
-        with chains.snapshot():
-            rows = chains.history(agent_id, branch_id, before=before_sequence, limit=limit + 1)
-            usage = (
-                self._core.usage.visible(agent_id, rows[0].node_id if rows else None)
-                if before is None
-                else None
+        return _query_result(
+            self._queries.history(
+                agent_id=agent_id, branch_id=branch_id, before=before, limit=limit
             )
-        items, next_cursor = history_items(
-            rows, limit=limit, before=before_sequence, agent_id=agent_id
-        )
-        return ProviderResult(
-            {"items": items, "next_cursor": next_cursor, "usage": usage}, "NO_EFFECT"
         )
 
     def topology(self, *, agent_id: str, branches: list) -> ProviderResult:
         """按 Agent 和分支读取有限的真实祖先路径。"""
-        if not isinstance(branches, list) or not 1 <= len(branches) <= MAX_BRANCHES:
-            raise CoreError("INVALID_ARGUMENT", "请选择一至六条分支")
-        chains = self._core.action_chains
-        with chains.snapshot():
-            selected = {}
-            for address in branches:
-                if not isinstance(address, dict) or set(address) != {"branch_id"}:
-                    raise CoreError("INVALID_ARGUMENT", "分支轨迹地址无效")
-                branch_id = address["branch_id"]
-                branch = chains.read_branch(agent_id, branch_id)
-                if branch_id in selected:
-                    raise CoreError("INVALID_ARGUMENT", "分支轨迹地址重复")
-                selected[branch_id] = branch
-            return ProviderResult(topology(chains, agent_id, list(selected.values())), "NO_EFFECT")
+        return _query_result(self._queries.topology(agent_id=agent_id, branches=branches))
 
     def turn(
         self,
@@ -212,40 +174,16 @@ class AgentManager:
         before_step: str | None = None,
     ) -> ProviderResult:
         """读取所选分支上的轮次、触发消息、工具进度与有界执行步骤。"""
-        self._core.action_chains.read_branch(agent_id, branch_id)
-        identifier(turn_id, "轮次标识")
-        if before_step is not None:
-            identifier(before_step, "步骤游标")
-        chains = self._core.action_chains
-        with chains.snapshot():
-            head = chains.read_branch(agent_id, branch_id).head_node_id
-            if head is None:
-                raise CoreError("TURN_NOT_FOUND", "分支尚无链头")
-            room = _message_room(project_id, room_id)
-            turn, progress = chains.inspection.turn(
-                agent_id, branch_id, head, turn_id, room, before_step
+        return _query_result(
+            self._queries.turn(
+                agent_id=agent_id,
+                branch_id=branch_id,
+                turn_id=turn_id,
+                project_id=project_id,
+                room_id=room_id,
+                before_step=before_step,
             )
-            wire = turn_wire(turn)
-            if progress["clipped"]:
-                wire.update(
-                    reply=None,
-                    finished_at=None,
-                    error=None,
-                    instance_id=None,
-                    delivery_id=None,
-                    generation=0,
-                    pause_mode=None,
-                )
-            value = {
-                **wire,
-                **progress,
-                "branch_id": branch_id,
-                "head_node_id": head,
-                "sender_is_agent": turn.message.sender_is_agent,
-                "sender_id": turn.message.sender_id,
-                "usage": self._core.usage.visible(agent_id, head, turn_id),
-            }
-        return ProviderResult(value, "NO_EFFECT")
+        )
 
     def node(
         self,
@@ -256,37 +194,18 @@ class AgentManager:
         diagnostic_after: int = 0,
     ) -> ProviderResult:
         """读取目标分支内节点的执行引用和错误回执。"""
-        self._core.action_chains.read_branch(agent_id, branch_id)
-        identifier(node_id, "节点标识")
-        if node_id == init_id(agent_id):
-            return ProviderResult({**init_data(agent_id), "fork_reason": None}, "NO_EFFECT")
-        chains = self._core.action_chains
-        with chains.snapshot():
-            node = chains.node(agent_id, node_id)
-            detail = node_data(node, agent_id)
-            if node.kind == "model_replied":
-                text = self._core.usage.reply_text(node.node_id)
-                if text is not None and encoded_size(text) > MAX_REPLY_BYTES:
-                    text = text[:2_048] + "\n…（较长回复已截取）"
-                detail["model_text"] = text
-            head = chains.visible_head(agent_id, branch_id, node_id)
-            detail["failure_log"] = chains.inspection.failure(node, diagnostic_after)
-            reason = chains.fork_reason(node, branch_id)
-            usage = self._core.usage.visible(agent_id, head, node.turn_id) if node.turn_id else None
-        return ProviderResult({**detail, "fork_reason": reason, "turn_usage": usage}, "NO_EFFECT")
+        return _query_result(
+            self._queries.node(
+                agent_id=agent_id,
+                node_id=node_id,
+                branch_id=branch_id,
+                diagnostic_after=diagnostic_after,
+            )
+        )
 
     def default_branch(self, *, agent_id: str, branch_id: str | None = None) -> ProviderResult:
         """读取默认分支或核对指定分支的归属、写入状态与 Head。"""
-        chains = self._core.action_chains
-        if branch_id is None:
-            branch_id = chains.default_branch(agent_id).branch_id
-        identifier(branch_id, "分支标识")
-        branch = chains.require_writable(agent_id, branch_id)
-        if branch.head_node_id is None:
-            raise CoreError("BRANCH_NOT_FOUND", "Agent 分支尚无链头")
-        return ProviderResult(
-            {**_branch_data(asdict(branch)), "init_node_id": init_id(agent_id)}, "NO_EFFECT"
-        )
+        return _query_result(self._queries.default_branch(agent_id=agent_id, branch_id=branch_id))
 
     def fork(
         self,
@@ -307,7 +226,7 @@ class AgentManager:
                 raise CoreError("INVALID_ARGUMENT", "逻辑起点不是已结算轮次的结尾")
             value, changed = self._core.contexts.create_branch(agent_id, name, request_id)
             return _write_result(
-                ({**_branch_data(value), "init_node_id": init_id(agent_id)}, changed)
+                ({**branch_data(value), "init_node_id": init_id(agent_id)}, changed)
             )
         value, changed = self._core.contexts.fork(
             agent_id,
@@ -318,7 +237,7 @@ class AgentManager:
             terminal_only=terminal_only,
             checked=not terminal_only,
         )
-        return _write_result((_branch_data(value), changed))
+        return _write_result((branch_data(value), changed))
 
     def update_branch(
         self,
@@ -340,7 +259,7 @@ class AgentManager:
             expected_name=expected_name,
             archive=archive,
         )
-        return _write_result((_branch_data(value), changed))
+        return _write_result((branch_data(value), changed))
 
     def configuration(
         self,
@@ -349,8 +268,7 @@ class AgentManager:
         branch_id: str,
     ) -> ProviderResult:
         """读取所选分支当前的配置快照。"""
-        self._core.action_chains.read_branch(agent_id, branch_id)
-        return ProviderResult(self._core.contexts.configuration(agent_id, branch_id), "NO_EFFECT")
+        return _query_result(self._queries.configuration(agent_id=agent_id, branch_id=branch_id))
 
     def configure(
         self,
@@ -422,16 +340,9 @@ class AgentManager:
         )
 
 
-def _message_room(project_id: str | None, room_id: str | None) -> RoomAddress | None:
-    if room_id is None:
-        return None
-    if project_id is None:
-        raise CoreError("INVALID_ARGUMENT", "Room 消息需要项目标识")
-    return RoomAddress(project_id, room_id)
-
-
-def _branch_data(value: dict) -> dict:
-    return {name: item for name, item in value.items() if name != "agent_id"}
+def _query_result(result: ActionOutcome) -> ProviderResult:
+    """把读面应用服务的中性结果信封适配为旧 Provider 结果。"""
+    return ProviderResult(result.value, result.effect)
 
 
 def _write_result(result: tuple[dict, bool]) -> ProviderResult:

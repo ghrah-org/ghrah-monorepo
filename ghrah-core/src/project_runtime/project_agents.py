@@ -15,9 +15,10 @@ from legacy.communication.records import (
 )
 from legacy.core import Core
 from legacy.errors import CoreError
+from service.agents import AgentChainQueryService
+from service.agents.views import branch_cursor
 
 from project_runtime.agent_manager import AgentManager
-from project_runtime.branch_graph import branch_cursor
 from project_runtime.contracts import SUBJECT_PRINCIPAL
 from project_runtime.manager_contract import (
     BRANCH_DEFAULT,
@@ -57,6 +58,7 @@ class ProjectAgents:
         *,
         abilities: AbilityApi | None = None,
         scheduler: AgentScheduler | None = None,
+        queries: AgentChainQueryService | None = None,
     ) -> None:
         self._core = core
         self._handlers = {
@@ -65,7 +67,12 @@ class ProjectAgents:
             BRANCH_TRANSCRIPT: self.branch_transcript,
         }
         self._handlers.update(
-            AgentManager(core, abilities or AbilityApi(core, library), scheduler).handlers()
+            AgentManager(
+                core,
+                abilities or AbilityApi(core, library),
+                scheduler,
+                queries=queries,
+            ).handlers()
         )
         self._handlers[BRANCH_DIRECTORY] = self.branch_directory
 

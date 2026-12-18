@@ -10,7 +10,6 @@ from legacy.agents.service.ask import (
     ASK_KIND,
     ask_answers,
 )
-from legacy.agents.service.management import turn_status
 from legacy.agents.service.tool_approval import approval_answer
 from legacy.communication.queries import RoomToolStatus
 from legacy.communication.records import (
@@ -24,7 +23,12 @@ from legacy.validation import identifier
 from message_management import (
     receipt_result,
     submission,
-    turn_data,
+)
+from service.agents.views import (
+    PAGE_SIZE,
+    history_before,
+    turn_control_wire,
+    turn_wire,
 )
 
 from project_runtime.contracts import SUBJECT_PRINCIPAL
@@ -40,23 +44,9 @@ CHECK = "room_branch_check"
 ARCHIVE = "room_history_archive"
 ACTIONS = (APPEND, READ, CHECK, ARCHIVE, RESPOND)
 INPUT_KINDS = frozenset({ASK_KIND, WORKSPACE_WRITE_KIND, WORKSPACE_SHELL_KIND})
-PAGE_SIZE = 20
 PAGE_BYTES = 36_000
 DETAIL_BYTES = 24 * 1024
 SENDER = "project-room-viewer"
-
-
-def turn_control_wire(turn: TurnRecord) -> dict:
-    """按原投递投影可用于后续控制的目标、代次和状态。"""
-    return {
-        **turn_status(turn),
-        "room_id": turn.message.room.room_id if turn.message.room else None,
-    }
-
-
-def turn_wire(turn: TurnRecord) -> dict:
-    """投影持久轮次、实际收件分支和关联回复。"""
-    return {**turn_data(turn), "room_id": turn.message.room.room_id if turn.message.room else None}
 
 
 def turn_summary(turn: TurnRecord) -> dict:
@@ -88,20 +78,6 @@ def turn_detail_wire(turn, tools, inputs) -> dict:
     if turn.turn_id in inputs:
         item["human_input"] = inputs[turn.turn_id]
     return item
-
-
-def history_before(before: str | None) -> int | None:
-    """把线上的十进制游标转换为持久轮次顺序。"""
-    if before is None:
-        return None
-    if (
-        not isinstance(before, str)
-        or not before.isascii()
-        or not before.isdecimal()
-        or not 1 <= len(before) <= 19
-    ):
-        raise CoreError("INVALID_ARGUMENT", "轮次历史游标无效")
-    return int(before)
 
 
 def turn_page(

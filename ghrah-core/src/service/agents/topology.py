@@ -1,37 +1,31 @@
-"""从有界父链中抽样并只连接已经核实的 ActionChain 路径。"""
+"""只连接已经核实的 ActionChain 祖先路径，不在展示层补造节点。"""
 
 from collections import Counter, defaultdict
-from itertools import islice
+from collections.abc import Sequence
+from typing import Any
 
-from legacy.agents.entity.action_chain import ActionBranch
-from legacy.agents.service.action_chain import (
-    ActionChains,
-    init_id,
-)
-from legacy.persistence.action_chain_record import ActionNode
+from legacy.agents.service.action_chain import init_id
 
-from project_runtime.branch_graph import (
-    init_data,
-    node_data,
-)
+from service.agents.views import init_data, node_data
 
 MAX_BRANCHES = 6
 ANCESTOR_LIMIT = 192
 _RECENT = 12
 
 
-def topology(chains: ActionChains, agent_id: str, branches: list[ActionBranch]) -> dict:
-    """每条分支至多查 192 个祖先，图上省略段只使用实际遍历的路径。"""
-    paths = []
-    occurrences = Counter()
-    children = defaultdict(set)
-    for branch in branches:
-        path = list(islice(chains.nodes.ancestors(agent_id, branch.head_node_id), ANCESTOR_LIMIT))
-        paths.append(path)
+def topology(
+    agent_id: str,
+    branches: Sequence[Any],
+    paths: Sequence[Sequence[Any]],
+) -> dict[str, Any]:
+    """按已读取的有界祖先路径抽样，只展示实际遍历到的节点与连接。"""
+    occurrences: Counter[str] = Counter()
+    children: defaultdict[str, set[str]] = defaultdict(set)
+    for path in paths:
         occurrences.update(node.node_id for node in path)
         for child, parent in zip(path, path[1:]):
             children[parent.node_id].add(child.node_id)
-    shown: dict[str, ActionNode] = {}
+    shown: dict[str, Any] = {}
     lanes = []
     for branch, path in zip(branches, paths, strict=True):
         positions = set(range(min(_RECENT, len(path))))
