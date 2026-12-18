@@ -98,17 +98,19 @@ class AbilityAccess(MemberAccessMixin):
         )
 
     def managed_declarable(self, ref: ToolRef) -> bool:
-        """核对 Core 是否认可该版本的受管工具声明。"""
-        return ref in self._managed_declarations or self.component_tools.declares(ref)
+        """报告该成员是否装配了可向模型声明的定义或可执行入口。"""
+        known = ref in self._managed_declarations or self.component_tools.declares(ref)
+        return known or self.executable(ref)
 
     def trusted_managed(self, ref: ToolRef) -> bool:
-        """检查当前是否装配经验证的受管入口。"""
+        """报告该成员是否由宿主装配了可信的执行入口。"""
         return (
             ref in self._readonly
             or ref in self._effects
             or ref in self._hosted
             or ref in self._actions
             or self.component_tools.online(ref)
+            or self.executable(ref)
         )
 
     def trusted_managed_effect(self, ref: ToolRef) -> bool:

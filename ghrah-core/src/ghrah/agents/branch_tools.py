@@ -1,4 +1,4 @@
-"""解析分支策略，并固定显式覆盖使用的受管工具别名。"""
+"""从实例绑定成员解析模型工具声明，并固定显式覆盖使用的受管工具别名。"""
 
 from dataclasses import asdict, dataclass
 
@@ -99,12 +99,6 @@ def resolve_branch_tools(
         if problem is not None:
             if strict:
                 raise CoreError("BOUND_MEMBER_MISSING", f"绑定的能力成员缺失：{ref}（{problem}）")
-            continue
-        if not abilities.managed_declarable(ref):
-            if strict:
-                raise CoreError(
-                    "BOUND_MEMBER_MISSING", f"绑定的能力成员缺失：{ref}（受管实现未装配）"
-                )
             continue
         spec = abilities.catalog.tool_spec(ref)
         if spec is None:
