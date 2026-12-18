@@ -50,6 +50,27 @@ class Publication:
             self.idle.set()
 
 
+def _rpc_actions(descriptions: dict, settings: dict | None) -> dict[str, frozenset[str]]:
+    """仅为发行版核定且没有固定上限的普通 POST 动作启用 RPC 请求额度。"""
+    if settings is None:
+        return {}
+    if not isinstance(settings, dict) or not settings.keys() <= descriptions.keys():
+        raise ValueError("RPC 请求额度必须指定已核定的发布者")
+    result = {}
+    for component, actions in settings.items():
+        if not isinstance(actions, list) or not all(isinstance(a, str) for a in actions):
+            raise ValueError("RPC 请求额度需要动作列表")
+        routes = descriptions[component]["routes"]
+        selected = [route for route in routes if route["action"] in actions]
+        if set(actions) != {route["action"] for route in selected} or any(
+            route["method"] != "POST" or "upload" in route or "request_body_bytes" in route
+            for route in selected
+        ):
+            raise ValueError(f"{component} 的 RPC 请求额度只适用于未设置上限的普通 POST 路由")
+        result[component] = frozenset(actions)
+    return result
+
+
 class Registry:
     """让 HTTP 路由、目录和产物共享原子发布点。"""
 
@@ -59,12 +80,15 @@ class Registry:
         assets: dict[str, Path],
         placements: dict | None = None,
         descriptions: dict | None = None,
+        *,
+        rpc_request_actions: dict | None = None,
     ) -> None:
         self.caller = caller
         self.assets = assets
         self.placements = parse_placements({} if placements is None else placements, assets)
         self.admitted: dict[str, str] = {}
         self.descriptions = descriptions or {}
+        self._rpc_actions = _rpc_actions(self.descriptions, rpc_request_actions)
         self.admissions: dict[str, tuple[int, str, bool]] = {}
         self.publications: dict[str, Publication] = {}
         self._revision = 0
@@ -259,7 +283,15 @@ class Registry:
         module = (root / data["module"]).resolve()
         if module.parent != root or not module.is_file():
             raise ProviderFault("NOT_FOUND", "构件产物不存在", effect="NO_EFFECT")
-        routes = tuple(parse_route(item) for item in data["routes"])
+        rpc_actions = self._rpc_actions.get(component, ())
+        routes = tuple(
+            parse_route(
+                {**item, "request_body_bytes": "rpc"}
+                if rpc_actions and item["action"] in rpc_actions
+                else item
+            )
+            for item in data["routes"]
+        )
         slots = data.get("slots", [])
         if (
             not isinstance(slots, list)

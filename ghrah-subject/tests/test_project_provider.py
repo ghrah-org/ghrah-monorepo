@@ -193,6 +193,8 @@ def test_project_agent_and_message_contracts_match_components_and_distributions(
 def test_template_member_options_contract_routes_and_grants_stay_aligned():
     import tomllib
 
+    from ghrah_subject import room_chat
+    from ghrah_subject.__main__ import LARGE_WRITES, TEMPLATE_WRITES
     from ghrah_subject.__main__ import SCHEMES as SUBJECT_SCHEMES
     from ghrah_subject.template_options import ACTION as OPTIONS_ACTION
     from ghrah_subject.template_protocol import ACTIONS as TEMPLATE_ACTIONS
@@ -218,11 +220,6 @@ def test_template_member_options_contract_routes_and_grants_stay_aligned():
             "method": "POST",
             "path": template_route_path(action),
             "action": action,
-            **(
-                {"request_body_bytes": "rpc"}
-                if action in {"template_create", "template_update"}
-                else {}
-            ),
         }
         assert "/api/subject/agent-templates/" in route["path"]
         assert "_" not in route["path"].rsplit("/", 1)[-1]
@@ -232,6 +229,10 @@ def test_template_member_options_contract_routes_and_grants_stay_aligned():
         "examples/ghrah/distribution.toml",
         "examples/subject-abilities-v2/distribution.toml",
     ):
+        if path.endswith("/distribution.toml"):
+            actions = load(path)["settings"]["observer"]["rpc_request_actions"]["subject"]
+            assert set(actions) == {*LARGE_WRITES, *TEMPLATE_WRITES, room_chat.RESPOND}
+            assert set(actions) <= {route["action"] for route in routes.values()}
         grants = set().union(
             *(
                 rule["actions"]

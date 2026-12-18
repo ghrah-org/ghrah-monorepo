@@ -230,3 +230,36 @@ def test_rpc_capacity_is_explicit_and_only_for_ordinary_posts():
         with pytest.raises(ProviderFault) as error:
             parse_route(invalid)
         assert error.value.code == "INVALID_ARGUMENT"
+
+
+async def test_managed_rpc_post_keeps_approved_descriptor_and_fixed_limits(setup, tmp_path):
+    caller, _, context, payload = setup
+    route = payload["routes"][0] | {"method": "POST"}
+    payload["routes"] = [route]
+    settings = {"first": ["read"]}
+    registry = Registry(
+        caller, {"first": tmp_path}, descriptions={"first": payload}, rpc_request_actions=settings
+    )
+    await registry.admit_managed("first", "domain:1", 1)
+    request = payload | {"generation": 1}
+    with pytest.raises(ProviderFault, match="核定输入不符"):
+        await registry.publish(
+            context, request | {"routes": [route | {"request_body_bytes": "rpc"}]}
+        )
+    await registry.publish(context, request)
+    assert registry.route("POST", "/api/counter")[1].request_body_bytes == request_capacity()
+    assert "request_body_bytes" not in route
+    for invalid in (
+        {"method": "GET"},
+        {"request_body_bytes": 128},
+        {"upload": {}},
+        {"action": "other"},
+    ):
+        descriptor = payload | {"routes": [route | invalid]}
+        with pytest.raises(ValueError, match="RPC 请求额度"):
+            Registry(
+                caller,
+                {"first": tmp_path},
+                descriptions={"first": descriptor},
+                rpc_request_actions=settings,
+            )

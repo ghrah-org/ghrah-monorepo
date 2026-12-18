@@ -118,11 +118,11 @@ workspace-update = { method = "POST", path = "/api/subject/project/workspace-upd
 workspace-detach = { method = "POST", path = "/api/subject/project/workspace-detach", action = "workspace_detach" }
 ability-choices = { method = "POST", path = "/api/subject/project/ability-choices", action = "ability_choices" }
 project-agent-list = { method = "POST", path = "/api/subject/project/project-agent-list", action = "project_agent_list", timeout_ms = 12000 }
-project-agent-create = { method = "POST", path = "/api/subject/project/project-agent-create", action = "project_agent_create", timeout_ms = 12000, request_body_bytes = "rpc" }
+project-agent-create = { method = "POST", path = "/api/subject/project/project-agent-create", action = "project_agent_create", timeout_ms = 12000 }
 project-agent-get = { method = "POST", path = "/api/subject/project/project-agent-get", action = "project_agent_get", timeout_ms = 12000 }
 project-agent-update = { method = "POST", path = "/api/subject/project/project-agent-update", action = "project_agent_update", timeout_ms = 12000 }
 project-agent-archive = { method = "POST", path = "/api/subject/project/project-agent-archive", action = "project_agent_archive", timeout_ms = 12000 }
-project-agent-configure = { method = "POST", path = "/api/subject/project/project-agent-configure", action = "project_agent_configure", timeout_ms = 12000, request_body_bytes = "rpc" }
+project-agent-configure = { method = "POST", path = "/api/subject/project/project-agent-configure", action = "project_agent_configure", timeout_ms = 12000 }
 project-agent-start = { method = "POST", path = "/api/subject/project/project-agent-start", action = "project_agent_start", timeout_ms = 12000 }
 project-agent-stop = { method = "POST", path = "/api/subject/project/project-agent-stop", action = "project_agent_stop", timeout_ms = 12000 }
 project-agent-delete = { method = "POST", path = "/api/subject/project/project-agent-delete", action = "project_agent_delete", timeout_ms = 12000 }
@@ -141,7 +141,7 @@ project-agent-chain-turn = { method = "POST", path = "/api/subject/project/proje
 project-agent-chain-fork = { method = "POST", path = "/api/subject/project/project-agent-chain-fork", action = "project_agent_chain_fork", timeout_ms = 12000 }
 project-agent-branch-update = { method = "POST", path = "/api/subject/project/project-agent-branch-update", action = "project_agent_branch_update", timeout_ms = 12000 }
 project-agent-branch-configuration = { method = "POST", path = "/api/subject/project/project-agent-branch-configuration", action = "project_agent_branch_configuration", timeout_ms = 12000 }
-project-agent-branch-configure = { method = "POST", path = "/api/subject/project/project-agent-branch-configure", action = "project_agent_branch_configure", timeout_ms = 12000, request_body_bytes = "rpc" }
+project-agent-branch-configure = { method = "POST", path = "/api/subject/project/project-agent-branch-configure", action = "project_agent_branch_configure", timeout_ms = 12000 }
 project-agent-turn-pause = { method = "POST", path = "/api/subject/project/project-agent-turn-pause", action = "project_agent_turn_pause", timeout_ms = 12000 }
 project-agent-turn-resume = { method = "POST", path = "/api/subject/project/project-agent-turn-resume", action = "project_agent_turn_resume", timeout_ms = 12000 }
 project-agent-turn-abort = { method = "POST", path = "/api/subject/project/project-agent-turn-abort", action = "project_agent_turn_abort", timeout_ms = 12000 }
@@ -151,7 +151,7 @@ project-agent-branch-compact = { method = "POST", path = "/api/subject/project/p
 project-agent-ability-list = { method = "POST", path = "/api/subject/project/project-agent-ability-list", action = "project_agent_ability_list", timeout_ms = 12000 }
 project-agent-ability-grant = { method = "POST", path = "/api/subject/project/project-agent-ability-grant", action = "project_agent_ability_grant", timeout_ms = 12000 }
 project-agent-ability-revoke = { method = "POST", path = "/api/subject/project/project-agent-ability-revoke", action = "project_agent_ability_revoke", timeout_ms = 12000 }
-project-agent-ability-update-members = { method = "POST", path = "/api/subject/project/project-agent-ability-update-members", action = "project_agent_ability_update_members", timeout_ms = 12000, request_body_bytes = "rpc" }
+project-agent-ability-update-members = { method = "POST", path = "/api/subject/project/project-agent-ability-update-members", action = "project_agent_ability_update_members", timeout_ms = 12000 }
 project-agent-ability-bind = { method = "POST", path = "/api/subject/project/project-agent-ability-bind", action = "project_agent_ability_bind", timeout_ms = 12000 }
 project-agent-ability-unbind = { method = "POST", path = "/api/subject/project/project-agent-ability-unbind", action = "project_agent_ability_unbind", timeout_ms = 12000 }
 workspace-agent-get = { method = "POST", path = "/api/subject/project/workspace-agent-get", action = "workspace_agent_get" }
@@ -160,8 +160,8 @@ template-list = { method = "POST", path = "/api/subject/agent-templates/list", a
 template-get = { method = "POST", path = "/api/subject/agent-templates/get", action = "template_get" }
 template-revisions = { method = "POST", path = "/api/subject/agent-templates/revisions", action = "template_revisions" }
 template-members = { method = "POST", path = "/api/subject/agent-templates/members", action = "template_members" }
-template-create = { method = "POST", path = "/api/subject/agent-templates/create", action = "template_create", request_body_bytes = "rpc" }
-template-update = { method = "POST", path = "/api/subject/agent-templates/update", action = "template_update", request_body_bytes = "rpc" }
+template-create = { method = "POST", path = "/api/subject/agent-templates/create", action = "template_create" }
+template-update = { method = "POST", path = "/api/subject/agent-templates/update", action = "template_update" }
 template-archive = { method = "POST", path = "/api/subject/agent-templates/archive", action = "template_archive" }
 template-endpoints = { method = "POST", path = "/api/subject/agent-templates/endpoints", action = "template_endpoints" }
 template-member-options = { method = "POST", path = "/api/subject/agent-templates/member-options", action = "template_member_options" }
@@ -177,7 +177,7 @@ room-chat-read = { method = "POST", path = "/api/project-room/transcript", actio
 room-chat-send = { method = "POST", path = "/api/project-room/messages", action = "room_chat_send", request_body_bytes = 393216 }
 room-member-set-default-branch = { method = "POST", path = "/api/project-room/default-branch", action = "room_member_set_default_branch" }
 room-chat-archive-history = { method = "POST", path = "/api/project-room/transcript/archive", action = "room_chat_archive_history" }
-room-human-input-respond = { method = "POST", path = "/api/project-room/respond", action = "room_human_input_respond", request_body_bytes = "rpc" }
+room-human-input-respond = { method = "POST", path = "/api/project-room/respond", action = "room_human_input_respond" }
 instance-storage-read = { method = "GET", path = "/api/subject/instance-storage", action = "instance_storage_read" }
 
 [schemes.workspace-tools]

@@ -130,6 +130,14 @@ definition = "project-agent-runtime"
 core-abilities = "core-abilities"
 subject = "subject"
 
+[settings.observer]
+# 服务清单只接受固定字节数。这些受管 POST 路由按运行时 RPC 请求额度接收正文。
+rpc_request_actions.subject = [
+    "project_agent_create", "project_agent_configure", "project_agent_branch_configure",
+    "project_agent_ability_update_members", "template_create", "template_update",
+    "room_human_input_respond",
+]
+
 [settings.subject]
 executor_target = "core-abilities"
 template_management = true

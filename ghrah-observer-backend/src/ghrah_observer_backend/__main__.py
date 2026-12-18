@@ -49,7 +49,11 @@ async def run() -> None:
         if any(not path.is_dir() for path in assets.values()):
             raise ValueError("构件产物目录无效")
         registry = Registry(
-            worker.caller, assets, config.get("placements"), config.get("observer_publications")
+            worker.caller,
+            assets,
+            config.get("placements"),
+            config.get("observer_publications"),
+            rpc_request_actions=config.get("rpc_request_actions", {}),
         )
         lenders = config.get("desktop_lenders", [])
         if not isinstance(lenders, list) or any(
