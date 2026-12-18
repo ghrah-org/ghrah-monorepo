@@ -1,6 +1,7 @@
 """Core 与受管 Project Agent 之间的模型单步契约。"""
 
 import asyncio
+import logging
 from contextlib import suppress
 from uuid import uuid4
 
@@ -32,6 +33,8 @@ from .model_inputs import ProjectModelInputs
 from .model_results import read_model_result
 from .provider_calls import provider_reference
 from .room_model_assets import TOKEN_BYTES, RoomModelAssets
+
+LOGGER = logging.getLogger(__name__)
 
 
 class ProjectTextModel:
@@ -270,6 +273,12 @@ class ProjectTextModel:
         except TimeoutError as exc:
             raise ModelError("MODEL_TIMEOUT") from exc
         except (RemoteError, OSError) as exc:
+            LOGGER.warning(
+                "模型步骤通道失败 call_id=%s error=%s detail=%s",
+                request.get("call_id"),
+                type(exc).__name__,
+                getattr(exc, "code", None) or str(exc),
+            )
             raise ModelError("MODEL_UNAVAILABLE") from exc
 
     async def _infer(self, handle: str, request: dict) -> object:
@@ -323,8 +332,19 @@ class ProjectTextModel:
             code = reply.error.code
             if code.startswith("MODEL_") or code in {"INVALID_REPLY", "REPLY_TOO_LARGE"}:
                 raise ModelError(code)
+            LOGGER.warning(
+                "模型步骤提供方失败 call_id=%s code=%s message=%s",
+                request.get("call_id"),
+                code,
+                reply.error.message,
+            )
             raise ModelError("MODEL_UNAVAILABLE")
         if reply.delivery_status != "DELIVERED":
+            LOGGER.warning(
+                "模型步骤交付未完成 call_id=%s delivery_status=%s",
+                request.get("call_id"),
+                reply.delivery_status,
+            )
             raise ModelError("MODEL_UNAVAILABLE")
         return reply.value
 

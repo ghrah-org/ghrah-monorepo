@@ -177,7 +177,7 @@ async def run() -> None:
                 "grant": {**grant, "allowed_actions": [ACTION]},
             }
 
-        async def invoke(context: ProviderContext, action: str, arguments: dict) -> ProviderResult:
+        async def _invoke(context: ProviderContext, action: str, arguments: dict) -> ProviderResult:
             nonlocal ready, models, mapping_windows
             if action == ACTION and ready is not None and models is not None:
                 if context.provider_object_id != ready["instance_id"]:
@@ -285,6 +285,21 @@ async def run() -> None:
                 "model_endpoint": details["model_endpoint"],
             }
             return ProviderResult(ready, "EFFECT_OCCURRED")
+
+        async def invoke(context: ProviderContext, action: str, arguments: dict) -> ProviderResult:
+            try:
+                return await _invoke(context, action, arguments)
+            except ProviderFault as exc:
+                logging.getLogger(__name__).warning(
+                    "模型步骤提供方失败 action=%s code=%s message=%s",
+                    action,
+                    exc.code,
+                    str(exc),
+                )
+                raise
+            except Exception:
+                logging.getLogger(__name__).exception("模型步骤提供方异常 action=%s", action)
+                raise
 
         provider = Provider(
             worker.endpoint,
