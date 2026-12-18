@@ -2,7 +2,6 @@
 
 import asyncio
 import os
-import sqlite3
 from pathlib import Path
 
 import httpx2 as httpx
@@ -26,7 +25,6 @@ from ghrah_core.ability_management.service import SCHEME as ABILITY_SCHEME
 from ghrah_core.ability_management.service import AbilityManagement
 from ghrah_core.agent_management import ACTIONS as MANAGEMENT_ACTIONS
 from ghrah_core.agent_management import CONTROL, AgentAdmissions, AgentProvider
-from ghrah_core.executor_registry import ACTION as REGISTER_EXECUTOR
 from ghrah_core.executor_registry import EXECUTOR_CONTROL, ExecutorRegistry
 from ghrah_core.message_management import ACTIONS as MESSAGE_ACTIONS
 from ghrah_core.message_management import COMMIT, MessageProvider
@@ -34,6 +32,7 @@ from ghrah_core.model import ChatModel
 
 from . import room_model_assets
 from .contracts import SUBJECT_PRINCIPAL
+from .core_actions import CoreActions
 from .manager_contract import ABILITY_WRITES
 from .model_contract import INPUT_ACTION
 from .model_inputs import ProjectModelInputs
@@ -117,6 +116,30 @@ async def run() -> None:
                 else None
             )
             agent_provider = AgentProvider(core, management, model, model_name)
+            actions = CoreActions(
+                caller=worker.caller,
+                abilities=abilities,
+                messages=messages,
+                room_messages=room_messages,
+                assets=assets,
+                agents=agents,
+                agent_provider=agent_provider,
+                admissions=admissions,
+                registry=registry,
+                identities=identities,
+                config=config,
+                service=service,
+                publish_action=publish_action,
+                subject_principal=SUBJECT_PRINCIPAL,
+                writes=ABILITY_WRITES,
+            )
+            expected_actions = {
+                publish_action if action == "publish" else action
+                for spec in SCHEMES
+                for action in spec["actions"]
+            }
+            if set(actions.routes) | {INPUT_ACTION} != expected_actions:
+                raise RuntimeError("Core 动作路由表与 Scheme 声明不一致")
 
             def open_resource(context: ProviderContext, path: str) -> dict:
                 scheme = provider.bound[context.scheme_id]
@@ -145,58 +168,7 @@ async def run() -> None:
             async def invoke(
                 context: ProviderContext, action: str, arguments: dict
             ) -> ProviderResult:
-                if action == publish_action:
-                    if context.principal != config["administrator"]:
-                        raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
-                    return await abilities.publish(worker.caller, arguments)
-                try:
-                    if action == REGISTER_EXECUTOR:
-                        return ProviderResult(
-                            {"changed": await registry.register(context, arguments)}, "NO_EFFECT"
-                        )
-                    if action in EXECUTOR_CONTROL:
-                        if context.principal != config["administrator"]:
-                            raise CoreError("ACCESS_DENIED", "需要系统管理权限")
-                        return ProviderResult(
-                            {"changed": registry.lifecycle(action, arguments)}, "NO_EFFECT"
-                        )
-                    if action in MANAGEMENT_ACTIONS:
-                        grant = identities.grant(context.principal, "system", service)
-                        permissions = set(grant["allowed_actions"])
-                        if context.principal == SUBJECT_PRINCIPAL:
-                            # 创建时沿用已授予的成员管理权限，不额外开放全局 Ability 写入。
-                            permissions.update(
-                                mapped
-                                for key, mapped in ABILITY_WRITES.items()
-                                if key in permissions
-                            )
-                        return await agent_provider.invoke(
-                            context.principal,
-                            action,
-                            arguments,
-                            permissions=permissions,
-                        )
-                    if action in CONTROL:
-                        if context.principal != config["administrator"]:
-                            raise ProviderFault(
-                                "ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT"
-                            )
-                        return await (
-                            admissions.admit if action == "admit" else admissions.withdraw
-                        )(arguments)
-                    if action == room_model_assets.ACTION:
-                        return await assets.read(context.caller_domain_id, arguments)
-                    if action in MESSAGE_ACTIONS:
-                        return messages.invoke(context.principal, action, arguments)
-                    if action in ROOM_ACTIONS:
-                        return room_messages.invoke(action, arguments)
-                    if action in AGENT_ACTIONS:
-                        return agents.invoke(action, arguments)
-                    return await abilities.invoke(context, action, arguments)
-                except CoreError as exc:
-                    raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
-                except sqlite3.Error as exc:
-                    raise ProviderFault("STORAGE_UNAVAILABLE", "能力数据暂不可用") from exc
+                return await actions.invoke(context, action, arguments)
 
             def map_input(
                 context: ProviderContext,

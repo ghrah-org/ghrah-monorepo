@@ -52,11 +52,15 @@ class AbilityManagement:
 
     async def invoke(self, context: ProviderContext, action: str, args: dict) -> ProviderResult:
         """在当前 Core 的目录、配置和安装端口分发。"""
+        if action in IMPORT_ACTIONS:
+            owner = context.caller_domain_id or context.session_id
+            return await self.import_action(owner, action, args)
+        return self.api.invoke(action, args)
+
+    async def import_action(self, owner: str | None, action: str, args: dict) -> ProviderResult:
+        """以调用所属域执行能力导入动作，并转换存储错误。"""
         try:
-            if action in IMPORT_ACTIONS:
-                owner = context.caller_domain_id or context.session_id
-                return await self._importer.invoke(owner, action, args)
-            return self.api.invoke(action, args)
+            return await self._importer.invoke(owner, action, args)
         except sqlite3.Error as exc:
             raise ProviderFault("STORAGE_UNAVAILABLE", "能力数据暂不可用") from exc
 

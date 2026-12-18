@@ -1,6 +1,7 @@
 """Core Ability 应用服务的版本化管理动作。"""
 
 import re
+from collections.abc import Callable
 from dataclasses import asdict
 from inspect import signature
 from uuid import uuid4
@@ -73,6 +74,10 @@ class AbilityApi:
             "ability_members_update": self.update_members,
         }
         self._handlers = {name: (handler, signature(handler)) for name, handler in handlers.items()}
+
+    def handlers(self) -> dict[str, Callable[..., ProviderResult]]:
+        """按动作名返回绑定到实例的具体处理函数。"""
+        return {name: handler for name, (handler, _parameters) in self._handlers.items()}
 
     def invoke(self, action: str, arguments: dict) -> ProviderResult:
         """核验动作和参数形状，再调用对应的领域服务。"""
