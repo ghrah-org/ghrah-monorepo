@@ -11,7 +11,7 @@ from ghrah.agents.turn_execution import (
     TurnStoppedError,
     TurnToolService,
 )
-from ghrah.agents.turn_execution.ports import ToolModel as CanonicalToolModel
+from ghrah.agents.turn_execution.service.ports import ToolModel as CanonicalToolModel
 
 
 def test_entities_and_services_are_separate_modules() -> None:
@@ -21,6 +21,14 @@ def test_entities_and_services_are_separate_modules() -> None:
     assert not is_dataclass(TurnToolService)
     assert not is_dataclass(TurnStoppedError)
     assert ToolModel is CanonicalToolModel
+
+
+def test_data_entities_and_services_live_in_their_theme_packages() -> None:
+    assert TurnExecution.__module__ == "ghrah.agents.turn_execution.entity.execution"
+    assert ActiveCall.__module__ == "ghrah.agents.turn_execution.entity.execution"
+    assert TurnExecutor.__module__ == "ghrah.agents.turn_execution.service.turn_service"
+    assert TurnToolService.__module__ == "ghrah.agents.turn_execution.service.tool_service"
+    assert ToolModel.__module__ == "ghrah.agents.turn_execution.service.ports"
 
 
 def test_legacy_module_reexports_canonical_services() -> None:

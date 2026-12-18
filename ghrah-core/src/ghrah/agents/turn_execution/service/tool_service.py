@@ -15,8 +15,8 @@ from ghrah.agents.termination import TurnCompletion, completion_text
 from ghrah.agents.tool_approval import ApprovedPlan
 from ghrah.agents.tool_invocation import ManagedInvocation, resolve_invocation
 from ghrah.agents.turn_actions import update_default_tools
-from ghrah.agents.turn_execution.entities import ActiveCall, TurnExecution
-from ghrah.agents.turn_execution.errors import TurnStoppedError
+from ghrah.agents.turn_execution.entity import ActiveCall, TurnExecution
+from ghrah.agents.turn_execution.service.errors import TurnStoppedError
 from ghrah.agents.turn_signal import HardPauseError as _HardPauseError
 from ghrah.agents.turn_signal import TurnSignal
 from ghrah.agents.turn_state import ToolCall, ToolResult

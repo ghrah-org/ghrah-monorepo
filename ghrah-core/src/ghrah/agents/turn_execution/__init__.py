@@ -1,10 +1,12 @@
-"""回合执行包：实体、端口与编排服务分离，旧模块路径保留兼容导出。"""
+"""回合执行包：数据实体在 ``entity``，端口与服务在 ``service``。"""
 
-from ghrah.agents.turn_execution.entities import ActiveCall, TurnExecution
-from ghrah.agents.turn_execution.errors import TurnStoppedError
-from ghrah.agents.turn_execution.ports import ToolModel
-from ghrah.agents.turn_execution.service import TurnExecutor
-from ghrah.agents.turn_execution.tool_service import TurnToolService
+from ghrah.agents.turn_execution.entity import ActiveCall, TurnExecution
+from ghrah.agents.turn_execution.service import (
+    ToolModel,
+    TurnExecutor,
+    TurnStoppedError,
+    TurnToolService,
+)
 
 __all__ = [
     "ActiveCall",

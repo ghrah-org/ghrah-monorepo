@@ -19,10 +19,10 @@ from ghrah.agents.skill_catalog import bound_skills_message
 from ghrah.agents.termination import TurnCompletion
 from ghrah.agents.turn_budget import TurnBudget
 from ghrah.agents.turn_contracts import TurnToolPolicy
-from ghrah.agents.turn_execution.entities import TurnExecution
-from ghrah.agents.turn_execution.errors import TurnStoppedError
-from ghrah.agents.turn_execution.ports import ToolModel
-from ghrah.agents.turn_execution.tool_service import TurnToolService
+from ghrah.agents.turn_execution.entity import TurnExecution
+from ghrah.agents.turn_execution.service.errors import TurnStoppedError
+from ghrah.agents.turn_execution.service.ports import ToolModel
+from ghrah.agents.turn_execution.service.tool_service import TurnToolService
 from ghrah.agents.turn_signal import HardPauseError as _HardPauseError
 from ghrah.agents.turn_signal import TurnSignal
 from ghrah.agents.turn_state import ExecutionCheckpoint, ModelInput, ToolCall, ToolResult
