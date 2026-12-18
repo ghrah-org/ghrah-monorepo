@@ -47,6 +47,11 @@ class AbilityApi:
         }
         self._handlers = {name: (handler, signature(handler)) for name, handler in handlers.items()}
 
+    @property
+    def members(self) -> InstanceMembersService:
+        """暴露返回中性结果信封的成员服务，供其他应用服务注入。"""
+        return self._members
+
     def handlers(self) -> dict[str, Callable[..., ProviderResult]]:
         """按动作名返回绑定到实例的具体处理函数。"""
         return {name: handler for name, (handler, _parameters) in self._handlers.items()}

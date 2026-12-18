@@ -140,3 +140,28 @@ def test_legacy_room_messages_only_reexports_bootstrap_adapter() -> None:
     from project_runtime.room_messages import RoomMessages as LegacyProvider
 
     assert issubclass(LegacyProvider, NewProvider)
+
+
+def test_agent_manager_is_thin_provider_facade() -> None:
+    """AgentManager 只保留适配装配与处理器登记，业务实现留在应用服务与端口适配器。"""
+    path = PACKAGE / "project_runtime" / "agent_manager.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    manager = next(
+        node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "AgentManager"
+    )
+    methods = {node.name for node in manager.body if isinstance(node, ast.FunctionDef)}
+    assert methods == {"__init__", "handlers"}
+    targets = set(_internal_imports(path))
+    for forbidden in (
+        "legacy.errors",
+        "legacy.validation",
+        "legacy.communication.records",
+        "ability_management.ability_management",
+    ):
+        assert not any(_is_module(target, forbidden) for target in targets), forbidden
+    required = {
+        "adapters.agents.AgentChainQueryAdapter",
+        "adapters.agents.AgentCommandAdapter",
+        "service.agents.AgentManagerService",
+    }
+    assert required <= targets

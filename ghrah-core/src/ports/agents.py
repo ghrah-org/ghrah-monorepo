@@ -1,7 +1,11 @@
-"""ActionChain 读面端口：以一致的只读快照暴露链、拓扑与轮次查询。"""
+"""Agent 领域端口：ActionChain 只读快照、分支与轮次命令、实例能力成员。"""
 
 from contextlib import AbstractContextManager
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
+
+from entity.common import ActionOutcome
+
+type ControlOperation = Literal["soft", "hard", "resume", "abort"]
 
 
 class AgentChainReader(Protocol):
@@ -101,4 +105,121 @@ class AgentChainReadPort(Protocol):
 
     def snapshot(self) -> AbstractContextManager[AgentChainReader]:
         """开启固定多个读取结果的一致性视图。"""
+        ...
+
+
+class AgentCommandPort(Protocol):
+    """承载分支命令、轮次控制与分支压缩的写入端口。"""
+
+    def require_branch(self, agent_id: str, branch_id: str) -> None:
+        """核对分支属于指定 Agent，不存在时抛出 CoreError。"""
+        ...
+
+    def active_control_turn(self, agent_id: str, branch_id: str) -> Any | None:
+        """读取分支上正在等待控制响应的轮次。"""
+        ...
+
+    def turn(self, agent_id: str, turn_id: str) -> Any:
+        """读取指定轮次，不存在时抛出 CoreError。"""
+        ...
+
+    def request_control(
+        self,
+        agent_id: str,
+        *,
+        branch_id: str,
+        turn_id: str,
+        delivery_id: str,
+        generation: int,
+        request_id: str,
+        instance_id: str | None,
+        operation: ControlOperation,
+    ) -> tuple[Any, bool]:
+        """提交精确轮次控制命令并返回更新后的轮次与变化标记。"""
+        ...
+
+    def create_branch(
+        self,
+        agent_id: str,
+        *,
+        name: str,
+        request_id: str,
+    ) -> tuple[dict[str, Any], bool]:
+        """在 Agent 逻辑起点创建分支并返回原始分支值与变化标记。"""
+        ...
+
+    def fork(
+        self,
+        agent_id: str,
+        *,
+        branch_id: str,
+        node_id: str,
+        name: str,
+        request_id: str,
+        terminal_only: bool,
+    ) -> tuple[Any, bool]:
+        """从选定节点派生分支并返回原始值与变化标记。"""
+        ...
+
+    def update_branch(
+        self,
+        agent_id: str,
+        *,
+        branch_id: str,
+        name: str | None,
+        expected_name: str | None,
+        archive: bool,
+    ) -> tuple[Any, bool]:
+        """重命名或归档分支并返回原始值与变化标记。"""
+        ...
+
+    def configure(
+        self,
+        agent_id: str,
+        *,
+        branch_id: str,
+        expected_head: str,
+        configuration: dict[str, Any],
+        request_id: str,
+        tool_selection: list[dict[str, Any]] | None,
+        tool_policy_editable: bool,
+    ) -> tuple[dict[str, Any], bool]:
+        """在指定链头提交执行配置并返回原始结果与变化标记。"""
+        ...
+
+    def submit_compaction(
+        self,
+        agent_id: str,
+        *,
+        branch_id: str,
+        expected_head: str,
+        request_id: str,
+    ) -> tuple[dict[str, Any], bool]:
+        """受理指定链头的分支压缩并返回原始结果与变化标记。"""
+        ...
+
+    def compaction_status(
+        self,
+        agent_id: str,
+        *,
+        branch_id: str,
+        request_id: str | None,
+    ) -> dict[str, Any]:
+        """读取压缩请求与当前分支可见摘要版本。"""
+        ...
+
+    def notify(self, agent_id: str) -> None:
+        """在压缩请求异步生效时唤醒目标 Agent 的执行器。"""
+        ...
+
+
+class AgentAbilityPort(Protocol):
+    """承载实例成员池读写并返回中性结果信封的端口。"""
+
+    def list_members(self, agent_id: str) -> ActionOutcome:
+        """列出实例成员池的版本、可见与绑定状态。"""
+        ...
+
+    def update_members(self, agent_id: str, members: list[Any]) -> ActionOutcome:
+        """以完整成员列表保存实例版本与绑定状态。"""
         ...
