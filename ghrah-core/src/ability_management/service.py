@@ -9,6 +9,7 @@ from adapters.ability import (
     AbilityMembersAdapter,
     AbilityPackageInstaller,
 )
+from builtin_abilities import core_tools
 from entity.ability_import import (
     IMPORT_ACTIONS,
     IMPORT_MAX_BYTES,
@@ -20,7 +21,6 @@ from executor_registry import (
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault, ProviderResult
-from legacy.ability.builtin.core_tools import core_tools
 from legacy.ability.package.library import (
     AbilityLibrary,
     BuiltinHandlers,

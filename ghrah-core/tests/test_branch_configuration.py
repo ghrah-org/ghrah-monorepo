@@ -3,7 +3,7 @@ from contextlib import closing
 from dataclasses import asdict, replace
 
 import pytest
-from legacy.ability.builtin.core_tools import core_tools
+from builtin_abilities import core_tools
 from legacy.ability.package.library import AbilityLibrary
 from legacy.ability.records import (
     AbilityPackage,

@@ -26,5 +26,5 @@ for _name in _MODULES:
     globals()[_name] = _module
     sys.modules[f"{__name__}.{_name}"] = _module
 
-kernel_tools = import_module("legacy.ability.builtin.core_tools")
+kernel_tools = import_module("builtin_abilities")
 sys.modules[f"{__name__}.kernel_tools"] = kernel_tools

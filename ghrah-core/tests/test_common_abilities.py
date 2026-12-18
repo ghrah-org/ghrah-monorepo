@@ -7,7 +7,7 @@ from runpy import run_path
 import pytest
 import yaml
 from aiohttp import web
-from legacy.ability.builtin.core_tools import core_tools
+from builtin_abilities import core_tools
 from legacy.ability.package.import_mcp import read_mcp_declaration
 from legacy.ability.package.installer import (
     install_package,

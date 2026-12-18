@@ -3,7 +3,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
-from legacy.ability.builtin.core_tools import core_tools
+from builtin_abilities import core_tools
 from legacy.ability.package.definition import definition_from_data
 from legacy.ability.package.import_mcp import McpDeclaration
 from legacy.ability.package.installer import (

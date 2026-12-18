@@ -14,6 +14,7 @@ TOP_LEVEL_PACKAGES = frozenset(
         LEGACY_LAYER,
         "ability_management",
         "ability_packages",
+        "builtin_abilities",
         "project_runtime",
     }
 )

@@ -16,6 +16,8 @@ from agent_management import (
     AgentAdmissions,
     AgentProvider,
 )
+from builtin_abilities import core_tools
+from builtin_abilities.project_message import DirectedMessageTool
 from entity.messages import ACTIONS as MESSAGE_ACTIONS
 from entity.messages import COMMIT, ROOM_ACTIONS
 from executor_registry import (
@@ -26,7 +28,6 @@ from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.provider import Provider, ProviderFault
 from ghrah_kernel.worker import connect_worker
-from legacy.ability.builtin.core_tools import core_tools
 from legacy.ability.package.library import AbilityLibrary
 from legacy.ability.records import (
     ToolHandler,
@@ -50,7 +51,6 @@ from project_runtime.model_contract import INPUT_ACTION
 from project_runtime.project_agents import ACTIONS as AGENT_ACTIONS
 from project_runtime.project_agents import ProjectAgents
 from project_runtime.project_execution import ProjectExecution
-from project_runtime.project_message_tool import DirectedMessageTool
 from project_runtime.workspace_publication import workspace_definitions
 from service.agents import AgentChainQueryService
 from service.messages import MessageService

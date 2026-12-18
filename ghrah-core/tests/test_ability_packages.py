@@ -5,7 +5,7 @@ from runpy import run_path
 
 import pytest
 import yaml
-from legacy.ability.builtin.core_tools import core_tools
+from builtin_abilities import core_tools
 from legacy.ability.execution.trust import ExecutablePin
 from legacy.ability.package.digest import (
     collect_files,

@@ -1,5 +1,5 @@
 import pytest
-from legacy.ability.builtin.core_tools import core_tools
+from builtin_abilities import core_tools
 from legacy.ability.package.library import AbilityLibrary
 from legacy.agents.entity.directory import AgentTemplate
 from legacy.communication.records import BranchTarget

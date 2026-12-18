@@ -5,7 +5,7 @@ from html import escape
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from legacy.ability.builtin.core_tools import core_tools
+from builtin_abilities import core_tools
 from legacy.ability.package.library import AbilityLibrary
 from legacy.ability.records import ToolRef
 from legacy.ability.system_entries import (

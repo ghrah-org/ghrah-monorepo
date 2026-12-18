@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 from archive_catalog_fixture import ArchiveCatalog
-from legacy.ability.builtin.core_tools import core_tools
+from builtin_abilities import core_tools
 from legacy.ability.package.library import AbilityLibrary
 from legacy.ability.records import (
     AbilityPackage,

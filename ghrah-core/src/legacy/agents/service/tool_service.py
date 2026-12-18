@@ -3,6 +3,8 @@
 import sqlite3
 from contextvars import ContextVar
 
+from builtin_abilities.core_turn_actions import update_default_tools
+
 from legacy.ability.access import AbilityAccess
 from legacy.ability.records import (
     BoundTool,
@@ -40,7 +42,6 @@ from legacy.agents.service.tool_invocation import (
     execute_invocation,
     resolve_invocation,
 )
-from legacy.agents.service.turn_actions import update_default_tools
 from legacy.agents.service.turn_signal import HardPauseError as _HardPauseError
 from legacy.agents.service.turn_signal import TurnSignal
 from legacy.communication.managed_messages import effect_receipt

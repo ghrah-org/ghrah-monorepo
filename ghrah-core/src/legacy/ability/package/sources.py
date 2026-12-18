@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
+from builtin_abilities import BUILTIN_ROOT
 
 from legacy.ability.package.definition import (
     AbilityDefinition,
@@ -23,8 +24,6 @@ from legacy.ability.package.installed_store import (
 )
 from legacy.ability.package.paths import check_relative_path
 from legacy.ability.package.schema_fields import DEFINITION_FILE_NAME
-
-BUILTIN_ROOT = Path(__file__).parents[1] / "builtin" / "packages"
 
 
 @dataclass(frozen=True, slots=True)

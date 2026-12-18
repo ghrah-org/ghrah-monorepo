@@ -5,7 +5,6 @@ from legacy.ability.records import JsonValue
 from legacy.agents.entity.directory import AgentRun
 from legacy.core import Core
 from legacy.errors import CoreError
-
 from project_runtime.contracts import (
     MANAGED_SEND,
     PROJECT_MOUNT,

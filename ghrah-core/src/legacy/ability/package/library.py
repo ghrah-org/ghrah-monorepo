@@ -12,11 +12,7 @@ from legacy.ability.content import (
     read_script_source,
     read_skill,
 )
-from legacy.ability.execution.invocation import (
-    HostedTool,
-    HostInvocation,
-)
-from legacy.ability.execution.skill_process import run_script_process
+from legacy.ability.execution.invocation import HostedTool
 from legacy.ability.execution.trust import (
     ExecutablePin,
     ScriptPin,
@@ -35,7 +31,6 @@ from legacy.ability.package.sources import (
 )
 from legacy.ability.records import (
     AbilityPackage,
-    JsonValue,
     ToolHandler,
     ToolRef,
     ToolSpec,
@@ -46,9 +41,7 @@ from legacy.ability.system_entries import (
     RUN_SCRIPT,
     SYSTEM_ENTRIES,
     TRANSACTIONAL_ACTIONS,
-    exact_ref,
 )
-from legacy.agents.entity.directory import AgentRun
 from legacy.agents.entity.managed_effects import DIRECTED_SEND
 from legacy.agents.service.ask import ASK
 from legacy.core import Core
@@ -186,7 +179,9 @@ class AbilityLibrary:
                     skill_documents[ref] = read_skill(row, ref, skill, None)["content"]
         scripts = self._script_keys(loaded)
         if scripts and RUN_SCRIPT in declared:
-            hosted[RUN_SCRIPT] = self._run_script
+            from builtin_abilities.core_skill_script import run_script_handler
+
+            hosted[RUN_SCRIPT] = run_script_handler(self._core, self)
         self._core.abilities.replace_package_members(
             handlers,
             skills,
@@ -404,17 +399,10 @@ class AbilityLibrary:
                 enabled.setdefault(ref, set()).add(pin.script)
         return {ref: tuple(sorted(keys)) for ref, keys in enabled.items()}
 
-    async def _run_script(
-        self, run: AgentRun, arguments: dict[str, JsonValue], invocation: HostInvocation
-    ) -> JsonValue:
-        ref = exact_ref(arguments["ref"])
-        script, parameters = arguments["script"], arguments["arguments"]
-        assert isinstance(script, str) and isinstance(parameters, dict)
-        access = self._core.abilities
-        if script not in access.skill_scripts(ref) or not access.explain(run.agent_id, ref).allowed:
-            raise CoreError("ABILITY_DENIED", "没有该 Skill 脚本的有效执行许可")
-        invocation.authorize()
+    def script_source(self, ref: ToolRef, script: str) -> bytes:
+        """读取已授权 Skill 的脚本源码。"""
         row = self._rows[(ref.package, ref.version)]
-        assert row.definition is not None
-        source = read_script_source(row, row.definition.skills[ref.member], script)
-        return await run_script_process(source, parameters, invocation)
+        skill = row.definition.skills.get(ref.member) if row.definition is not None else None
+        if skill is None:
+            raise CoreError("ABILITY_DENIED", "没有该 Skill 脚本的有效执行许可")
+        return read_script_source(row, skill, script)

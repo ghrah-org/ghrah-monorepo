@@ -8,7 +8,7 @@ from pathlib import Path
 from runpy import run_path
 
 import pytest
-from legacy.ability.builtin.core_tools import core_tools
+from builtin_abilities import core_tools
 from legacy.ability.execution import skill_process
 from legacy.ability.execution.invocation import HostInvocation
 from legacy.ability.execution.trust import (
