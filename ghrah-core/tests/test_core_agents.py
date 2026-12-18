@@ -1,7 +1,10 @@
 import pytest
-from ghrah.agents.entity.directory import AgentRun, AgentTemplate
-from ghrah_core import open_core
-from ghrah_core.errors import CoreError
+from legacy.agents.entity.directory import (
+    AgentRun,
+    AgentTemplate,
+)
+from legacy.core import open_core
+from legacy.errors import CoreError
 
 
 def test_agent_identity_config_branches_and_runtime_receipts(tmp_path):

@@ -4,10 +4,13 @@ import copy
 from types import MappingProxyType, SimpleNamespace
 
 import pytest
-from ghrah_core.bootstrap import load_manifest, validate_contract
-from ghrah_core.entity import ActionOutcome
-from ghrah_core.project_runtime.core_management import SCHEMES
-from ghrah_core.routing import (
+from bootstrap import (
+    load_manifest,
+    validate_contract,
+)
+from entity import ActionOutcome
+from project_runtime.core_management import SCHEMES
+from routing import (
     Action,
     Dispatcher,
     InvalidActionError,
@@ -17,7 +20,11 @@ from ghrah_core.routing import (
     RoutingError,
     build_routes,
 )
-from ghrah_core.routing.codec import RawArguments, decode_input, encode_output
+from routing.codec import (
+    RawArguments,
+    decode_input,
+    encode_output,
+)
 
 
 @pytest.mark.asyncio

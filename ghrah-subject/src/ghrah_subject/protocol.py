@@ -8,8 +8,11 @@ from dataclasses import is_dataclass
 from inspect import Signature, isawaitable, signature
 from pathlib import Path
 
-from ghrah_core.project_runtime.contracts import PROJECT_MOUNT
-from ghrah_core.project_runtime.manager_contract import (
+from ghrah_kernel.context import ProviderContext
+from ghrah_kernel.kernel_client import KernelClient
+from ghrah_kernel.provider import ProviderResult
+from project_runtime.contracts import PROJECT_MOUNT
+from project_runtime.manager_contract import (
     ABILITY_UPDATE_MEMBERS,
     BRANCH_COMPACT,
     BRANCH_CONFIGURE,
@@ -20,9 +23,6 @@ from ghrah_core.project_runtime.manager_contract import (
     TURN_ACTIONS,
     TURN_ADMISSION,
 )
-from ghrah_kernel.context import ProviderContext
-from ghrah_kernel.kernel_client import KernelClient
-from ghrah_kernel.provider import ProviderResult
 
 from . import agent_messages, appearance, room_attachments
 from .agent_access import ProjectAgentAccess

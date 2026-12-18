@@ -4,9 +4,9 @@ from contextlib import closing
 
 import pytest
 from aiohttp import web
-from ghrah.core import open_core
-from ghrah.errors import CoreError
-from ghrah_core.messages import Submission
+from legacy.communication.submission import Submission
+from legacy.core import open_core
+from legacy.errors import CoreError
 from project_execution_fixture import model_edition
 from test_project_execution import _create_agent, _edition, _wait_state
 

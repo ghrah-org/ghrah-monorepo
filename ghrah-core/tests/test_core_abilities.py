@@ -2,18 +2,25 @@ import asyncio
 from contextlib import closing
 
 import pytest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.agents.entity.directory import AgentTemplate
-from ghrah.agents.entity.turn_state import ToolCall, ToolResult
-from ghrah.agents.service.turn_signal import TurnSignal
-from ghrah.communication.records import TurnControlCommand
-from ghrah_core import open_core
-from ghrah_core.ability_records import AbilityPackage, GrantDecision, ToolRef, ToolSpec
-from ghrah_core.actor import Message
-from ghrah_core.errors import CoreError
-from ghrah_core.message_records import DeliveryState
-from ghrah_core.messages import Submission
+from legacy.ability.builtin.core_tools import core_tools
+from legacy.ability.package.library import AbilityLibrary
+from legacy.ability.records import (
+    AbilityPackage,
+    GrantDecision,
+    ToolRef,
+    ToolSpec,
+)
+from legacy.agents.entity.directory import AgentTemplate
+from legacy.agents.entity.turn_state import (
+    ToolCall,
+    ToolResult,
+)
+from legacy.agents.service.turn_signal import TurnSignal
+from legacy.chat.actor import Message
+from legacy.communication.records import DeliveryState, TurnControlCommand
+from legacy.communication.submission import Submission
+from legacy.core import open_core
+from legacy.errors import CoreError
 
 ECHO = ToolRef("examples", "1.0.0", "echo")
 SEND = ToolRef("examples", "1.0.0", "send_to_peer")

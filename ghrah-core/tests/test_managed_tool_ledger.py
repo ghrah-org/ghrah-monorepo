@@ -4,18 +4,26 @@ from contextlib import closing
 from dataclasses import asdict
 
 import pytest
-from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
-from ghrah.agents.entity.directory import AgentTemplate
-from ghrah.agents.entity.model_usage import MeteredReply
-from ghrah.agents.entity.turn_state import (
+from legacy.ability.records import (
+    AbilityPackage,
+    ToolRef,
+    ToolSpec,
+)
+from legacy.agents.entity.directory import AgentTemplate
+from legacy.agents.entity.model_usage import MeteredReply
+from legacy.agents.entity.turn_state import (
     ToolCall,
     ToolResult,
 )
-from ghrah.agents.service.turn_signal import TurnSignal
-from ghrah.chat.actor import Message
-from ghrah.communication.records import BranchTarget, RoomAddress, TurnControlCommand
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
+from legacy.agents.service.turn_signal import TurnSignal
+from legacy.chat.actor import Message
+from legacy.communication.records import (
+    BranchTarget,
+    RoomAddress,
+    TurnControlCommand,
+)
+from legacy.communication.submission import Submission
+from legacy.core import open_core
 
 _READ = ToolRef("ghrah.core", "0.1.0", "branch_info")
 _DIALOGUE = ToolRef("ghrah.core", "0.1.0", "conversation")

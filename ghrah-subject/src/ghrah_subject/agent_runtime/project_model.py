@@ -3,17 +3,22 @@
 import logging
 from dataclasses import asdict
 
-from ghrah.agents.service.model_tool_wire import (
+from ghrah_kernel.payloads import encode_payload
+from ghrah_kernel.provider import ProviderFault, ProviderResult
+from legacy.agents.service.model_tool_wire import (
     call_wire,
     read_inputs,
     read_tools,
 )
-from ghrah.chat.actor import MAX_REPLY_BYTES, Message, ModelError, TextModel
-from ghrah.errors import CoreError
-from ghrah.validation import encoded_size
-from ghrah_core.project_runtime.model_contract import MAX_INPUT_BYTES
-from ghrah_kernel.payloads import encode_payload
-from ghrah_kernel.provider import ProviderFault, ProviderResult
+from legacy.chat.actor import (
+    MAX_REPLY_BYTES,
+    Message,
+    ModelError,
+    TextModel,
+)
+from legacy.errors import CoreError
+from legacy.validation import encoded_size
+from project_runtime.model_contract import MAX_INPUT_BYTES
 
 from .model_assets import ReadBlock
 from .models import EndpointModel

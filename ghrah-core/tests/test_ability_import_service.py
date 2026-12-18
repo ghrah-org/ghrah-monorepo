@@ -7,24 +7,27 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from ghrah_core.ability_management.ability_import import (
+from ability_management.ability_import import (
     IMPORT_ACTIONS,
     IMPORT_MAX_BYTES,
     AbilityImport,
 )
-from ghrah_core.adapters.ability import AbilityImportStaging, AbilityPackageInstaller
-from ghrah_core.adapters.ability import importing as adapter
-from ghrah_core.entity.ability_import import (
+from adapters.ability import (
+    AbilityImportStaging,
+    AbilityPackageInstaller,
+)
+from adapters.ability import importing as adapter
+from entity.ability_import import (
     CHUNK_BYTES,
     MAX_PENDING_UPLOADS,
     UPLOAD_TTL_SECONDS,
     PreparedPackage,
     StagedArchive,
 )
-from ghrah_core.legacy.ability.package.import_mcp import McpDeclaration
-from ghrah_core.legacy.errors import CoreError
-from ghrah_core.service.ability import AbilityImportService
 from ghrah_kernel.provider import ProviderFault, ProviderResult
+from legacy.ability.package.import_mcp import McpDeclaration
+from legacy.errors import CoreError
+from service.ability import AbilityImportService
 
 
 class _Staging:

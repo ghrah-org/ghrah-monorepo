@@ -1,11 +1,11 @@
 import pytest
-from ghrah.agents.entity.directory import AgentTemplate
-from ghrah.agents.entity.execution_policy import SlotLimits
-from ghrah.agents.entity.turn_contracts import TurnAdmission
-from ghrah.communication.records import BranchTarget
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
+from legacy.agents.entity.directory import AgentTemplate
+from legacy.agents.entity.execution_policy import SlotLimits
+from legacy.agents.entity.turn_contracts import TurnAdmission
+from legacy.communication.records import BranchTarget
+from legacy.communication.submission import Submission
+from legacy.core import open_core
+from legacy.errors import CoreError
 
 
 def _configure(core, agent_id, value, revision, limits=SlotLimits()):

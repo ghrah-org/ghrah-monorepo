@@ -4,18 +4,23 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from ghrah_core.bootstrap import (
+from bootstrap import (
     CoreProviderHost,
     build_dispatcher,
     load_manifest,
     validate_contract,
 )
-from ghrah_core.project_runtime.core_management import SCHEMES
-from ghrah_core.project_runtime.model_contract import INPUT_ACTION
-from ghrah_core.routing import Action, Dispatcher, InvalidActionError, RouteNotRegisteredError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.mapping import MappingWindow
 from ghrah_kernel.provider import ProviderFault
+from project_runtime.core_management import SCHEMES
+from project_runtime.model_contract import INPUT_ACTION
+from routing import (
+    Action,
+    Dispatcher,
+    InvalidActionError,
+    RouteNotRegisteredError,
+)
 
 
 class _Abilities:
@@ -98,7 +103,10 @@ async def test_unknown_core_action_is_rejected_by_dispatch_and_host() -> None:
 
 @pytest.mark.asyncio
 async def test_missing_route_is_rejected_even_when_action_is_known() -> None:
-    from ghrah_core.routing import RouteSpec, build_routes
+    from routing import (
+        RouteSpec,
+        build_routes,
+    )
 
     partial = Dispatcher(build_routes([RouteSpec(Action.MESSAGE_GET, object, AsyncMock())]))
     with pytest.raises(RouteNotRegisteredError) as error:
@@ -110,9 +118,12 @@ async def test_missing_route_is_rejected_even_when_action_is_known() -> None:
 async def test_host_maps_core_errors_and_storage_errors() -> None:
     import sqlite3
 
-    from ghrah.errors import CoreError
-    from ghrah_core.routing import RouteSpec, build_routes
-    from ghrah_core.routing.codec import RawArguments
+    from legacy.errors import CoreError
+    from routing import (
+        RouteSpec,
+        build_routes,
+    )
+    from routing.codec import RawArguments
 
     async def failing(context, arguments):
         """模拟门面抛出的领域错误。"""

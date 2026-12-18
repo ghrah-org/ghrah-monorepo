@@ -9,7 +9,7 @@ depends_on = ["ghrah-kernel"]
 outputs = ["dist/*.whl"]
 
 [providers.core-runtime]
-module = "ghrah_core.runtime"
+module = "runtime"
 provider = "core"
 kind = "core"
 requires_ready = ["names"]

@@ -3,14 +3,18 @@ from contextlib import closing
 from dataclasses import asdict, replace
 
 import pytest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
-from ghrah.agents.entity.directory import AgentTemplate
-from ghrah.communication.records import BranchTarget
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
+from legacy.ability.builtin.core_tools import core_tools
+from legacy.ability.package.library import AbilityLibrary
+from legacy.ability.records import (
+    AbilityPackage,
+    ToolRef,
+    ToolSpec,
+)
+from legacy.agents.entity.directory import AgentTemplate
+from legacy.communication.records import BranchTarget
+from legacy.communication.submission import Submission
+from legacy.core import open_core
+from legacy.errors import CoreError
 
 
 def test_branch_tool_configuration_rejects_new_conflicts_and_preserves_historical_reads(tmp_path):

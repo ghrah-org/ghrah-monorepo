@@ -10,17 +10,24 @@ import pytest
 from agentconf import AgentsConfig
 from agentconf.models.capability_profile import CapabilityProfile
 from aiohttp import web
-from ghrah.ability.records import BoundTool, ToolRef, ToolSpec
-from ghrah.agents.entity.directory import AgentRun
-from ghrah.agents.entity.turn_state import (
+from ghrah_kernel.payloads import encode_payload
+from legacy.ability.records import (
+    BoundTool,
+    ToolRef,
+    ToolSpec,
+)
+from legacy.agents.entity.directory import AgentRun
+from legacy.agents.entity.turn_state import (
     ToolCall,
     ToolResult,
 )
-from ghrah.chat.actor import Message, ModelError
-from ghrah.chat.content import ContentBlock
-from ghrah_core.project_runtime.project_model import ProjectTextModel
-from ghrah_kernel.payloads import encode_payload
+from legacy.chat.actor import (
+    Message,
+    ModelError,
+)
+from legacy.chat.content import ContentBlock
 from project_execution_fixture import model_edition
+from project_runtime.project_model import ProjectTextModel
 from test_project_execution import _create_agent, _edition, _wait_state
 
 _AGENT = "project/project-agent-"

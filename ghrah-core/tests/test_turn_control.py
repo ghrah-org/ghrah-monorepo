@@ -4,16 +4,19 @@ from contextlib import closing
 from dataclasses import replace
 
 import pytest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import ToolRef
-from ghrah.agents.entity.directory import AgentTemplate
-from ghrah.agents.entity.turn_state import ExecutionCheckpoint
-from ghrah.agents.service.turn_signal import TurnSignal
-from ghrah.communication.records import BranchTarget, TurnControlCommand
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
+from legacy.ability.builtin.core_tools import core_tools
+from legacy.ability.package.library import AbilityLibrary
+from legacy.ability.records import ToolRef
+from legacy.agents.entity.directory import AgentTemplate
+from legacy.agents.entity.turn_state import ExecutionCheckpoint
+from legacy.agents.service.turn_signal import TurnSignal
+from legacy.communication.records import (
+    BranchTarget,
+    TurnControlCommand,
+)
+from legacy.communication.submission import Submission
+from legacy.core import open_core
+from legacy.errors import CoreError
 
 
 def command(turn, request_id):

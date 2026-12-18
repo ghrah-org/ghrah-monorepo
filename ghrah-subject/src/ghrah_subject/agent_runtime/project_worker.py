@@ -7,20 +7,6 @@ import tempfile
 from pathlib import Path
 
 from aiohttp import ClientSession
-from ghrah.agents.entity.model_options import ModelOptions
-from ghrah.chat.actor import ModelError
-from ghrah.errors import CoreError
-from ghrah.validation import identifier, text_value
-from ghrah_core.project_runtime import room_model_assets
-from ghrah_core.project_runtime.model_contract import (
-    ACTION,
-    CONTRACT,
-    CORE_AGENT_PATH,
-    INPUT_ACTION,
-    MAX_INPUT_BYTES,
-    SCHEME,
-)
-from ghrah_core.project_runtime.provider_calls import call_provider, provider_reference
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig
@@ -28,6 +14,26 @@ from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.payloads import decode_payload, encode_payload
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
+from legacy.agents.entity.model_options import ModelOptions
+from legacy.chat.actor import ModelError
+from legacy.errors import CoreError
+from legacy.validation import (
+    identifier,
+    text_value,
+)
+from project_runtime import room_model_assets
+from project_runtime.model_contract import (
+    ACTION,
+    CONTRACT,
+    CORE_AGENT_PATH,
+    INPUT_ACTION,
+    MAX_INPUT_BYTES,
+    SCHEME,
+)
+from project_runtime.provider_calls import (
+    call_provider,
+    provider_reference,
+)
 
 from .model_results import ModelResults
 from .models import EndpointModel, ProjectModels

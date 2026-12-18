@@ -1,23 +1,23 @@
 from contextlib import closing
 
 import pytest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import ToolRef
-from ghrah.agents.entity.directory import AgentTemplate
-from ghrah.agents.entity.model_usage import (
+from legacy.ability.builtin.core_tools import core_tools
+from legacy.ability.package.library import AbilityLibrary
+from legacy.ability.records import ToolRef
+from legacy.agents.entity.directory import AgentTemplate
+from legacy.agents.entity.model_usage import (
     MeteredReply,
     TokenUsage,
 )
-from ghrah.agents.entity.turn_state import (
+from legacy.agents.entity.turn_state import (
     ToolCall,
     ToolResult,
 )
-from ghrah.agents.service.turn_signal import TurnSignal
-from ghrah.communication.records import BranchTarget
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
+from legacy.agents.service.turn_signal import TurnSignal
+from legacy.communication.records import BranchTarget
+from legacy.communication.submission import Submission
+from legacy.core import open_core
+from legacy.errors import CoreError
 from test_component_tools import DEFINITION, FIRST, REF, SOURCE, EchoHost
 
 

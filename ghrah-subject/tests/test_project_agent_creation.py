@@ -2,20 +2,23 @@ import json
 import sqlite3
 
 import pytest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import ToolRef
-from ghrah.agents.service.management import AgentManagement
-from ghrah.communication.records import BranchTarget, RoomAddress
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
-from ghrah_core.project_runtime.contracts import SUBJECT_PRINCIPAL
-from ghrah_core.project_runtime.project_agents import ProjectAgents
 from ghrah_subject.agent_store import AgentStore
 from ghrah_subject.projects import Projects
 from ghrah_subject.storage import SubjectError, open_database
 from ghrah_subject.template_store import Templates
+from legacy.ability.builtin.core_tools import core_tools
+from legacy.ability.package.library import AbilityLibrary
+from legacy.ability.records import ToolRef
+from legacy.agents.service.management import AgentManagement
+from legacy.communication.records import (
+    BranchTarget,
+    RoomAddress,
+)
+from legacy.communication.submission import Submission
+from legacy.core import open_core
+from legacy.errors import CoreError
+from project_runtime.contracts import SUBJECT_PRINCIPAL
+from project_runtime.project_agents import ProjectAgents
 
 
 def test_template_snapshot_keeps_all_members_and_binds_only_selected(tmp_path):

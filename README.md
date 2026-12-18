@@ -177,10 +177,10 @@ v0.3.0 开发期间不迁移旧数据库。当前 Core 使用 v38，Subject 项�
 - `settings.core-abilities.mcp_servers` 按安装快照中的服务器名称配置。每项设置 Streamable HTTP 的 `url`，可用 `bearer_env` 指定凭证所在的环境变量。
 - `settings.core-abilities.agentconf_mcp = true` 启用 Agentconf MCP，只读打开配置库。也可通过 `agentconf_db_path` 指定路径并启用。显式声明在 `mcp_servers` 中的同名服务优先，其余按 Agentconf 服务名称查找。
 
-`examples/core-minimal/distribution.toml` 目前仍使用待退役的单 Agent 入口 `ghrah_core.runtime`。它和项目中的 Agent 共用调度器，单 Agent 串行运行仅使用一个执行槽。目标是让普通宿主和 Subject 使用同一个通用运行时入口。
+`examples/core-minimal/distribution.toml` 目前仍使用待退役的单 Agent 入口 `runtime`。它和项目中的 Agent 共用调度器，单 Agent 串行运行仅使用一个执行槽。目标是让普通宿主和 Subject 使用同一个通用运行时入口。
 
 以下动作仅用于待退役的单 Agent 入口。通过 `/scheme/agent/default` 打开分支和查询轮次，通过 `/scheme/ability/default` 登记执行器、授权和绑定工具，通过 `/scheme/message/default` 提交消息和答复。调用 `run_turn` 时提供 `branch_id`、`request_id`，以及 `text` 或 `blocks` 其中之一。例如 `"blocks": [{"type":"text","text":"检查进度"}]`。重试时保持原有内容和分支不变。
 
 在没有 Subject、Room 和 Observer 的环境中也能使用 ASK。在发行版的访问规则中，将 `read_human_input` 和 `respond_human_input` 授给受信答复服务。答复服务通过 `/scheme/message/default` 按分支和轮次读取原问题，用原请求标识提交答案。Core 持久保存答复并继续原轮次。没有获准答复的渠道时，ASK 调用返回 `HUMAN_INPUT_UNAVAILABLE`。
 
-Python 使用 `from ghrah.core import open_core`，领域模块位于 `ghrah.agents`、`ghrah.communication`、`ghrah.ability`、`ghrah.mcp`、`ghrah.chat` 和 `ghrah.persistence`。此前 v0.3.0 使用的 `ghrah_core` 导入仍兼容。
+Python 使用 `from legacy.core import open_core`，旧领域实现位于 `legacy.agents`、`legacy.communication`、`legacy.ability`、`legacy.mcp`、`legacy.chat` 和 `legacy.persistence`。`ghrah-core/src/` 直接承载 `entity`、`ports`、`service`、`adapters`、`routing`、`bootstrap` 分层、兼容根模块与 `legacy/`；旧的 `ghrah`、`ghrah_core` 导入路径已移除。

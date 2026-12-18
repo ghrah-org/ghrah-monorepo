@@ -7,23 +7,36 @@ from runpy import run_path
 import pytest
 import yaml
 from aiohttp import web
-from ghrah.ability.package.import_mcp import read_mcp_declaration
-from ghrah.ability.package.installer import install_package, prepare_mcp
-from ghrah.ability.package.lock import read_lock
-from ghrah.ability.system_entries import EXECUTE_TOOL
-from ghrah.agents.entity.directory import AgentTemplate
-from ghrah.agents.entity.model_usage import MeteredReply
-from ghrah.agents.entity.termination import TurnCompletion
-from ghrah.agents.entity.turn_state import ToolCall, ToolResult
-from ghrah.agents.service.turn_signal import TurnSignal
-from ghrah_core import open_core
-from ghrah_core.ability.builtin.core_tools import core_tools
-from ghrah_core.ability.package.library import AbilityLibrary
-from ghrah_core.ability.records import AbilityPackage, ToolRef, ToolSpec
-from ghrah_core.communication.records import DeliveryState
-from ghrah_core.communication.submission import Submission
-from ghrah_core.errors import CoreError
-from ghrah_core.mcp.runtime import Endpoint, McpTools
+from legacy.ability.builtin.core_tools import core_tools
+from legacy.ability.package.import_mcp import read_mcp_declaration
+from legacy.ability.package.installer import (
+    install_package,
+    prepare_mcp,
+)
+from legacy.ability.package.library import AbilityLibrary
+from legacy.ability.package.lock import read_lock
+from legacy.ability.records import (
+    AbilityPackage,
+    ToolRef,
+    ToolSpec,
+)
+from legacy.ability.system_entries import EXECUTE_TOOL
+from legacy.agents.entity.directory import AgentTemplate
+from legacy.agents.entity.model_usage import MeteredReply
+from legacy.agents.entity.termination import TurnCompletion
+from legacy.agents.entity.turn_state import (
+    ToolCall,
+    ToolResult,
+)
+from legacy.agents.service.turn_signal import TurnSignal
+from legacy.communication.records import DeliveryState
+from legacy.communication.submission import Submission
+from legacy.core import open_core
+from legacy.errors import CoreError
+from legacy.mcp.runtime import (
+    Endpoint,
+    McpTools,
+)
 
 
 async def test_plain_conversation_requires_model_support_and_explicit_grant(tmp_path):

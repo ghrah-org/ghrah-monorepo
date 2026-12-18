@@ -2,11 +2,11 @@ import asyncio
 import json
 
 import pytest
+from agent_management import ACTIONS
 from aiohttp import web
 from fixture_manifest import load_manifest
-from ghrah.core import open_core
-from ghrah_core.agent_management import ACTIONS
 from ghrah_kernel.client import RemoteError
+from legacy.core import open_core
 from test_core_runtime import ROOT, _core_host
 
 PATH = "/scheme/agent/default"

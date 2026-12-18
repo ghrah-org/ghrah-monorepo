@@ -1,12 +1,12 @@
 import json
 from contextlib import closing
 
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import ToolRef
-from ghrah.agents.service.management import AgentManagement
-from ghrah.core import open_core
-from ghrah.persistence.schema import SCHEMA_VERSION
+from legacy.ability.builtin.core_tools import core_tools
+from legacy.ability.package.library import AbilityLibrary
+from legacy.ability.records import ToolRef
+from legacy.agents.service.management import AgentManagement
+from legacy.core import open_core
+from legacy.persistence.schema import SCHEMA_VERSION
 
 ROW_COLUMNS = [
     ("agent_id", "TEXT", 0, None, 1),

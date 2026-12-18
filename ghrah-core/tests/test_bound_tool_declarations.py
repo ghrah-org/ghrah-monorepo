@@ -2,19 +2,19 @@ import json
 import sqlite3
 from contextlib import closing
 
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import ToolRef
-from ghrah.agents.entity.directory import AgentTemplate
-from ghrah.agents.entity.model_usage import MeteredReply
-from ghrah.agents.entity.turn_state import (
+from legacy.ability.builtin.core_tools import core_tools
+from legacy.ability.package.library import AbilityLibrary
+from legacy.ability.records import ToolRef
+from legacy.agents.entity.directory import AgentTemplate
+from legacy.agents.entity.model_usage import MeteredReply
+from legacy.agents.entity.turn_state import (
     ToolCall,
     ToolResult,
 )
-from ghrah.agents.service.turn_signal import TurnSignal
-from ghrah.communication.records import BranchTarget
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
+from legacy.agents.service.turn_signal import TurnSignal
+from legacy.communication.records import BranchTarget
+from legacy.communication.submission import Submission
+from legacy.core import open_core
 
 DIALOGUE = ToolRef("ghrah.core", "0.1.0", "conversation")
 SKILL = ToolRef("ghrah.ability-builder", "0.1.1", "ability-package-development-guide")

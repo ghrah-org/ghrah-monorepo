@@ -3,18 +3,31 @@
 from dataclasses import is_dataclass
 from importlib.util import find_spec
 
-from ghrah.agents.entity.creation_policy import CreationPolicy
-from ghrah.agents.entity.directory import AgentRecord, AgentRun, AgentTemplate
-from ghrah.agents.entity.execution import ActiveCall, TurnExecution
-from ghrah.agents.entity.model_usage import MeteredReply, TokenUsage
-from ghrah.agents.entity.tool_invocation import ManagedInvocation
-from ghrah.agents.entity.turn_state import ToolCall, ToolResult
-from ghrah.agents.service.directory import AgentDirectory
-from ghrah.agents.service.errors import TurnStoppedError
-from ghrah.agents.service.model_usage import ModelUsage
-from ghrah.agents.service.ports import ToolModel
-from ghrah.agents.service.tool_service import TurnToolService
-from ghrah.agents.service.turn_service import TurnExecutor
+from legacy.agents.entity.creation_policy import CreationPolicy
+from legacy.agents.entity.directory import (
+    AgentRecord,
+    AgentRun,
+    AgentTemplate,
+)
+from legacy.agents.entity.execution import (
+    ActiveCall,
+    TurnExecution,
+)
+from legacy.agents.entity.model_usage import (
+    MeteredReply,
+    TokenUsage,
+)
+from legacy.agents.entity.tool_invocation import ManagedInvocation
+from legacy.agents.entity.turn_state import (
+    ToolCall,
+    ToolResult,
+)
+from legacy.agents.service.directory import AgentDirectory
+from legacy.agents.service.errors import TurnStoppedError
+from legacy.agents.service.model_usage import ModelUsage
+from legacy.agents.service.ports import ToolModel
+from legacy.agents.service.tool_service import TurnToolService
+from legacy.agents.service.turn_service import TurnExecutor
 
 
 def test_entities_and_services_are_separate_modules() -> None:
@@ -37,21 +50,21 @@ def test_entities_and_services_are_separate_modules() -> None:
 
 
 def test_data_entities_and_services_live_in_their_theme_packages() -> None:
-    assert AgentTemplate.__module__ == "ghrah_core.legacy.agents.entity.directory"
-    assert AgentRecord.__module__ == "ghrah_core.legacy.agents.entity.directory"
-    assert AgentRun.__module__ == "ghrah_core.legacy.agents.entity.directory"
-    assert TurnExecution.__module__ == "ghrah_core.legacy.agents.entity.execution"
-    assert ActiveCall.__module__ == "ghrah_core.legacy.agents.entity.execution"
-    assert TokenUsage.__module__ == "ghrah_core.legacy.agents.entity.model_usage"
-    assert MeteredReply.__module__ == "ghrah_core.legacy.agents.entity.model_usage"
-    assert CreationPolicy.__module__ == "ghrah_core.legacy.agents.entity.creation_policy"
-    assert ManagedInvocation.__module__ == "ghrah_core.legacy.agents.entity.tool_invocation"
-    assert AgentDirectory.__module__ == "ghrah_core.legacy.agents.service.directory"
-    assert ModelUsage.__module__ == "ghrah_core.legacy.agents.service.model_usage"
-    assert TurnExecutor.__module__ == "ghrah_core.legacy.agents.service.turn_service"
-    assert TurnToolService.__module__ == "ghrah_core.legacy.agents.service.tool_service"
-    assert ToolModel.__module__ == "ghrah_core.legacy.agents.service.ports"
-    assert TurnStoppedError.__module__ == "ghrah_core.legacy.agents.service.errors"
+    assert AgentTemplate.__module__ == "legacy.agents.entity.directory"
+    assert AgentRecord.__module__ == "legacy.agents.entity.directory"
+    assert AgentRun.__module__ == "legacy.agents.entity.directory"
+    assert TurnExecution.__module__ == "legacy.agents.entity.execution"
+    assert ActiveCall.__module__ == "legacy.agents.entity.execution"
+    assert TokenUsage.__module__ == "legacy.agents.entity.model_usage"
+    assert MeteredReply.__module__ == "legacy.agents.entity.model_usage"
+    assert CreationPolicy.__module__ == "legacy.agents.entity.creation_policy"
+    assert ManagedInvocation.__module__ == "legacy.agents.entity.tool_invocation"
+    assert AgentDirectory.__module__ == "legacy.agents.service.directory"
+    assert ModelUsage.__module__ == "legacy.agents.service.model_usage"
+    assert TurnExecutor.__module__ == "legacy.agents.service.turn_service"
+    assert TurnToolService.__module__ == "legacy.agents.service.tool_service"
+    assert ToolModel.__module__ == "legacy.agents.service.ports"
+    assert TurnStoppedError.__module__ == "legacy.agents.service.errors"
 
 
 def test_old_flat_modules_are_gone() -> None:
@@ -63,5 +76,5 @@ def test_old_flat_modules_are_gone() -> None:
         "turn_state",
         "turn_execution",
     ):
-        assert find_spec(f"ghrah_core.legacy.agents.{name}") is None
-    assert find_spec("ghrah_core.legacy.agents.service.creation_policy") is None
+        assert find_spec(f"legacy.agents.{name}") is None
+    assert find_spec("legacy.agents.service.creation_policy") is None

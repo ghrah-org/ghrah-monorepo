@@ -33,9 +33,9 @@ WORKSPACE = Path(__file__).resolve().parents[2]
 async def test_core_ability_distribution_starts_without_observer_or_subject(
     tmp_path, service, component, disabled
 ):
-    from ghrah.agents.entity.directory import AgentTemplate
-    from ghrah.communication.submission import Submission
-    from ghrah.core import open_core
+    from legacy.agents.entity.directory import AgentTemplate
+    from legacy.communication.submission import Submission
+    from legacy.core import open_core
 
     database = tmp_path / "core.sqlite3"
     with open_core(database, templates=(AgentTemplate("worker"),)) as core:

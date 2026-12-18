@@ -3,14 +3,20 @@
 from dataclasses import asdict
 from hashlib import sha256
 
-from ghrah.ability.records import ToolRef
-from ghrah.agents.entity.managed_effects import ManagedCallAddress
-from ghrah.errors import CoreError
-from ghrah_core.executor_registry import ACTION, EXECUTE, PLAN, fields, tool_ref
+from executor_registry import (
+    ACTION,
+    EXECUTE,
+    PLAN,
+    fields,
+    tool_ref,
+)
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import Subject
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault, ProviderResult
+from legacy.ability.records import ToolRef
+from legacy.agents.entity.managed_effects import ManagedCallAddress
+from legacy.errors import CoreError
 
 from .agent_access import ProjectAgentAccess
 from .storage import SubjectError

@@ -5,9 +5,28 @@ from collections.abc import Iterator
 from importlib.util import find_spec
 from pathlib import Path
 
-PACKAGE = Path(__file__).resolve().parents[1] / "src" / "ghrah_core"
+PACKAGE = Path(__file__).resolve().parents[1] / "src"
 LAYERS = ("entity", "ports", "routing", "service", "adapters", "bootstrap")
 LEGACY_LAYER = "legacy"
+TOP_LEVEL_PACKAGES = frozenset(
+    {
+        *LAYERS,
+        LEGACY_LAYER,
+        "ability_management",
+        "ability_packages",
+        "project_runtime",
+    }
+)
+TOP_LEVEL_MODULES = frozenset(
+    {
+        "agent_management",
+        "executor_registry",
+        "message_management",
+        "model",
+        "runtime",
+    }
+)
+INTERNAL_TOP_LEVEL = TOP_LEVEL_PACKAGES | TOP_LEVEL_MODULES
 ALLOWED_INTERNAL_LAYERS = {
     "entity": frozenset({"entity"}),
     "ports": frozenset({"ports", "entity"}),
@@ -19,21 +38,21 @@ ALLOWED_INTERNAL_LAYERS = {
 
 def _module_name(path: Path) -> str:
     """把包内文件路径转换为点分模块名。"""
-    parts = list(path.relative_to(PACKAGE.parent).with_suffix("").parts)
+    parts = list(path.relative_to(PACKAGE).with_suffix("").parts)
     if parts[-1] == "__init__":
         parts.pop()
     return ".".join(parts)
 
 
 def _internal_imports(path: Path) -> Iterator[str]:
-    """产出文件中指向 ghrah_core 的导入目标。"""
+    """产出文件中指向 Core 内部模块的导入目标。"""
     module = _module_name(path)
     tree = ast.parse(path.read_text(encoding="utf-8"))
     package_parts = module.split(".") if path.name == "__init__.py" else module.split(".")[:-1]
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name.startswith("ghrah_core."):
+                if alias.name.split(".")[0] in INTERNAL_TOP_LEVEL:
                     yield alias.name
         elif isinstance(node, ast.ImportFrom):
             if node.level:
@@ -44,11 +63,16 @@ def _internal_imports(path: Path) -> Iterator[str]:
                 target = ".".join(base)
             else:
                 target = node.module or ""
-            if target == "ghrah_core" or target.startswith("ghrah_core."):
+            if target.split(".")[0] in INTERNAL_TOP_LEVEL:
                 yield target
                 for alias in node.names:
                     if alias.name != "*":
                         yield f"{target}.{alias.name}"
+
+
+def _is_module(target: str, module: str) -> bool:
+    """判断导入目标是否指向指定模块或其子模块。"""
+    return target == module or target.startswith(f"{module}.")
 
 
 def test_new_layers_only_import_inward() -> None:
@@ -59,8 +83,7 @@ def test_new_layers_only_import_inward() -> None:
             continue
         for path in sorted((PACKAGE / layer).rglob("*.py")):
             for target in _internal_imports(path):
-                parts = target.split(".")
-                imported_layer = parts[1] if len(parts) > 1 else ""
+                imported_layer = target.split(".")[0]
                 if imported_layer == LEGACY_LAYER:
                     # 旧域尚未迁入分层；过渡期等价于原先 import ghrah.* 的外部依赖。
                     continue
@@ -72,33 +95,33 @@ def test_new_layers_only_import_inward() -> None:
 
 def test_bootstrap_imports_are_explicitly_contained() -> None:
     """只有 bootstrap 可以同时接触外部 SDK、旧服务和路由装配。"""
+    forbidden_modules = (
+        "project_runtime.core_management",
+        "runtime",
+        "model",
+        "project_runtime.model_inputs",
+        "message_management",
+    )
     for path in sorted((PACKAGE / "bootstrap").glob("*.py")):
         targets = set(_internal_imports(path))
-        assert not any(
-            target.startswith("ghrah_core.project_runtime.core_management") for target in targets
-        )
-        assert not any(target.startswith("ghrah_core.runtime.") for target in targets)
-        assert not any(target.startswith("ghrah_core.model.") for target in targets)
-        assert not any(
-            target.startswith("ghrah_core.project_runtime.model_inputs") for target in targets
-        )
-        assert not any(target.startswith("ghrah_core.message_management") for target in targets)
+        for module in forbidden_modules:
+            assert not any(_is_module(target, module) for target in targets), (path, module)
     entry = PACKAGE / "project_runtime" / "core_management.py"
     assert entry.read_text(encoding="utf-8").count("\n") < 20
-    assert "ghrah_core.bootstrap.application" in entry.read_text(encoding="utf-8")
+    assert "bootstrap.application" in entry.read_text(encoding="utf-8")
 
 
 def test_old_dispatch_module_is_removed() -> None:
-    assert find_spec("ghrah_core.project_runtime.core_actions") is None
+    assert find_spec("project_runtime.core_actions") is None
     assert not (PACKAGE / "project_runtime" / "core_actions.py").exists()
 
 
 def test_legacy_model_paths_only_reexport_adapters() -> None:
-    from ghrah_core import model as legacy_model
-    from ghrah_core.adapters.kernel.model_inputs import ProjectModelInputs as NewInputs
-    from ghrah_core.adapters.model import ChatExecution as NewExecution
-    from ghrah_core.adapters.model import ChatModel as NewModel
-    from ghrah_core.project_runtime import model_inputs as legacy_inputs
+    import model as legacy_model
+    from adapters.kernel.model_inputs import ProjectModelInputs as NewInputs
+    from adapters.model import ChatExecution as NewExecution
+    from adapters.model import ChatModel as NewModel
+    from project_runtime import model_inputs as legacy_inputs
 
     assert legacy_model.ChatModel is NewModel
     assert legacy_model.ChatExecution is NewExecution
@@ -106,7 +129,7 @@ def test_legacy_model_paths_only_reexport_adapters() -> None:
 
 
 def test_legacy_message_provider_only_reexports_bootstrap_adapter() -> None:
-    from ghrah_core.bootstrap.message_provider import MessageProvider as NewProvider
-    from ghrah_core.message_management import MessageProvider as LegacyProvider
+    from bootstrap.message_provider import MessageProvider as NewProvider
+    from message_management import MessageProvider as LegacyProvider
 
     assert LegacyProvider is NewProvider

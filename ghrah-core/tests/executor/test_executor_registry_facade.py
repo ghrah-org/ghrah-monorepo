@@ -3,10 +3,13 @@
 from types import SimpleNamespace
 
 import pytest
-from ghrah.ability.component_tools import ExecutorInstance as NativeInstance
-from ghrah.ability.records import ToolRef
-from ghrah.errors import CoreError
-from ghrah_core.executor_registry import ExecutorRegistry, tool_ref
+from executor_registry import (
+    ExecutorRegistry,
+    tool_ref,
+)
+from legacy.ability.component_tools import ExecutorInstance as NativeInstance
+from legacy.ability.records import ToolRef
+from legacy.errors import CoreError
 
 PRINCIPAL = '["ghrah","shell"]'
 

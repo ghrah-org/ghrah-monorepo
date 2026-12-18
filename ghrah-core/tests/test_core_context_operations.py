@@ -1,14 +1,14 @@
 import pytest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.agents.entity.directory import AgentTemplate
-from ghrah.communication.records import BranchTarget
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
-from ghrah_core.project_runtime.contracts import SUBJECT_PRINCIPAL
-from ghrah_core.project_runtime.project_agents import ProjectAgents
-from ghrah_core.project_runtime.room_messages import RoomMessages
+from legacy.ability.builtin.core_tools import core_tools
+from legacy.ability.package.library import AbilityLibrary
+from legacy.agents.entity.directory import AgentTemplate
+from legacy.communication.records import BranchTarget
+from legacy.communication.submission import Submission
+from legacy.core import open_core
+from legacy.errors import CoreError
+from project_runtime.contracts import SUBJECT_PRINCIPAL
+from project_runtime.project_agents import ProjectAgents
+from project_runtime.room_messages import RoomMessages
 
 
 def _send(core, run, branch_id, request_id, text):

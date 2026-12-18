@@ -1,11 +1,11 @@
-from ghrah.agents.entity.directory import AgentTemplate
-from ghrah.agents.entity.model_usage import (
+from legacy.agents.entity.directory import AgentTemplate
+from legacy.agents.entity.model_usage import (
     MeteredReply,
     TokenUsage,
 )
-from ghrah.agents.service import model_usage
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
+from legacy.agents.service import model_usage
+from legacy.communication.submission import Submission
+from legacy.core import open_core
 
 
 def test_usage_deduplicates_calls_and_survives_interruption_and_reopen(tmp_path, monkeypatch):
