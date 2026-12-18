@@ -125,7 +125,7 @@ mcp: {server: loopback}
     const { project_id } = await json("subject/project/project-create", { request_id: "mcp-test", name: "MCP 项目" });
     const { template_id } = await json("subject/agent-templates/create", {
       request_id: "mcp-template",
-      config: { namespace: "test", name: "mcp", title: "MCP 模板", system_prompt: "", abilities: [] },
+      config: { metadata: { namespace: "test", name: "mcp", title: "MCP 模板" } },
     });
     const { agent_id } = await json("subject/project/project-agent-create", {
       project_id, template_id, template_revision: 1, request_id: "mcp-agent", name: "MCP Agent", abilities: [],

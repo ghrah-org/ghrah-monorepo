@@ -1,4 +1,4 @@
-"""按 Agent 核定授权、绑定工具并在执行前重新检查。"""
+"""按 Agent 的实例成员池核定授权、工具别名并在执行前重新检查。"""
 
 import json
 import sqlite3
@@ -12,6 +12,15 @@ from ghrah.ability.binding_policy import (
     validate_alias,
 )
 from ghrah.ability.catalog import AbilityCatalog, require_member
+from ghrah.ability.member_access import MemberAccessMixin
+from ghrah.ability.member_access import same_member as _same_member
+from ghrah.ability.member_bindings import (
+    bound_member_ref,
+    effective_tools,
+    is_member_bound,
+    materialize_tools,
+    member_label,
+)
 from ghrah.ability.records import (
     BoundTool,
     GrantDecision,
@@ -25,52 +34,25 @@ from ghrah.ability.records import (
 from ghrah.ability.registry import AbilityRegistry
 from ghrah.ability.system_entries import SYSTEM_ENTRIES, generic_target, is_system_binding
 from ghrah.agents.directory import AgentRun, require_agent, require_run
+from ghrah.agents.instance_store import read_instance_members, write_instance_members
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.retirement import require_live_agent
 from ghrah.agents.termination import TurnCompletion
 from ghrah.agents.tool_approval import ExecutionPlan
 from ghrah.errors import CoreError
-from ghrah.persistence.database import transaction
+from ghrah.persistence.database import transaction, write_scope
 from ghrah.validation import identifier
 
-VISIBLE_TOOLS = """
-SELECT b.binding_id, b.name, b.package, b.version, b.member, m.description, m.parameters
-FROM tool_bindings b JOIN allowed_tool_grants g USING (agent_id, package, version, member)
-JOIN ability_members m USING (package, version, member)
-WHERE b.agent_id = ?
-"""
 
-
-def _bound_tool(row: sqlite3.Row) -> BoundTool:
-    ref = ToolRef(row["package"], row["version"], row["member"])
-    return BoundTool(
-        row["binding_id"],
-        row["name"],
-        ref,
-        ToolSpec(ref.member, row["description"], json.loads(row["parameters"])),
-    )
-
-
-def _remove_denied_bindings(db: sqlite3.Connection, agent_id: str) -> None:
-    db.execute(
-        """
-        DELETE FROM tool_bindings AS b WHERE b.agent_id = ? AND NOT EXISTS (
-            SELECT 1 FROM allowed_tool_grants g WHERE (g.agent_id, g.package, g.version, g.member)
-                = (b.agent_id, b.package, b.version, b.member)
-        )
-    """,
-        (agent_id,),
-    )
-
-
-class AbilityAccess:
-    """宿主写入授权，Agent 实例只能调用当下仍有效的绑定。"""
+class AbilityAccess(MemberAccessMixin):
+    """宿主只写实例成员池，Agent 的授权和工具名均从该池实时派生。"""
 
     def __init__(self, db: sqlite3.Connection, handlers: Mapping[ToolRef, ToolHandler]) -> None:
         self._db = db
         self._handlers = dict(handlers)
         self._package_handlers: dict[ToolRef, ToolHandler] = {}
         self._skills: set[ToolRef] = set()
+        self._skill_documents: dict[ToolRef, str] = {}
         self._skill_scripts: dict[ToolRef, tuple[str, ...]] = {}
         self._conversations: frozenset[ToolRef] = frozenset()
         self._managed_declarations: frozenset[ToolRef] = frozenset()
@@ -91,11 +73,13 @@ class AbilityAccess:
         managed_effects: Iterable[ToolRef] = (),
         managed_declarations: Iterable[ToolRef] = (),
         skill_scripts: Mapping[ToolRef, tuple[str, ...]] | None = None,
+        skill_documents: Mapping[ToolRef, str] | None = None,
         transactional_actions: Iterable[ToolRef] = (),
     ) -> None:
-        """替换能力声明、执行器及已捕获技能。"""
+        """替换能力声明、执行器、已捕获技能及其正文。"""
         self._package_handlers = dict(handlers)
         self._skills = set(skills)
+        self._skill_documents = dict(skill_documents or {})
         self._skill_scripts = dict(skill_scripts or {})
         self._conversations = frozenset(conversations)
         self._readonly = frozenset(readonly) & handlers.keys()
@@ -137,62 +121,67 @@ class AbilityAccess:
         return self._package_handlers.get(ref) or self._handlers.get(ref)
 
     def explain(self, agent_id: str, ref: ToolRef) -> GrantDecision:
-        """说明一个工具成员对该 Agent 的有效权限及来源。"""
+        """说明一个精确成员对 Agent 的有效权限，绑定即授权。"""
         require_agent(self._db, agent_id)
-        require_member(self._db, ref)
-        row = self._db.execute(
-            """
-            SELECT source, allowed FROM ability_grants
-            WHERE (agent_id, package, version, member) = (?, ?, ?, ?)
-            ORDER BY source = 'admin' DESC LIMIT 1
-        """,
-            (agent_id, ref.package, ref.version, ref.member),
-        ).fetchone()
-        if row is None:
+        entries = [entry for entry in self._raw_members(agent_id) if _same_member(entry, ref)]
+        if not entries:
+            require_member(self._db, ref)
             return GrantDecision(False, None)
-        return GrantDecision(bool(row["allowed"]), row["source"])
-
-    def grant(self, agent_id: str, ref: ToolRef) -> bool:
-        """为该 Agent 持久化管理员授权。"""
-        return self._admin_decision(agent_id, ref, True)
-
-    def revoke(self, agent_id: str, ref: ToolRef) -> bool:
-        """记录管理员撤销，并移除对此成员不再有效的绑定。"""
-        return self._admin_decision(agent_id, ref, False)
+        axes = [entry.get("axes") or {} for entry in entries]
+        if any(axis.get("bind") is True for axis in axes):
+            source = (
+                "admin" if any(axis.get("grant_source") == "admin" for axis in axes) else "template"
+            )
+            return GrantDecision(True, source)
+        if any(
+            axis.get("grant_source") == "admin" and axis.get("admin_denied") is True
+            for axis in axes
+        ):
+            return GrantDecision(False, "admin")
+        return GrantDecision(False, None)
 
     def _admin_decision(self, agent_id: str, ref: ToolRef, allowed: bool) -> bool:
         with transaction(self._db) as db:
             require_agent(db, agent_id)
             require_live_agent(db, agent_id)
             require_member(db, ref)
-            changed = (
-                db.execute(
-                    """
-                INSERT INTO ability_grants (agent_id, package, version, member, source, allowed)
-                VALUES (?, ?, ?, ?, 'admin', ?)
-                ON CONFLICT(agent_id, package, version, member, source)
-                DO UPDATE SET allowed = excluded.allowed WHERE allowed <> excluded.allowed
-            """,
-                    (agent_id, ref.package, ref.version, ref.member, allowed),
-                ).rowcount
-                == 1
-            )
-            if not allowed:
-                _remove_denied_bindings(db, agent_id)
+            members = read_instance_members(db, agent_id) or []
+            entry = next((item for item in members if _same_member(item, ref)), None)
+            if entry is None:
+                if not allowed:
+                    return False
+                entry = self._new_entry(ref, src="admin")
+                members.append(entry)
+            axes = entry.setdefault("axes", {})
+            changed = False
+            if allowed:
+                changed = axes.get("bind") is not True or axes.get("grant_source") != "admin"
+                axes.update(visible=True, bind=True, grant_source="admin")
+                axes.pop("admin_denied", None)
+            else:
+                changed = axes.get("bind") is True or axes.get("admin_denied") is not True
+                axes.update(bind=False, grant_source="admin", admin_denied=True)
+                axes.pop("tools", None)
+            if changed:
+                write_instance_members(db, agent_id, members)
             return changed
 
+    def grant(self, agent_id: str, ref: ToolRef) -> bool:
+        """把成员加入绑定并登记为管理员授权。"""
+        return self._admin_decision(agent_id, ref, True)
+
+    def revoke(self, agent_id: str, ref: ToolRef) -> bool:
+        """撤销绑定并移除该成员的工具别名。"""
+        return self._admin_decision(agent_id, ref, False)
+
     def bindings(self, agent_id: str, ref: ToolRef) -> tuple[str, ...]:
-        """列出该 Agent 为能力成员持久绑定的工具名。"""
+        """列出该成员当前有效的工具名。"""
         require_agent(self._db, agent_id)
-        require_member(self._db, ref)
-        rows = self._db.execute(
-            """
-            SELECT name FROM tool_bindings
-            WHERE (agent_id, package, version, member) = (?, ?, ?, ?) ORDER BY name
-            """,
-            (agent_id, ref.package, ref.version, ref.member),
-        )
-        return tuple(row["name"] for row in rows)
+        entries = self._bound_entries(agent_id)
+        for entry in entries:
+            if bound_member_ref(entry) == ref:
+                return tuple(sorted(effective_tools(entry)))
+        return ()
 
     def executable(self, ref: ToolRef) -> bool:
         """报告旧运行入口是否为该成员装配执行器。"""
@@ -215,45 +204,75 @@ class AbilityAccess:
         return ref in self._conversations
 
     def allows_conversation(self, run: AgentRun) -> bool:
-        """核对本次运行是否获授纯文本回复能力。"""
+        """核对本次运行是否绑定纯文本回复能力并已装配实现。"""
         require_run(self._db, run)
-        return any(self.explain(run.agent_id, ref).allowed for ref in self._conversations)
+        entries = self._bound_entries(run.agent_id)
+        self._validate_bound_entries(entries)
+        return any(bound_member_ref(entry) in self._conversations for entry in entries)
 
     def granted_members(self, agent_id: str) -> tuple[ToolRef, ...]:
-        """列出 Agent 当前获授的精确成员引用。"""
+        """从绑定成员实时生成精确引用，缺失实现时显式失败。"""
         require_agent(self._db, agent_id)
-        rows = self._db.execute(
-            "SELECT package, version, member FROM allowed_tool_grants WHERE agent_id = ? "
-            "ORDER BY package, version, member",
-            (agent_id,),
-        )
-        return tuple(ToolRef(*row) for row in rows)
+        return self._validate_bound_entries(self._bound_entries(agent_id))
 
     def apply_template_grants(self, agent_id: str, refs: Iterable[ToolRef]) -> None:
-        """替换宿主核定的模板授予集合，保留管理员的显式决策。"""
+        """同步规则来源绑定并保留管理员显式授予或撤销。"""
         desired = set(refs)
         with transaction(self._db) as db:
             require_agent(db, agent_id)
             require_live_agent(db, agent_id)
             for ref in desired:
                 require_member(db, ref)
-            db.execute(
-                "DELETE FROM ability_grants WHERE agent_id = ? AND source = 'template'",
-                (agent_id,),
-            )
-            db.executemany(
-                """
-                INSERT INTO ability_grants (agent_id, package, version, member, source, allowed)
-                VALUES (?, ?, ?, ?, 'template', 1)
-            """,
-                ((agent_id, ref.package, ref.version, ref.member) for ref in desired),
-            )
-            _remove_denied_bindings(db, agent_id)
+            members = read_instance_members(db, agent_id) or []
+            changed = False
+            for entry in members:
+                axes = entry.setdefault("axes", {})
+                if axes.get("grant_source") == "admin":
+                    continue
+                was = axes.get("bind") is True
+                if was:
+                    ref = bound_member_ref(entry)
+                    keep = ref in desired
+                else:
+                    keep = False
+                if was and not keep:
+                    axes["bind"] = False
+                    axes.pop("tools", None)
+                    changed = True
+            for ref in desired:
+                entry = next((item for item in members if _same_member(item, ref)), None)
+                if entry is None:
+                    entry = self._new_entry(ref, src="template")
+                    members.append(entry)
+                    changed = True
+                axes = entry.setdefault("axes", {})
+                if axes.get("grant_source") == "admin":
+                    continue
+                if axes.get("bind") is not True:
+                    axes["bind"] = True
+                    axes.pop("tools", None)
+                    changed = True
+                if axes.get("visible") is not True:
+                    axes["visible"] = True
+                    changed = True
+            if changed:
+                write_instance_members(db, agent_id, members)
 
     def bind(self, agent_id: str, name: str, ref: ToolRef) -> BoundTool:
-        """为一个已获授权的工具成员配置模型可用的名字。"""
+        """为一个已绑定工具成员配置模型可用的名字。"""
         with transaction(self._db):
             return self.bind_in_transaction(agent_id, name, ref)
+
+    def _tool_from_entry(self, agent_id: str, entry: dict, alias: str, meta: dict) -> BoundTool:
+        ref = bound_member_ref(entry)
+        definition = self.catalog.tool_spec(ref)
+        if definition is None:
+            raise CoreError(
+                "BOUND_MEMBER_MISSING",
+                f"绑定的能力成员缺失：{member_label(entry)}（能力定义不存在）",
+            )
+        spec = ToolSpec(ref.member, definition.description, definition.parameters)
+        return BoundTool(str(meta["id"]), alias, ref, spec)
 
     def bind_in_transaction(
         self,
@@ -264,33 +283,37 @@ class AbilityAccess:
         managed: bool = False,
         agent_default: bool = True,
     ) -> BoundTool:
-        """在调用方事务中创建或复用同一成员的持久名字。"""
+        """在调用方事务中为绑定成员新增/复用别名，不写独立绑定表。"""
         db = self._db
         if not db.in_transaction:
             raise RuntimeError("工具绑定须在写事务内提交")
         identifier(name, "工具绑定名")
         if self.conversation_available(ref):
             raise CoreError("TOOL_UNAVAILABLE", "纯文本对话能力没有工具入口")
-        require_live_agent(db, agent_id)
-        if not self.explain(agent_id, ref).allowed:
-            raise CoreError("ABILITY_DENIED", "Agent 尚未获授该能力成员")
-        component = self.registry.version(ref.package, ref.version)
+        component = self.component_tools.version(ref.package, ref.version)
         if self.skill_available(ref) or (
             component and component.definition and ref.member in component.definition.skills
         ):
             raise CoreError("TOOL_UNAVAILABLE", "Skill 没有工具入口")
-        existing = db.execute(VISIBLE_TOOLS + " AND b.name = ?", (agent_id, name)).fetchone()
-        if existing is not None:
-            bound = _bound_tool(existing)
-            if bound.ref != ref:
-                raise name_conflict(name, ref, bound.ref)
-            if agent_default:
-                db.execute(
-                    "UPDATE tool_bindings SET agent_default = 1 "
-                    "WHERE binding_id = ? AND agent_default = 0",
-                    (bound.binding_id,),
-                )
-            return bound
+        require_live_agent(db, agent_id)
+        members = self._raw_members(agent_id)
+        entries = [item for item in members if is_member_bound(item)]
+        entry = next((item for item in entries if bound_member_ref(item) == ref), None)
+        if entry is None:
+            raise CoreError("ABILITY_DENIED", "Agent 尚未获授该能力成员")
+        existing = [
+            (item, alias, meta) for item in entries for alias, meta in effective_tools(item).items()
+        ]
+        for other, alias, meta in existing:
+            if alias == name:
+                bound = self._tool_from_entry(agent_id, other, alias, meta)
+                if bound.ref != ref:
+                    raise name_conflict(name, ref, bound.ref)
+                if agent_default and not meta.get("default"):
+                    tools = materialize_tools(other)
+                    tools[alias]["default"] = True
+                    write_instance_members(db, agent_id, members)
+                return bound
         if managed and not self.managed_declarable(ref):
             raise CoreError("TOOL_UNAVAILABLE", "默认绑定需要受管工具声明")
         if (
@@ -300,17 +323,30 @@ class AbilityAccess:
             or any(entry == ref or entry.member == name for entry in SYSTEM_ENTRIES)
         ):
             validate_alias(name, ref, turn_completion=self.registry.permits_turn_completion(ref))
-        db.execute(
-            """
-            INSERT INTO tool_bindings
-                (binding_id, agent_id, name, package, version, member, agent_default)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (uuid4().hex, agent_id, name, ref.package, ref.version, ref.member, agent_default),
-        )
-        return _bound_tool(
-            db.execute(VISIBLE_TOOLS + " AND b.name = ?", (agent_id, name)).fetchone()
-        )
+        tools = materialize_tools(entry)
+        tools[name] = {"id": uuid4().hex, "default": agent_default}
+        write_instance_members(db, agent_id, members)
+        return self._tool_from_entry(agent_id, entry, name, tools[name])
+
+    def instance_member_snapshot(self, agent_id: str) -> list[dict]:
+        """读取该实例当前保存的完整成员池。"""
+        require_agent(self._db, agent_id)
+        return self._raw_members(agent_id)
+
+    def replace_instance_members(
+        self, agent_id: str, members: list[dict], bound_refs: Iterable[ToolRef]
+    ) -> bool:
+        """整体替换成员池及绑定状态；别名与工具只由该池派生。"""
+        with transaction(self._db) as db:
+            require_agent(db, agent_id)
+            require_live_agent(db, agent_id)
+            for ref in bound_refs:
+                require_member(db, ref)
+            before = read_instance_members(db, agent_id) or []
+            if before == members:
+                return False
+            write_instance_members(db, agent_id, members)
+            return True
 
     def binding_snapshot(self, agent_id: str) -> dict:
         """读取 Agent 默认工具及用于批量更新的版本。"""
@@ -319,7 +355,7 @@ class AbilityAccess:
     def replace_bindings(
         self, agent_id: str, expected_version: str, bindings: tuple[tuple[str, ToolRef], ...]
     ) -> tuple[dict, bool]:
-        """按预期版本原子替换默认工具，保留未改变的绑定标识。"""
+        """按预期版本原子替换默认工具名，保留未变化的绑定标识。"""
         with transaction(self._db):
             require_live_agent(self._db, agent_id)
             current = self.authorized_tools(agent_id, defaults_only=True)
@@ -340,58 +376,87 @@ class AbilityAccess:
             return after, after != before
 
     def unbind(self, agent_id: str, name: str) -> bool:
-        """移除一个模型工具名，保留底层授权。"""
-        require_agent(self._db, agent_id)
-        return (
-            self._db.execute(
-                "DELETE FROM tool_bindings WHERE agent_id = ? AND name = ?", (agent_id, name)
-            ).rowcount
-            == 1
-        )
+        """移除指定别名，保留成员授权。"""
+        with write_scope(self._db) as db:
+            require_agent(db, agent_id)
+            require_live_agent(db, agent_id)
+            members = self._raw_members(agent_id)
+            for entry in members:
+                if is_member_bound(entry) and name in effective_tools(entry):
+                    materialize_tools(entry).pop(name)
+                    write_instance_members(db, agent_id, members)
+                    return True
+            return False
 
     def authorized_tools(
-        self, agent_id: str, *, defaults_only: bool = False
+        self, agent_id: str, *, defaults_only: bool = False, local_only: bool = False
     ) -> tuple[BoundTool, ...]:
-        """读取 Agent 当前获授的持久工具绑定及定义。"""
+        """读取已绑定的工具，进程内调用仅检查本地宿主的实现。"""
         require_agent(self._db, agent_id)
-        query = VISIBLE_TOOLS + (" AND b.agent_default = 1" if defaults_only else "")
-        return tuple(map(_bound_tool, self._db.execute(query + " ORDER BY b.name", (agent_id,))))
+        entries = self._bound_entries(agent_id)
+        self._validate_bound_entries(entries)
+        tools: list[BoundTool] = []
+        for entry in entries:
+            ref = bound_member_ref(entry)
+            if not effective_tools(entry):
+                continue
+            # 独立组件由受管宿主执行，离线不应阻断进程内 SDK 的其他工具。
+            if local_only and self.registry.version(ref.package, ref.version) is not None:
+                continue
+            if local_only and (problem := self.member_problem(ref)) is not None:
+                raise CoreError(
+                    "BOUND_MEMBER_MISSING",
+                    f"绑定的能力成员缺失：{member_label(entry)}（{problem}）",
+                )
+            for alias, meta in effective_tools(entry).items():
+                if defaults_only and meta.get("default") is not True:
+                    continue
+                tools.append(self._tool_from_entry(agent_id, entry, alias, meta))
+        return tuple(sorted(tools, key=lambda item: item.name))
 
     def clear_default(self, agent_id: str, name: str, ref: ToolRef) -> bool:
-        """移除继承用的默认选择，保留显式分支持有的绑定身份。"""
+        """撤销默认声明，保留分支已选的绑定身份。"""
         if not self._db.in_transaction:
             raise RuntimeError("默认工具变更须在写事务内提交")
-        return (
-            self._db.execute(
-                """UPDATE tool_bindings SET agent_default = 0
-                   WHERE (agent_id, name, package, version, member) = (?, ?, ?, ?, ?)
-                     AND agent_default = 1""",
-                (agent_id, name, ref.package, ref.version, ref.member),
-            ).rowcount
-            == 1
-        )
+        members = self._raw_members(agent_id)
+        entries = [entry for entry in members if is_member_bound(entry)]
+        entry = next((item for item in entries if bound_member_ref(item) == ref), None)
+        if entry is None:
+            return False
+        meta = materialize_tools(entry).get(name)
+        if not meta or not meta.get("default"):
+            return False
+        meta["default"] = False
+        write_instance_members(self._db, agent_id, members)
+        return True
 
     def binding_current(self, agent_id: str, tool: BoundTool, *, managed: bool) -> bool:
-        """核对冻结声明仍对应当前授权及原绑定身份。"""
+        """核对冻结声明仍对应实例当前绑定与别名身份。"""
+        try:
+            require_agent(self._db, agent_id)
+            entries = self._bound_entries(agent_id)
+            self._validate_bound_entries(entries)
+        except CoreError:
+            return False
         if managed and not self.managed_declarable(tool.ref):
             return False
         if managed and is_system_binding(tool):
             return self.explain(agent_id, tool.ref).allowed
-        row = self._db.execute(
-            VISIBLE_TOOLS + " AND b.binding_id = ?", (agent_id, tool.binding_id)
-        ).fetchone()
-        return row is not None and (row["name"], row["package"], row["version"], row["member"]) == (
-            tool.name,
-            tool.ref.package,
-            tool.ref.version,
-            tool.ref.member,
-        )
+        for entry in entries:
+            ref = bound_member_ref(entry)
+            if ref != tool.ref:
+                continue
+            meta = effective_tools(entry).get(tool.name)
+            return meta is not None and meta.get("id") == tool.binding_id
+        return False
 
     def tools(self, run: AgentRun) -> tuple[BoundTool, ...]:
-        """投影本次运行已获授权且宿主可以执行的工具。"""
+        """投影本次运行已绑定且宿主可执行的工具。"""
         require_run(self._db, run)
         return tuple(
-            tool for tool in self.authorized_tools(run.agent_id) if self.executable(tool.ref)
+            tool
+            for tool in self.authorized_tools(run.agent_id, local_only=True)
+            if self.executable(tool.ref)
         )
 
     async def execute(
@@ -478,10 +543,18 @@ class AbilityAccess:
     async def execute_granted(
         self, run: AgentRun, ref: ToolRef, arguments: dict[str, JsonValue]
     ) -> ToolOutcome:
-        """直接调用已获授成员，适用于模型发现后的一次性调用。"""
+        """直接调用当前绑定的精确成员，适用于模型发现后的一次性调用。"""
         require_run(self._db, run)
         if not self.explain(run.agent_id, ref).allowed:
             raise CoreError("ABILITY_DENIED", "能力成员授权已失效")
+        for entry in self._bound_entries(run.agent_id):
+            if bound_member_ref(entry) == ref:
+                problem = self.member_problem(ref)
+                if problem is not None:
+                    raise CoreError(
+                        "BOUND_MEMBER_MISSING",
+                        f"绑定的能力成员缺失：{member_label(entry)}（{problem}）",
+                    )
         return await self._invoke(run, ref, arguments)
 
     async def _invoke(

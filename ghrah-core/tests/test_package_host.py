@@ -105,7 +105,7 @@ async def test_package_routes_original_model_call(tmp_path, forwarded):
         assert not access.trusted_managed(LOCAL)
         with pytest.raises(CoreError) as exc:
             await access.execute_granted(run, LOCAL, args)
-        assert exc.value.code == "TOOL_UNAVAILABLE"
+        assert exc.value.code == "BOUND_MEMBER_MISSING"
         assert "包内技能正文" in library.skill(agent, SKILL)["content"]
         assert not access.registry.declares(SKILL)
 

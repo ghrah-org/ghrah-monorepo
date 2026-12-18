@@ -208,13 +208,13 @@ reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
 subject = "subject"
 resource = "core-abilities"
 actions = [
-    "catalog_list", "agent_create", "agent_get", "agent_configure",
+    "catalog_list", "catalog_groups", "agent_create", "agent_get", "agent_configure",
     "agent_retire", "project_agent_branch_default", "room_message_append", "room_transcript_read",
     "room_history_archive", "room_branch_check", "room_input_respond", "project_agent_usage",
     "project_agent_branch_directory", "project_agent_chain_branches",
     "project_agent_chain_history", "project_agent_chain_node",
     "project_agent_chain_topology", "project_agent_chain_turn", "project_agent_ability_list",
-    "project_agent_ability_grant", "project_agent_ability_revoke", "project_agent_ability_bind",
+    "project_agent_ability_grant", "project_agent_ability_revoke", "project_agent_ability_update_members", "project_agent_ability_bind",
     "project_agent_ability_unbind",
     "project_agent_chain_fork",
     "project_agent_branch_configuration", "project_agent_branch_configure", "project_agent_branch_update",
@@ -254,7 +254,7 @@ template = "project-agent-runtime"
 [[access]]
 subject = "observer"
 resource = "subject"
-actions = ["template_archive", "template_create", "template_endpoints", "template_get", "template_list", "template_revisions", "template_update"]
+actions = ["template_archive", "template_create", "template_endpoints", "template_get", "template_list", "template_member_options", "template_members", "template_revisions", "template_update"]
 reason = "沿用既有 Observer 授权，模板动作同时出现在 Project 和 Agent 模板 Scheme"
 
 [integrations.observer.agentconf-client]

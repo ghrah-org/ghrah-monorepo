@@ -1,3 +1,4 @@
+import { templateMember } from "./template-member.ts";
 import { expect, test } from "@playwright/test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -44,15 +45,16 @@ test("按指定模板修订创建 Project Agent，受管启停保持 Workspace �
     const converse = { package: "ghrah.core", version: "0.1.0", member: "conversation", kind: "operation" };
     const end = { ...converse, member: "end_task" };
     const sessionInfo = { ...converse, member: "branch_info" };
-    const config = { title: "示例模板", system_prompt: "历史提示词", abilities: [
-      converse, end, { ...sessionInfo, default_binding: "branch_info" },
-    ] };
     const template = await post("subject/agent-templates/create", {
-      request_id: "base", config: { namespace: "test", name: "assistant", ...config },
+      request_id: "base", config: {
+        metadata: { namespace: "test", name: "assistant", title: "示例模板" },
+        prompt: { system_prompt: "历史提示词" },
+        available_members: [converse, end, sessionInfo].map(templateMember),
+      },
     });
     await post("subject/agent-templates/update", {
       template_id: template.template_id, expected_revision: 1,
-      config: { ...config, system_prompt: "新版提示词" },
+      config: { prompt: { system_prompt: "新版提示词" } },
     });
 
     await page.goto(runtime.url);
@@ -65,7 +67,6 @@ test("按指定模板修订创建 Project Agent，受管启停保持 Workspace �
     await expect(page.getByRole("checkbox", { name: /conversation/ })).toBeChecked();
     await expect(page.getByRole("checkbox", { name: /end_task/ })).toBeChecked();
     await page.getByRole("checkbox", { name: /end_task/ }).uncheck();
-    await page.getByLabel("默认工具名 branch_info").fill("session_details");
     await expect(page.getByLabel("Agent 名称")).toHaveValue("历史实例");
     await page.getByRole("button", { name: "创建 Agent", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "分支系统提示词", exact: true })).toHaveValue("历史提示词");
@@ -82,47 +83,40 @@ test("按指定模板修订创建 Project Agent，受管启停保持 Workspace �
 
     expect((await inspect(converse)).allowed).toBe(true);
     expect((await inspect(end)).allowed).toBe(false);
-    expect((await inspect(sessionInfo)).bindings).toEqual(["session_details"]);
-    const defaults = await post("core/ability/ability-bindings", { agent_id });
-    expect(defaults.bindings.map((item: { name: string }) => item.name)).toEqual(["session_details"]);
+    expect((await inspect(sessionInfo)).allowed).toBe(true);
+    expect((await inspect(sessionInfo)).bindings).toEqual(["branch_info"]);
+    const initialBindings = await post("core/ability/ability-bindings", { agent_id });
+    expect(initialBindings.bindings).toMatchObject([{ name: "branch_info" }]);
     const { kind: _sessionKind, ...sessionRef } = sessionInfo;
     const updated = await post("core/ability/ability-bindings-replace", {
-      agent_id, expected_version: defaults.version, bindings: [{ ref: sessionRef, name: "session_snapshot" }],
+      agent_id, expected_version: initialBindings.version, bindings: [{ ref: sessionRef, name: "session_snapshot" }],
     });
-    expect(updated.version).not.toBe(defaults.version);
+    expect(updated.version).not.toBe(initialBindings.version);
     expect((await inspect(sessionInfo)).bindings).toEqual(["session_snapshot"]);
     const managerAbilities = page.getByRole("region", { name: "Agent 能力管理" });
-    const corePackage = managerAbilities.getByRole("region", { name: "ghrah.core", exact: true });
-    const fsPackage = managerAbilities.getByRole("region", { name: "ghrah.fs", exact: true });
-    await expect(corePackage.getByRole("heading", { name: "conversation", exact: true })).toBeVisible();
-    await managerAbilities.getByRole("button", { name: "加载更多" }).click();
-    await expect(managerAbilities).toHaveAttribute("aria-busy", "false");
-    await expect(fsPackage.getByRole("heading", { name: "list_directory", exact: true })).toBeVisible();
-    await expect(fsPackage).toHaveCount(1);
+    const corePackage = managerAbilities.getByRole("region", { name: /^ghrah[.]core / });
+    await expect(corePackage.locator(".agent-ability-row-name", { hasText: "conversation" })).toBeVisible();
+    await managerAbilities.getByRole("button", { name: "添加成员" }).click();
+    await managerAbilities.getByLabel("添加成员的能力包").selectOption("ghrah.fs");
+    await managerAbilities.getByLabel("添加成员的版本").selectOption("0.1.0");
+    await managerAbilities.getByRole("radio", { name: "ghrah.fs.list_directory" }).check();
+    await managerAbilities.getByRole("button", { name: "添加所选成员" }).click();
+    const fsPackage = managerAbilities.getByRole("region", { name: /^ghrah[.]fs / });
+    await expect(fsPackage.getByRole("switch", { name: /未授权 list_directory/ })).toBeVisible();
     const endMember = corePackage.locator(".agent-ability-members > li").filter({
-      has: page.getByRole("heading", { name: "end_task", exact: true }),
+      has: page.locator(".agent-ability-row-name", { hasText: "end_task" }),
     });
-    async function findEndTask() {
-      await expect(managerAbilities).toHaveAttribute("aria-busy", "false");
-      for (let index = 0; index < 5 && !await endMember.isVisible(); index += 1) {
-        await managerAbilities.getByRole("button", { name: "加载更多" }).click();
-        await expect(managerAbilities).toHaveAttribute("aria-busy", "false");
-      }
-      await expect(endMember).toBeVisible();
-    }
-    await findEndTask();
-    await endMember.getByRole("button", { name: "授予", exact: true }).click();
+    await endMember.getByRole("switch").click();
     await expect.poll(async () => (await inspect(end)).allowed).toBe(true);
-    await findEndTask();
     await endMember.getByLabel("工具名").fill("finish_now");
     await endMember.getByRole("button", { name: "绑定工具", exact: true }).click();
-    await expect.poll(async () => (await inspect(end)).bindings).toEqual(["finish_now"]);
-    await findEndTask();
+    await expect.poll(async () => (await inspect(end)).bindings).toEqual(["end_task", "finish_now"]);
     await endMember.getByRole("button", { name: "解绑 finish_now" }).click();
-    await expect.poll(async () => (await inspect(end)).bindings).toEqual([]);
-    await findEndTask();
-    await endMember.getByRole("button", { name: "撤销授权" }).click();
+    await expect.poll(async () => (await inspect(end)).bindings).toEqual(["end_task"]);
+    await endMember.getByRole("switch").click();
     await expect.poll(async () => (await inspect(end)).allowed).toBe(false);
+    expect((await inspect(end)).bindings).toEqual([]);
+    expect((await inspect(sessionInfo)).bindings).toEqual(["session_snapshot"]);
     const { kind: _, ...endRef } = end;
     const foreignGrant = await request.post(`${runtime.url}/api/subject/project/project-agent-ability-grant`, {
       data: { ...scope, project_id: foreign.project_id, ref: endRef },
@@ -377,7 +371,7 @@ test("Observer 缺少完整授权时，AgentManager 隐藏 ActionChain 并保留
     }
     const { project_id } = await call("project/project-create", { request_id: "project", name: "只读授权项目" });
     const { template_id } = await call("agent-templates/create", {
-      request_id: "template", config: { namespace: "test", name: "agent", abilities: [] },
+      request_id: "template", config: { metadata: { namespace: "test", name: "agent" } },
     });
     const { agent_id } = await call("project/project-agent-create", {
       project_id, request_id: "agent", template_id, template_revision: 1, name: "只读 Agent", abilities: [],

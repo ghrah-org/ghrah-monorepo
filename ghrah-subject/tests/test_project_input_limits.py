@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager, closing
 
 import pytest
 from aiohttp import web
-from ghrah_subject.template_models import TemplateContent
+from ghrah_subject.template_models import AgentTemplateConfig
 from project_execution_fixture import model_edition
 from test_project_execution import _create_agent, _edition, _wait_delivery, _wait_state
 from test_project_managed_tools import _READ_REF, _function, _reply
@@ -16,13 +16,22 @@ _SEND = "/api/project-room/messages"
 _READ = "/api/project-room/transcript"
 
 
-def test_template_retains_all_distinct_default_bindings():
+def test_template_retains_all_distinct_members():
     members = [
-        {**_READ_REF, "member": f"op_{i}", "kind": "operation", "default_binding": f"tool_{i}"}
+        {
+            "namespace": "example",
+            "name": "group",
+            "member": f"example.group.op_{i:02d}",
+            "version": "1.0",
+            "type": "operation",
+            "ability_type": "external",
+        }
         for i in range(65)
     ]
-    template = TemplateContent.model_validate({"abilities": members})
-    assert template.model_dump()["abilities"] == members
+    template = AgentTemplateConfig.model_validate(
+        {"metadata": {"namespace": "example", "name": "group"}, "available_members": members}
+    )
+    assert template.model_dump()["available_members"] == members
 
 
 @asynccontextmanager
@@ -110,6 +119,7 @@ async def test_all_default_aliases_reach_model_alongside_discovery(tmp_path):
         room, branch = rooms[0]
         grant = {**agent, "ref": _READ_REF}
         await call(_AGENT + "ability-grant", grant)
+        await call(_AGENT + "ability-unbind", {**agent, "name": _READ_REF["member"]})
         names = [f"alias{i:02}" for i in range(1, 66)]
         for name in reversed(names):
             await call(_AGENT + "ability-bind", {**grant, "name": name})

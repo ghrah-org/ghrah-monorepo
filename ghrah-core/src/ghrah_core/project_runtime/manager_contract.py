@@ -21,9 +21,11 @@ TURN_ADMISSION = "project_agent_turn_admission"
 
 ABILITY_LIST = "project_agent_ability_list"
 ABILITY_BIND = "project_agent_ability_bind"
+ABILITY_UPDATE_MEMBERS = "project_agent_ability_update_members"
 ABILITY_WRITES = {
     "project_agent_ability_grant": "ability_grant",
     "project_agent_ability_revoke": "ability_revoke",
+    ABILITY_UPDATE_MEMBERS: "ability_members_update",
     ABILITY_BIND: "ability_bind",
     "project_agent_ability_unbind": "ability_unbind",
 }

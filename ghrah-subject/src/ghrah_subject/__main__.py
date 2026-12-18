@@ -10,6 +10,8 @@ from contextlib import ExitStack
 from ghrah.errors import CoreError
 from ghrah_core.project_runtime.manager_contract import (
     ABILITY_BIND,
+    ABILITY_LIST,
+    ABILITY_UPDATE_MEMBERS,
     BRANCH_CONFIGURATION,
     BRANCH_CONFIGURE,
 )
@@ -42,11 +44,12 @@ from .results import StorageError, SubjectError, Write
 from .room_chat import ACTIONS as ROOM_CHAT_ACTIONS
 from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
 from .storage import open_database
+from .template_options import ACTION as TEMPLATE_MEMBER_OPTIONS
+from .template_options import read_member_options
 from .template_protocol import ACTIONS as TEMPLATE_ACTIONS
 from .template_protocol import CONTRACT as TEMPLATE_CONTRACT
-from .template_protocol import HTTP_ROOT as TEMPLATE_HTTP_ROOT
 from .template_protocol import RESOURCE as TEMPLATE_RESOURCE
-from .template_protocol import TemplateProtocol, model_endpoint_names
+from .template_protocol import TemplateProtocol, model_endpoint_names, template_route_path
 from .template_store import Templates
 from .workspace_effects import DEFAULT_TIMEOUT
 from .workspace_tools import workspace_hosts
@@ -85,11 +88,18 @@ SCHEMES = [
 ]
 NODE = "project.management"
 HTTP_ROOT = "/api/subject/project"
-LARGE_WRITES = ("project_agent_create", "project_agent_configure", BRANCH_CONFIGURE)
+LARGE_WRITES = (
+    "project_agent_create",
+    "project_agent_configure",
+    BRANCH_CONFIGURE,
+    ABILITY_UPDATE_MEMBERS,
+)
 TEMPLATE_WRITES = ("template_create", "template_update")
 TEMPLATE_PAYLOADS = {
     **{name: ["request", "result"] for name in TEMPLATE_WRITES},
     "template_get": ["result"],
+    "template_members": ["result"],
+    TEMPLATE_MEMBER_OPTIONS: ["result"],
 }
 OBSERVER = Subject("ghrah", "observer", "service").ref
 
@@ -406,9 +416,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                                 + [
                                     {
                                         "method": "POST",
-                                        "path": TEMPLATE_HTTP_ROOT
-                                        + "/"
-                                        + name.removeprefix("template_"),
+                                        "path": template_route_path(name),
                                         "action": name,
                                         **(
                                             {"request_body_bytes": "rpc"}
@@ -453,6 +461,14 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                     return ProviderResult(storage_report, "NO_EFFECT")
                 if action == ABILITY_CHOICES and ability_catalog:
                     return await read_choices(worker.caller, ability_catalog, context, arguments)
+                if action == TEMPLATE_MEMBER_OPTIONS:
+                    if not ability_catalog:
+                        raise ProviderFault(
+                            "PROVIDER_UNAVAILABLE", "能力和模板目录暂不可用", effect="NO_EFFECT"
+                        )
+                    return await read_member_options(
+                        worker.caller, ability_catalog, context, arguments
+                    )
                 try:
                     if action == BRANCH_CONFIGURE and isinstance(arguments, dict):
                         arguments = {**arguments, "tool_policy_editable": can_bind_tools(context)}
@@ -530,6 +546,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                         **{name: ["request", "result"] for name in LARGE_WRITES},
                         "project_agent_get": ["result"],
                         BRANCH_CONFIGURATION: ["result"],
+                        ABILITY_LIST: ["result"],
                         room_chat.SEND: ["request"],
                         room_chat.RESPOND: ["request"],
                     },

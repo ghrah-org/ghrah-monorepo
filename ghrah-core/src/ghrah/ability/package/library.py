@@ -1,6 +1,7 @@
 """把 Ability 定义的可授予成员接到 Core 的授权和运行时。"""
 
 import os
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
@@ -110,6 +111,7 @@ class AbilityLibrary:
         available, rows = capture_packages(self._root)
         handlers: dict[ToolRef, ToolHandler] = {}
         skills: set[ToolRef] = set()
+        skill_documents: dict[ToolRef, str] = {}
         components = {
             (row.full_name, row.version): row for row in self._core.abilities.registry.versions()
         }
@@ -157,6 +159,13 @@ class AbilityLibrary:
         readonly = tuple(
             ref for ref in _MANAGED_BUILTINS if ref in declared and ref != DIRECTED_SEND
         )
+        for row in loaded.values():
+            if row.problem is not None or row.definition is None or row.digest is None:
+                continue
+            for name, skill in row.definition.skills.items():
+                ref = ToolRef(row.full_name, row.version, name)
+                if ref in skills:
+                    skill_documents[ref] = read_skill(row, ref, skill, None)["content"]
         scripts = self._script_keys(loaded)
         self._host.sync(self._core.abilities.registry, loaded, declared, scripts=bool(scripts))
         packages_changed, declarations = self._packages.sync(loaded, handlers)
@@ -168,6 +177,7 @@ class AbilityLibrary:
             managed_effects=(DIRECTED_SEND,) if DIRECTED_SEND in declared else (),
             managed_declarations=declared | declarations,
             skill_scripts=scripts,
+            skill_documents=skill_documents,
             transactional_actions=declared.intersection(TRANSACTIONAL_ACTIONS),
         )
         changed = (self._available, self._rows) != (available, loaded)
@@ -239,6 +249,25 @@ class AbilityLibrary:
                 if ref == RECALL_CONTEXT
                 else None
             ),
+        )
+
+    def member_versions(self, package: str, member: str) -> list[str]:
+        """列出同一能力包中仍包含指定成员的全部版本，按新版本优先。"""
+        components = self._core.abilities.component_tools.versions()
+        rows = {**self._rows, **{(row.full_name, row.version): row for row in components}}
+        versions = [
+            version
+            for name, version in rows
+            if name == package
+            and self.template_candidate(ToolRef(package, version, member)) is not None
+        ]
+        return sorted(
+            set(versions),
+            key=lambda value: tuple(
+                (0, int(part)) if part.isdigit() else (1, part)
+                for part in re.split(r"(\d+)", value)
+            ),
+            reverse=True,
         )
 
     def member(self, ref: ToolRef) -> dict:

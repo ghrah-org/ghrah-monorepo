@@ -15,7 +15,8 @@ actions = [
     "catalog_list", "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload",
     "ability_host_configure",
     "agent_list", "ability_inspect", "ability_grant", "ability_revoke", "ability_bind",
-    "ability_unbind", "ability_bindings", "ability_bindings_replace", "catalog_import_status", "import_begin", "import_append", "import_finish",
+    "ability_unbind", "ability_bindings", "ability_bindings_replace", "ability_members_update",
+    "catalog_import_status", "import_begin", "import_append", "import_finish",
     "import_abort",
     "declare_ability", "register_executor", "admit_executor", "withdraw_executor",
 ]
@@ -48,7 +49,7 @@ actions = [
     "project_agent_chain_branches", "project_agent_chain_history",
     "project_agent_chain_node",
     "project_agent_chain_topology", "project_agent_chain_turn", "project_agent_ability_list", "project_agent_ability_grant",
-    "project_agent_ability_revoke", "project_agent_ability_bind", "project_agent_ability_unbind",
+    "project_agent_ability_revoke", "project_agent_ability_update_members", "project_agent_ability_bind", "project_agent_ability_unbind",
     "project_agent_chain_fork",
     "project_agent_branch_configuration",
     "project_agent_branch_configure",

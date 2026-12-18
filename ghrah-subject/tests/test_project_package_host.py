@@ -71,7 +71,9 @@ async def test_installed_operations_and_skill_share_one_turn(tmp_path):
     async def infer(request):
         body = await request.json()
         messages = body["messages"]
-        if messages[-1]["role"] == "tool":
+        assert "<bound_skills>" in messages[-1]["content"]
+        assert "包内技能正文" in messages[-1]["content"]
+        if messages[-2]["role"] == "tool":
             for item in messages:
                 if item["role"] == "tool":
                     results[item["tool_call_id"]] = json.loads(item["content"])
@@ -79,6 +81,8 @@ async def test_installed_operations_and_skill_share_one_turn(tmp_path):
         assert {tool["function"]["name"] for tool in body["tools"]} == {
             "local_render",
             "remote_render",
+            "render",
+            "render_2",
             "search_skills",
             "load_skill",
             "run_script",

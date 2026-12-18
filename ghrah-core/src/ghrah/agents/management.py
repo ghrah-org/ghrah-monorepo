@@ -1,11 +1,13 @@
 """Agent 身份、配置和运行实例的通用管理。"""
 
 from dataclasses import asdict
+from functools import partial
 
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.agents.creation_policy import CreationPolicy
 from ghrah.agents.directory import AgentRun, AgentTemplate
 from ghrah.agents.execution_policy import SlotLimits
+from ghrah.agents.instance_store import record_created_instance
 from ghrah.agents.model_options import ModelOptions
 from ghrah.agents.scheduler import AgentScheduler, RunExecution
 from ghrah.communication.records import DeliveryView, TurnRecord
@@ -58,24 +60,44 @@ class AgentManagement:
         communication_timeout: float = 300.0,
         model_options: dict | None = None,
         abilities: list | None = None,
+        visible_abilities: list | None = None,
     ) -> tuple[dict, bool]:
-        """将初始配置、能力、默认绑定和按调用者隔离的回执一起提交。"""
+        """将初始配置、能力快照与授予、默认绑定和创建回执一起提交。"""
         text_value(name, "Agent 名称", max_length=128)
         template = AgentTemplate(
             "default", model_endpoint, system_prompt, max_iterations, communication_timeout
         )
         options = ModelOptions.validate_wire({} if model_options is None else model_options)
-        policy = CreationPolicy.parse([] if abilities is None else abilities)
-        fingerprint = policy.fingerprint(
-            [
-                name,
-                model_endpoint,
-                system_prompt,
-                max_iterations,
-                float(communication_timeout),
-                options.model_dump(exclude_none=True),
-            ]
+        entries = [] if abilities is None else abilities
+        policy = CreationPolicy.parse(entries)
+        visible_policy = (
+            policy
+            if visible_abilities is None
+            else CreationPolicy.parse(visible_abilities, validate_bindings=False)
         )
+        visible_members = {item.ref: item.kind for item in visible_policy.members}
+        for item in policy.members:
+            if visible_members.get(item.ref) != item.kind:
+                raise CoreError("INVALID_ARGUMENT", "绑定的能力成员必须包含在可见快照中")
+        identity = [
+            name,
+            model_endpoint,
+            system_prompt,
+            max_iterations,
+            float(communication_timeout),
+            options.model_dump(exclude_none=True),
+        ]
+        if visible_abilities is not None:
+            identity.append(
+                {
+                    "visible": [
+                        [item.ref.package, item.ref.version, item.ref.member, item.kind]
+                        for item in visible_policy.members
+                    ]
+                }
+            )
+        fingerprint = policy.fingerprint(identity)
+        bindings = policy.bindings(completion=self._core.abilities.registry.permits_turn_completion)
         agent_id, changed = self._core.agents.create_once(
             principal=principal,
             request_id=request_id,
@@ -83,8 +105,14 @@ class AgentManagement:
             name=name,
             template=template,
             model_options=options,
-            members=lambda: policy.require_members(self._library),
-            bind_defaults=lambda agent: policy.bind(self._core.abilities, agent),
+            validate_members=lambda: policy.require_members(self._library),
+            snapshot=partial(
+                record_created_instance,
+                library=self._library,
+                visible=visible_policy.tool_refs(),
+                selected=policy.tool_refs(),
+                bindings=bindings,
+            ),
         )
         return {"agent_id": agent_id, "request_id": request_id}, changed
 

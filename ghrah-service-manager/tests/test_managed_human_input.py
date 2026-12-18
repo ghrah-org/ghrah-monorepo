@@ -63,7 +63,7 @@ async def ask_model():
 async def _start(client, instance):
     agents = await client.open(PATH)
     messages = await client.open(MESSAGES)
-    ask = {**asdict(ASK), "kind": "operation", "default_binding": "ask"}
+    ask = {**asdict(ASK), "kind": "operation"}
     create = CREATE | {"abilities": [CREATE["abilities"][0], ask]}
     created = await client.call(agents, "agent_create", create)
     agent = {"agent_id": created["agent_id"]}

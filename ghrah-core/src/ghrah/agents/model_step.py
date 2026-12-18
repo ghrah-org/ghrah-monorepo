@@ -60,7 +60,7 @@ async def next_reply(
         call_id, tools = request.call_id, request.tools
         try:
             answer = await signal.work(
-                _model_step(request.model, tuple(state.inputs), tools, call_id)
+                _model_step(request.model, state.model_inputs(), tools, call_id)
             )
         except ModelError as exc:
             execution.head = messages.action_chains.step(

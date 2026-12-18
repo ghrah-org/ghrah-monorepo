@@ -139,7 +139,7 @@ async def test_withdrawn_host_cannot_be_revived_by_rescan_or_sdk(tmp_path, insta
         assert not library.reload()
         assert not core.abilities.trusted_managed(SKILL_LOAD)
         assert not core.abilities.executable(BRANCH_INFO)
-        with pytest.raises(CoreError, match="没有该工具"):
+        with pytest.raises(CoreError, match="可执行实现未装配"):
             await core.abilities.execute_granted(claim.run, BRANCH_INFO, {})
 
 

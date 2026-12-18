@@ -138,7 +138,7 @@ async def test_external_end_task_via_agent_scheme(tmp_path, monkeypatch):
             caller = await connect("operator", "peer")
             agents = await caller.open("/scheme/agent/default")
             messages = await caller.open("/scheme/message/default")
-            ability = dict(**asdict(FINISH), kind="operation", default_binding="end_task")
+            ability = dict(**asdict(FINISH), kind="operation")
             created = await caller.call(
                 agents,
                 "agent_create",

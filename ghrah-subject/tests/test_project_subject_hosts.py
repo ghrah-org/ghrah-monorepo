@@ -158,14 +158,17 @@ async def test_subject_hosts_share_one_publisher(tmp_path, monkeypatch):
             await call(_AGENT + "start", agent)
             await change("attach", 2)
             page = await call(_AGENT + "ability-list", agent)
-            entry = next(row for row in page["items"] if row["ref"] == asdict(FIRST))
-            assert entry["executable"] and not entry["allowed"] and not entry["bindings"]
+            qualified = {**asdict(FIRST), "member": f"{FIRST.package}.{FIRST.member}"}
+            assert all(row["ref"] != qualified for row in page["items"])
             shell = backend_available()
             refs = (_READ, FIRST, SECOND)
             for ref in refs + ((SHELL,) if shell else ()):
                 payload = {**agent, "ref": asdict(ref)}
                 await call(_AGENT + "ability-grant", payload)
                 await call(_AGENT + "ability-bind", {**payload, "name": ref.member})
+            page = await call(_AGENT + "ability-list", agent)
+            entry = next(row for row in page["items"] if row["ref"] == qualified)
+            assert entry["available"] and entry["allowed"] and entry["bindings"] == [FIRST.member]
             await notes(FIRST)
             await read()
             await change("expand", 3)

@@ -1,3 +1,4 @@
+import { templateMember } from "./template-member.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -37,7 +38,7 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
       package: "ghrah.core", version: "0.1.0", member: "conversation", kind: "operation",
     };
     const template = await call("subject/agent-templates/create", {
-      request_id: "template", config: { namespace: "history", name: "worker", abilities: [conversation] },
+      request_id: "template", config: { metadata: { namespace: "history", name: "worker" }, available_members: [conversation].map(templateMember) },
     });
     const { agent_id } = await project("project-agent-create", {
       project_id, request_id: "agent", name: "历史协作者", template_id: template.template_id,

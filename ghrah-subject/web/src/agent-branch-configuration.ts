@@ -165,30 +165,38 @@ export const BranchConfigurationEditor = defineComponent({
           h("label", ["分支系统提示词", h("textarea", {
             name: "prompt", rows: 8, readonly: !props.editable, defaultValue: snapshot.configuration.system_prompt,
           })]),
-          h("label", ["分支工具策略", h("select", {
-            value: mode.value, disabled: !editable || reading.value || commands.busy.value,
-            onChange: (event: Event) => {
-              const selected = (event.currentTarget as HTMLSelectElement).value as BranchToolMode;
-              mode.value = selected;
-              dirty.value = true;
-              toolsDirty.value = true;
-            },
-          }, [
-            h("option", { value: "inherit" }, "继承 Agent 默认工具"),
-            h("option", { value: "override" }, "显式覆盖"),
-            h("option", { value: "text_only" }, "纯文本"),
-          ])]),
+          h("div", { class: "agent-branch-policy" }, [
+            h("label", ["分支工具策略", h("select", {
+              value: mode.value, disabled: !editable || reading.value || commands.busy.value,
+              onChange: (event: Event) => {
+                const selected = (event.currentTarget as HTMLSelectElement).value as BranchToolMode;
+                mode.value = selected;
+                dirty.value = true;
+                toolsDirty.value = true;
+              },
+            }, [
+              h("option", { value: "inherit" }, "继承 Agent 成员的默认工具"),
+              h("option", { value: "override" }, "仅本分支显式覆盖"),
+              h("option", { value: "text_only" }, "纯文本（不声明工具）"),
+            ])]),
+            h("p", { class: "agent-branch-policy-note" }, mode.value === "override"
+              ? "覆盖只影响这个分支，由 Core 按下方选择声明工具；Agent 的成员授权和调用名统一在「能力管理」中维护。"
+              : mode.value === "text_only"
+                ? "纯文本分支不向模型声明任何工具，也不会调整 Agent 的成员授权。"
+                : "默认从 Agent 成员池读取已授权工具及其调用名，无需在这里重复配置；可返回「能力管理」调整授权。"),
+          ]),
           snapshot.endpointLimited && h("p", "最近一次领取时，模型端点不支持工具调用。"),
           snapshot.lastClaim && h("p", [
             snapshot.lastClaim.exclusive ? "上次领取为独占轮次，声明工具 " : "上次领取为共享轮次，声明工具 ",
             snapshot.lastClaim.declarations.join("、") || "无",
           ]),
-          h("fieldset", {
+          mode.value === "override" && h("fieldset", {
             class: "project-agent-branch-tools",
-            disabled: !editable || mode.value !== "override" || reading.value || commands.busy.value,
+            disabled: !editable || reading.value || commands.busy.value,
             onInput: () => { toolsDirty.value = true; },
           }, [
-            h("legend", "已授权工具"),
+            h("legend", "仅本分支覆盖工具"),
+            h("p", { class: "agent-branch-tools-hint" }, "以下是 Agent 成员池中可用于覆盖的已授权工具。勾选决定当前分支是否声明，工具名仅在本分支生效。"),
             !tools.length && h("p", "暂无已授权且可声明的工具。"),
             tools.length > 0 && h("ul", tools.map((tool, index) => h("li", { key: tool.key }, [
               h("label", { class: "project-agent-tool-choice" }, [

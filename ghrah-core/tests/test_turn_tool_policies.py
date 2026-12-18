@@ -226,3 +226,67 @@ def test_explicit_empty_with_dispatch_scope_is_exclusive_but_text_only_is_shared
         assert [
             (target.ref, target.effect) for target in explicit.tool_policy.on_demand_targets
         ] == [(FIRST, "effect")]
+
+
+async def test_prepare_capabilities_before_refresh_and_each_step_rereads_bindings(tmp_path):
+    observed = []
+
+    async def dispatch(_run, arguments):
+        observed.append(arguments)
+        core.abilities.revoke(agent, FIRST)
+        core.abilities.grant(agent, SECOND)
+        core.abilities.bind(agent, "example", SECOND)
+        return {"value": "ok"}
+
+    class Model:
+        managed_tool_calls = supports_conversation = True
+        supports_tool_calls = False
+
+        def __init__(self):
+            self.calls = []
+            self.prepared = 0
+
+        async def prepare(self, expected):
+            self.prepared += 1
+            self.supports_tool_calls = True
+            return "prepared-revision"
+
+        async def step_for_turn(self, inputs, tools, call_id):
+            self.calls.append([tool.ref for tool in tools])
+            if isinstance(inputs[-1], Message):
+                return MeteredReply(
+                    call_id,
+                    "endpoint",
+                    "model",
+                    None,
+                    None,
+                    None,
+                    (ToolCall("call", "example", {"value": "first"}),),
+                )
+            assert inputs[-1] == ToolResult("call", {"value": "ok"})
+            return "已完成"
+
+    with open_core(tmp_path / "core.db", templates=(AgentTemplate("worker"),)) as core:
+        core.abilities.replace_package_members(
+            {FIRST: dispatch, SECOND: dispatch},
+            (),
+            conversations=(CONVERSATION,),
+            readonly=(FIRST, SECOND),
+        )
+        for ref, field in ((FIRST, "value"), (SECOND, "value"), (CONVERSATION, "text")):
+            _register(core, ref, field)
+        agent = core.agents.create("Agent", "worker").agent_id
+        _, target = _scope(core, agent, "session")
+        for ref in (CONVERSATION, FIRST):
+            core.abilities.grant(agent, ref)
+        core.abilities.bind(agent, "example", FIRST)
+        run = core.agents.attach_run(agent, "run")
+        core.messages.accept_external("viewer", target, Submission("first", "开始"))
+        claim = core.claim_next(run, SlotLimits())
+        model = Model()
+        result = await core.run_claim(claim, model, TurnSignal())
+        assert result.reply.text == "已完成"
+        assert model.prepared == 2
+        assert model.calls == [[FIRST], [SECOND]]
+        assert observed == [{"value": "first"}]
+        assert core.abilities.binding_snapshot(agent)["bindings"][-1]["ref"] == asdict(SECOND)

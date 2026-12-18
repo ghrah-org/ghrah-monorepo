@@ -36,7 +36,7 @@ test("Room 只接收本项目的 Agent，重启与重新加入保留同一 Room 
     });
     const template = await call("agent-templates/create", {
       request_id: "template",
-      config: { namespace: "test", name: "member" },
+      config: { metadata: { namespace: "test", name: "member" } },
     });
     const { agent_id } = await call("project/project-agent-create", {
       request_id: "agent",
@@ -220,7 +220,7 @@ test("Room 入会引用已有分支，多个 Room 共用 Core 链头", async ({ 
     const project = (action: string, data: object) => call("subject/project/" + action, data);
     const { project_id } = await project("project-create", { request_id: "project", name: "入会项目" });
     const { template_id } = await call("subject/agent-templates/create", {
-      request_id: "template", config: { namespace: "e2e", name: "member" },
+      request_id: "template", config: { metadata: { namespace: "e2e", name: "member" } },
     });
     const { agent_id } = await project("project-agent-create", {
       project_id, template_id, template_revision: 1, request_id: "agent", name: "新成员", abilities: [],

@@ -214,9 +214,10 @@ export default defineComponent({
           h("div", { class: "templates-fact" }, [h("dt", "轮次上限"), h("dd", String(item.max_iterations))]),
           h("div", { class: "templates-fact" }, [h("dt", "通信超时"), h("dd", String(item.communication_timeout) + " 秒")]),
         ]),
-        h("h4", "能力"),
-        item.abilities.length ? h("ul", item.abilities.map((ref) =>
-          h("li", { key: memberKey(ref) }, ref.package + " · " + ref.version + " · " + ref.member))) : h("p", "未配置能力。"),
+        h("h4", "可用成员"),
+        item.available_members.length ? h("ul", item.available_members.map((member) =>
+          h("li", { key: memberKey(member) }, member.member + " · " + (member.version ?? "内核") + " · " +
+            (member.type === "skill" ? "技能" : member.type === "mcp" ? "MCP" : "工具")))) : h("p", "未配置成员。"),
         h("h4", "系统提示词"),
         h("pre", { class: "templates-prompt" }, item.system_prompt || "—"),
         h("h4", "历史修订"),
@@ -270,7 +271,7 @@ export default defineComponent({
         host: props.host, scope: props.scope, template: editing.value.template,
         onClose: closeEditor, onSaved: saved,
       }) : null,
-      archiveTarget.value && h("div", { class: "instance-settings-scrim" }, [
+      archiveTarget.value && h("div", { class: "template-confirm" }, [
         h("section", {
           role: "alertdialog", "aria-label": "归档模板", "aria-modal": "true",
           onKeydown: (event: KeyboardEvent) => {

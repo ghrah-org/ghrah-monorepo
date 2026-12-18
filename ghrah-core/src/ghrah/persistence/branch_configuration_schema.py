@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from dataclasses import asdict
 from hashlib import sha256
 
 from ghrah.errors import CoreError
@@ -89,10 +90,7 @@ _SEED_CONFIGURATION = """
         'max_iterations', a.max_iterations,
         'communication_timeout', a.communication_timeout,
         'tool_mode', 'inherit',
-        'abilities', json((SELECT json_group_array(json_object(
-            'package', g.package, 'version', g.version, 'member', g.member
-        )) FROM (SELECT package, version, member FROM allowed_tool_grants
-                 WHERE agent_id = a.agent_id ORDER BY package, version, member) g)),
+        'abilities', json(?),
         'bindings', json('[]')
     )
     FROM agents a
@@ -101,7 +99,12 @@ _SEED_CONFIGURATION = """
 
 def seed_agent_configuration(db: sqlite3.Connection, agent_id: str) -> None:
     """固定 Agent 创建时的根配置。"""
-    db.execute(_SEED_CONFIGURATION + " WHERE a.agent_id = ?", (agent_id,))
+    from ghrah.ability.member_bindings import bound_member_ref, is_member_bound
+    from ghrah.agents.instance_store import read_instance_members
+
+    members = read_instance_members(db, agent_id) or []
+    refs = [asdict(bound_member_ref(item)) for item in members if is_member_bound(item)]
+    db.execute(_SEED_CONFIGURATION + " WHERE a.agent_id = ?", (json.dumps(refs), agent_id))
 
 
 _GROUPS = {
@@ -112,19 +115,18 @@ _GROUPS = {
 
 
 def _defaults(db: sqlite3.Connection, agent_id: str) -> list[dict]:
-    return [
-        {
-            "name": name,
-            "binding_id": binding,
-            "ref": {"package": package, "version": version, "member": member},
-        }
-        for name, binding, package, version, member in db.execute(
-            """SELECT name,binding_id,package,version,member FROM tool_bindings
-               JOIN allowed_tool_grants USING(agent_id,package,version,member)
-               WHERE agent_id=? AND agent_default=1 ORDER BY name""",
-            (agent_id,),
-        )
+    from ghrah.ability.member_bindings import bound_member_ref, is_member_bound
+    from ghrah.agents.instance_store import read_instance_members
+
+    members = read_instance_members(db, agent_id) or []
+    defaults = [
+        {"name": name, "binding_id": meta["id"], "ref": asdict(bound_member_ref(entry))}
+        for entry in members
+        if is_member_bound(entry)
+        for name, meta in entry["axes"].get("tools", {}).items()
+        if meta.get("default")
     ]
+    return sorted(defaults, key=lambda item: item["name"])
 
 
 def store_configuration(

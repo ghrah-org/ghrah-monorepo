@@ -13,6 +13,7 @@ from ghrah.core import open_core
 from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_archive_file import PACK_FILE, AgentArchive, ArchiveWriter
 from ghrah.persistence.action_chain_archives import ActionArchives
+from test_action_chain_archive import ECHO, _echo
 from test_action_chain_archive import hot_history as hot_history
 
 
@@ -122,7 +123,7 @@ def test_cold_head_fork_context_continue_and_reopen(hot_history):
     main = (data.agent, data.main)
     branch, hot_path = data.paths[main]
     archive_dir = data.database.with_name(data.database.name + ".archive")
-    with open_core(data.database) as core:
+    with open_core(data.database, tools={ECHO: _echo}) as core:
         assert core.archives.seal_branch(data.agent, data.nested, "paused") is None
         assert not archive_dir.exists()
         receipt = core.archives.seal_branch(*main, "main-old")
@@ -180,7 +181,7 @@ def test_cold_head_fork_context_continue_and_reopen(hot_history):
         assert "测试摘要" in core.messages.context(claim)[0].text
         end = core.messages.complete(claim, "冷头续写完成")
         assert core.archives.seal_branch(*main, "continued") is not None
-    with open_core(data.database) as core:
+    with open_core(data.database, tools={ECHO: _echo}) as core:
         newest = core.action_chains.history(*main, limit=100)
         assert newest[0].kind == "reply_adopted" and newest[0].call_id == end.reply.message_id
         assert newest[2:] == hot_path

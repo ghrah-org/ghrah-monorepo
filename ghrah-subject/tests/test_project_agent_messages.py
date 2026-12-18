@@ -87,7 +87,7 @@ async def test_project_agent_message_uses_live_source_and_exact_recipient_branch
             .create(
                 "admin",
                 request_id="template",
-                config={"namespace": "test", "name": "sample", "system_prompt": ""},
+                config={"metadata": {"namespace": "test", "name": "sample"}},
             )
             .value["template_id"]
         )

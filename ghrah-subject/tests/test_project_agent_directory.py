@@ -25,7 +25,11 @@ async def test_agent_search_and_live_filter_scan_past_the_first_page(tmp_path):
         ]
         template = (
             Templates(db)
-            .create("admin", request_id="template", config={"namespace": "test", "name": "agent"})
+            .create(
+                "admin",
+                request_id="template",
+                config={"metadata": {"namespace": "test", "name": "agent"}},
+            )
             .value["template_id"]
         )
         ids = [f"{number:032x}" for number in range(1, 106)]

@@ -13,6 +13,7 @@ from ghrah.agents.execution_policy import (
     read_slot_policy,
     write_slot_policy,
 )
+from ghrah.agents.instance_store import sync_instance_config
 from ghrah.agents.model_options import ModelOptions
 from ghrah.agents.retirement import require_live_agent, retire
 from ghrah.errors import CoreError
@@ -192,9 +193,9 @@ class AgentDirectory:
         fingerprint: str,
         name: str,
         template: AgentTemplate,
-        members: Callable[[], Iterable[tuple[str, str, str]]] = tuple,
+        validate_members: Callable[[], None] | None = None,
         model_options: ModelOptions = ModelOptions(),
-        bind_defaults: Callable[[str], None] | None = None,
+        snapshot: Callable[[sqlite3.Connection, str, str], None] | None = None,
     ) -> tuple[str, bool]:
         """按可信调用者保存创建回执，重试不重复授予已撤销的能力。"""
         text_value(principal, "创建主体", max_length=1024)
@@ -210,7 +211,8 @@ class AgentDirectory:
                 if old["fingerprint"] != fingerprint:
                     raise CoreError("IDEMPOTENCY_CONFLICT", "创建编号已用于不同 Agent 输入")
                 return old["agent_id"], False
-            refs = tuple(members())
+            if validate_members is not None:
+                validate_members()
             agent_id = self._insert(db, None, template, model_options)
             created = db.execute(
                 """INSERT INTO agent_creations (agent_id, principal, request_id, fingerprint, name)
@@ -219,13 +221,8 @@ class AgentDirectory:
             )
             if not created.rowcount:
                 raise CoreError("AGENT_NAME_CONFLICT", "此调用者已有同名 Agent")
-            db.executemany(
-                """INSERT INTO ability_grants (agent_id, package, version, member, source, allowed)
-                   VALUES (?, ?, ?, ?, 'template', 1)""",
-                ((agent_id, *ref) for ref in refs),
-            )
-            if bind_defaults is not None:
-                bind_defaults(agent_id)
+            if snapshot is not None:
+                snapshot(db, agent_id, name)
             seed_agent_configuration(db, agent_id)
             ensure_main_root(db, agent_id)
         return agent_id, True
@@ -324,6 +321,7 @@ class AgentDirectory:
         )
         if cursor.rowcount != 1:
             raise CoreError("AGENT_CONFIG_CONFLICT", "Agent 配置修订已经变化")
+        sync_instance_config(self._db, agent_id)
         return self.get(agent_id)
 
     def execution_policy(self, agent_id: str, limits: SlotLimits) -> SlotPolicy:

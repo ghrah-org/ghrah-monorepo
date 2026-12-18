@@ -174,7 +174,7 @@ test("模型设置、Project Agent 启动与受管对话共用 Agentconf 端点"
     await expect(templateEditor).toBeHidden();
     expect(await post("subject/agent-templates/endpoints")).toMatchObject({ items: [endpointName] });
     const { items: [template] } = await post("subject/agent-templates/list");
-    expect((await post("subject/agent-templates/get", { template_id: template.template_id })).endpoint_name).toBe(endpointName);
+    expect((await post("subject/agent-templates/get", { template_id: template.template_id })).model.endpoint_name).toBe(endpointName);
     const { project_id } = await project("project-create", { request_id: "project", name: "模型接线项目" });
     await project("workspace-attach", {
       request_id: "work", project_id, path: workspace, name: "工作目录", expected_revision: 0,

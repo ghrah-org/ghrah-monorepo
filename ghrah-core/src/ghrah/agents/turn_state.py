@@ -44,6 +44,13 @@ class ExecutionCheckpoint:
     uncompressed_history: tuple[int, int] | None = None
     replacements: tuple[tuple[int, int, str], ...] = ()
     waiting_id: str | None = None
+    skill_prompt: str | None = None
+
+    def model_inputs(self) -> tuple[ModelInput, ...]:
+        """仅在本次请求末尾附加冻结的技能正文，避免写入对话历史。"""
+        if self.skill_prompt is None:
+            return tuple(self.inputs)
+        return (*self.inputs, Message("user", self.skill_prompt))
 
     def encode(self) -> str:
         """将冻结的模型输入与执行位置一起持久化。"""
@@ -61,6 +68,8 @@ class ExecutionCheckpoint:
             payload = [3, *payload[1:5], self.uncompressed_history, self.replacements]
         if self.waiting_id:
             payload = [4, self.waiting_id, payload]
+        if self.skill_prompt is not None:
+            payload = [5, self.skill_prompt, payload]
         return json.dumps(payload, ensure_ascii=False, allow_nan=False)
 
     @classmethod
@@ -69,6 +78,10 @@ class ExecutionCheckpoint:
         try:
             history = None
             value = json.loads(raw)
+            skill_prompt = None
+            match value:
+                case [5, str() as text, list() as nested]:
+                    skill_prompt, value = text, nested
             waiting_id = None
             match value:
                 case [4, str() as request_id, list() as nested] if request_id:
@@ -112,6 +125,7 @@ class ExecutionCheckpoint:
                 history,
                 replacements,
                 waiting_id,
+                skill_prompt,
             )
         except (ValueError, TypeError, CoreError) as exc:
             raise CoreError("CHECKPOINT_UNAVAILABLE", "轮次检查点无法读取") from exc

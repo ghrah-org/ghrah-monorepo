@@ -126,8 +126,6 @@ def start(management, core, *, ref=FINISH, forwarded=False, dialogue=False):
     members = [dict(**asdict(ref), kind="operation")]
     if forwarded:
         members.append(dict(**asdict(EXECUTE_TOOL), kind="operation"))
-    else:
-        members[0]["default_binding"] = ref.member
     if dialogue:
         members.append(dict(**asdict(CONVERSATION), kind="operation"))
     receipt, _ = management.create("owner", request_id="create", name="worker", abilities=members)

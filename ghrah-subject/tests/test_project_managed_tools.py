@@ -56,7 +56,7 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
         requests.append((request.path, body))
         messages = body.get("messages", body.get("input"))
         if request.path == "/alternate/v1/responses":
-            assert "tools" not in body
+            assert [tool["name"] for tool in body["tools"]] == ["branch_info"]
             return web.json_response(
                 {
                     "output": [
@@ -113,7 +113,9 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
         await web.TCPSite(runner, "127.0.0.1", 0).start()
         manifest = model_edition(tmp_path, runner.addresses[0][1])
         with AgentsConfig(tmp_path / "agentconf.db") as config:
-            config.create_model_endpoint("other-provider", "text-only", "text", "openai.responses")
+            config.create_model_endpoint(
+                "other-provider", "responses-tools", "text", "openai.responses"
+            )
             profile = config.catalog_create(
                 CapabilityProfile(
                     model_key="local/no-tools",
@@ -180,7 +182,7 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
             text = await send(call, other, "unselected", "未选择")
             await _wait_state(database, text, "completed")
             await configure(
-                call, other_scope, "other-provider", model_endpoint="text-only", **selection
+                call, other_scope, "other-provider", model_endpoint="responses-tools", **selection
             )
             text_provider = await send(call, other, "other-provider", "兼容文本接口")
             await _wait_state(database, text_provider, "completed")

@@ -295,7 +295,7 @@ test("编辑器借还真实 Room，关来源窗后继续输入并按原内容恢
     });
     const { room_id } = await room.json();
     const template = await request.post(url + "/api/subject/agent-templates/create", {
-      data: { request_id: "t", config: { namespace: "test", name: "writer" } },
+      data: { request_id: "t", config: { metadata: { namespace: "test", name: "writer" } } },
     });
     const agent = await request.post(api + "project-agent-create", {
       data: { request_id: "a", project_id, name: "助手", template_id: (await template.json()).template_id,

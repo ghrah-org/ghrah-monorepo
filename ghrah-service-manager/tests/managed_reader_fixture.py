@@ -24,7 +24,7 @@ async def _check(caller):
         await caller.call(abilities, "ability_bind", {**agent, "ref": ref, "name": name})
     view = await caller.call(agents, "agent_branch_configuration", branch)
     assert len(encode_payload(view)) > MAX_MESSAGE_BYTES
-    assert [item["name"] for item in view["tools"]] == names
+    assert [item["name"] for item in view["tools"]] == [*names, "branch_info"]
     # 文本块在回执中同时提供原始块和完整文本，输入仍能放进普通帧。
     text = "x" * 36000
     payload = {

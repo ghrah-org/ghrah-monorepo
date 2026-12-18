@@ -39,7 +39,7 @@ test("Agent 详情按修订保存工作目录与路径授权，并拒绝越权",
       name: "私有目录", path: privatePath,
     });
     const template = await post(`${runtime.url}/api/subject/agent-templates/create`, {
-      request_id: "template", config: { namespace: "test", name: "workspace" },
+      request_id: "template", config: { metadata: { namespace: "test", name: "workspace" } },
     });
     const agent = await post(route("project-agent-create"), {
       project_id, request_id: "agent", name: "路径助手", template_id: template.template_id,

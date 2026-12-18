@@ -46,8 +46,10 @@ def install_fixture(root: Path, version: str, *, with_scripts: bool = False) -> 
     target = root / package / version
     operations = target / "operations"
     operations.mkdir(parents=True)
-    (operations / "render.py").write_text(PYTHON, encoding="utf-8")
-    (operations / "_helper.py").write_text(f"PREFIX = {version!r}\n", encoding="utf-8")
+    (operations / "render.py").write_text(PYTHON, encoding="utf-8", newline="\n")
+    (operations / "_helper.py").write_text(
+        f"PREFIX = {version!r}\n", encoding="utf-8", newline="\n"
+    )
     identity = {"namespace": "example", "name": "report"}
     members = [
         {
@@ -71,13 +73,17 @@ def install_fixture(root: Path, version: str, *, with_scripts: bool = False) -> 
         path = f"skills/{key}/SKILL.md"
         file = target / path
         file.parent.mkdir(parents=True)
-        file.write_text(f"---\nname: {key}\ndescription: 测试技能\n---\n\n包内技能正文。\n")
+        file.write_text(
+            f"---\nname: {key}\ndescription: 测试技能\n---\n\n包内技能正文。\n",
+            encoding="utf-8",
+            newline="\n",
+        )
         resources = {}
         for role, directory in (("assets", "assets"), ("references", "references")):
             relative = f"skills/{key}/{directory}/example.md"
             attachment = target / relative
             attachment.parent.mkdir()
-            attachment.write_text(role, encoding="utf-8")
+            attachment.write_text(role, encoding="utf-8", newline="\n")
             resources[role] = {"example": {"path": relative, "media_type": "text/markdown"}}
         if with_scripts and key == "report-guide":
             scripts = target / f"skills/{key}/scripts"
@@ -97,7 +103,7 @@ def install_fixture(root: Path, version: str, *, with_scripts: bool = False) -> 
                 "other": "print('{}')\n",
             }
             for name, body in examples.items():
-                (scripts / f"{name}.py").write_text(body)
+                (scripts / f"{name}.py").write_text(body, encoding="utf-8", newline="\n")
             resources["scripts"] = {
                 name: {"path": f"skills/{key}/scripts/{name}.py", "media_type": "text/x-python"}
                 for name in examples
@@ -127,7 +133,9 @@ def install_fixture(root: Path, version: str, *, with_scripts: bool = False) -> 
         "description": "正常安装的 Ability 包",
         "members": members,
     }
-    (target / "ability.yaml").write_text(yaml.safe_dump(document, allow_unicode=True))
+    (target / "ability.yaml").write_text(
+        yaml.safe_dump(document, allow_unicode=True), encoding="utf-8", newline="\n"
+    )
     files = collect_files(target)
     write_lock(
         target.parent / lock_filename(version),
@@ -171,7 +179,7 @@ def install_mcp_fixture(root: Path, *, timeout_ms: int = 500) -> None:
             }
         },
     }
-    (path / "ability.yaml").write_text(yaml.safe_dump(definition))
+    (path / "ability.yaml").write_text(yaml.safe_dump(definition), encoding="utf-8", newline="\n")
     files = collect_files(path)
     date = "2026-12-02T00:00:00Z"
     write_lock(

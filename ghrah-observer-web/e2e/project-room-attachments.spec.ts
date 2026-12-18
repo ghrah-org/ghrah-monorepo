@@ -1,3 +1,4 @@
+import { templateMember } from "./template-member.ts";
 import { expect, test } from "@playwright/test";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
@@ -77,7 +78,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     });
     const template = await call("subject/agent-templates/create", {
       request_id: "template",
-      config: { namespace: "e2e", name: "attachments", endpoint_name: "test-vision", abilities: [conversation] },
+      config: { metadata: { namespace: "e2e", name: "attachments" }, model: { endpoint_name: "test-vision" }, available_members: [conversation].map(templateMember) },
     });
     const { agent_id } = await subject("project-agent-create", {
       project_id, request_id: "agent", name: "图像助理", template_id: template.template_id,

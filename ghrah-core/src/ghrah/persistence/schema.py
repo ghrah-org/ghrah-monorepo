@@ -2,6 +2,9 @@
 
 import sqlite3
 
+from ghrah.agents.instance_store import SCHEMA as INSTANCE_SCHEMA
+from ghrah.agents.instance_store import SCHEMA_COMPONENT
+from ghrah.agents.instance_store import SCHEMA_VERSION as INSTANCE_VERSION
 from ghrah.agents.retirement import SCHEMA as AGENT_RETIREMENT_SCHEMA
 from ghrah.communication.managed_messages import MANAGED_MESSAGE_SCHEMA
 from ghrah.communication.room_history import ROOM_HISTORY_SCHEMA
@@ -36,9 +39,8 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 45
+SCHEMA_VERSION = 46
 _MODEL_OPTIONS = "model_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(model_options))"
-_AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
 CREATE TABLE agent_execution_policies (
     agent_id TEXT PRIMARY KEY REFERENCES agents(agent_id),
@@ -159,41 +161,6 @@ SCHEMA = (
         CHECK ((package = '') = (version = ''))
     )
     """,
-    """
-    CREATE TABLE ability_grants (
-        agent_id TEXT NOT NULL REFERENCES agents(agent_id),
-        package TEXT NOT NULL,
-        version TEXT NOT NULL,
-        member TEXT NOT NULL,
-        source TEXT NOT NULL CHECK (source IN ('admin', 'template')),
-        allowed INTEGER NOT NULL CHECK (allowed IN (0, 1)),
-        PRIMARY KEY (agent_id, package, version, member, source),
-        FOREIGN KEY (package, version, member) REFERENCES ability_members(package, version, member)
-    )
-    """,
-    """
-    CREATE VIEW allowed_tool_grants AS
-    SELECT agent_id, package, version, member
-    FROM ability_grants
-    GROUP BY agent_id, package, version, member
-    HAVING COALESCE(
-        MAX(CASE WHEN source = 'admin' THEN allowed END),
-        MAX(CASE WHEN source = 'template' THEN allowed END)
-    ) = 1
-    """,
-    f"""
-    CREATE TABLE tool_bindings (
-        binding_id TEXT PRIMARY KEY,
-        agent_id TEXT NOT NULL REFERENCES agents(agent_id),
-        name TEXT NOT NULL,
-        package TEXT NOT NULL,
-        version TEXT NOT NULL,
-        member TEXT NOT NULL,
-        {_AGENT_DEFAULT_BINDING},
-        UNIQUE (agent_id, name),
-        FOREIGN KEY (package, version, member) REFERENCES ability_members(package, version, member)
-    )
-    """,
     CREATIONS,
     *MODEL_USAGE_SCHEMA,
     *ACTION_CHAIN_STORAGE_SCHEMA,
@@ -238,6 +205,9 @@ SCHEMA = (
     *HUMAN_INPUT_SCHEMA,
     *HISTORY_SCHEMA,
     AGENT_RETIREMENT_SCHEMA,
+    *INSTANCE_SCHEMA,
+    f"""INSERT INTO agent_schema_versions (component, version)
+        VALUES ('{SCHEMA_COMPONENT}', {INSTANCE_VERSION})""",
 )
 
 

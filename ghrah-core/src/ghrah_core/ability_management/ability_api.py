@@ -3,9 +3,20 @@
 import re
 from dataclasses import asdict
 from inspect import signature
+from uuid import uuid4
 
+from ghrah.ability.member_bindings import (
+    bound_member_ref,
+    derived_aliases,
+    effective_tools,
+    member_package,
+)
 from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import ToolRef
+from ghrah.ability.records import (
+    ToolRef,
+    qualified_member_name,
+    runtime_member_name,
+)
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah.validation import identifier
@@ -26,7 +37,10 @@ ACTIONS = (
     "ability_unbind",
     "ability_bindings",
     "ability_bindings_replace",
+    "ability_members_update",
 )
+
+_MEMBER_KEYS = ("namespace", "name", "member", "type", "version", "ability_type", "data")
 
 PAGE_SIZE = 20
 
@@ -62,6 +76,7 @@ class AbilityApi:
             "ability_unbind": self.unbind,
             "ability_bindings": self.binding_snapshot,
             "ability_bindings_replace": self.replace_bindings,
+            "ability_members_update": self.update_members,
         }
         self._handlers = {name: (handler, signature(handler)) for name, handler in handlers.items()}
 
@@ -182,6 +197,185 @@ class AbilityApi:
                 "bindable": state is not None and state.bindable,
             }
         )
+
+    def _instance_members(self, agent_id: str) -> list[dict]:
+        raw = self._core.abilities.instance_member_snapshot(agent_id)
+        members = []
+        for stored in raw:
+            package = member_package(stored)
+            member = qualified_member_name(package, stored["member"])
+            local = runtime_member_name(package, member)
+            versions = self._library.member_versions(package, local)
+            version = stored.get("version") or ""
+            entry = {
+                **stored,
+                "member": member,
+                "version": version or "",
+                "data": dict(stored.get("data", {})),
+            }
+            entry["_versions"] = versions
+            members.append(entry)
+        return members
+
+    def list_instance_members(self, *, agent_id: str) -> ProviderResult:
+        """列出实例成员池的可见与绑定状态，以及可切换的版本。"""
+        identifier(agent_id, "Agent 标识")
+        items = []
+        for stored in self._instance_members(agent_id):
+            package = member_package(stored)
+            local = runtime_member_name(package, stored["member"])
+            ref = ToolRef(package, stored["version"], local)
+            state = self._library.state(ref) if ref.version else None
+            try:
+                definition = self._library.member(ref)
+            except CoreError:
+                definition = None
+            problem = (
+                self._core.abilities.member_problem(ref)
+                if ref.version
+                else "缺少有效版本，无法解析绑定成员"
+            )
+            axes = stored.get("axes") or {}
+            bind = bool(axes.get("bind"))
+            versions = stored.pop("_versions")
+            items.append(
+                {
+                    "ref": {**asdict(ref), "member": stored["member"]},
+                    "description": (
+                        definition.get("description", "")
+                        if definition is not None
+                        else str(stored.get("data", {}).get("description", ""))
+                    ),
+                    "kind": stored["type"],
+                    "visible": bool(axes.get("visible", True)),
+                    "bind": bind,
+                    "allowed": bind,
+                    "bindable": bool(state and state.bindable),
+                    "grantable": bool(state and state.grantable),
+                    "available": bool(
+                        definition is not None
+                        and problem is None
+                        and self._library.template_candidate(ref)
+                    ),
+                    "problem": problem,
+                    "bindings": sorted(effective_tools(stored)),
+                    "versions": versions,
+                }
+            )
+        return _result({"items": items, "next_cursor": None})
+
+    def update_members(self, *, agent_id: str, members: list) -> ProviderResult:
+        """以完整成员列表保存实例版本、可见性与绑定状态。"""
+        identifier(agent_id, "Agent 标识")
+        if not isinstance(members, list) or len(members) > 300:
+            raise CoreError("INVALID_ARGUMENT", "实例成员列表无效")
+        previous = {
+            (member_package(item), item["member"]): item
+            for item in self._instance_members(agent_id)
+        }
+        desired, seen = [], set()
+        pending = {}
+        for item in members:
+            if (
+                not isinstance(item, dict)
+                or item.keys() != {"ref", "visible", "bind"}
+                or type(item["visible"]) is not bool
+                or type(item["bind"]) is not bool
+            ):
+                raise CoreError("INVALID_ARGUMENT", "实例成员项无效")
+            requested = _ref(item["ref"])
+            package = requested.package
+            ref = ToolRef(
+                package, requested.version, runtime_member_name(package, requested.member)
+            )
+            visible, bind = item["visible"], item["bind"]
+            if bind and not visible:
+                raise CoreError("INVALID_ARGUMENT", "已绑定成员必须可见")
+            key = (package, qualified_member_name(package, requested.member))
+            if key in seen:
+                raise CoreError("INVALID_ARGUMENT", "同一成员只能选择一个版本")
+            seen.add(key)
+            old = previous.get(key)
+            old_ref = (
+                ToolRef(package, old["version"], runtime_member_name(package, old["member"]))
+                if old is not None and old["version"]
+                else None
+            )
+            if old_ref != ref:
+                if self._library.template_candidate(ref) is None:
+                    raise CoreError("ABILITY_UNAVAILABLE", "指定能力成员版本当前不可用")
+                definition = self._library.member(ref)
+                entry = {name: definition[name] for name in _MEMBER_KEYS}
+                entry["version"] = ref.version
+                entry["data"] = dict(entry["data"])
+                mcp = entry["data"].pop("mcp", None)
+                if mcp is not None:
+                    entry["type"] = "mcp"
+                    entry["data"].update(server=mcp["server"], tool=mcp["tool"])
+                    if mcp.get("read_only"):
+                        entry["data"]["read_only"] = True
+            else:
+                assert old is not None
+                entry = {name: old[name] for name in _MEMBER_KEYS}
+            axes: dict = {"visible": visible, "bind": bind}
+            old_axes = old.get("axes", {}) if old else {}
+            if bind and old_ref == ref and old_axes.get("bind"):
+                axes = {**old_axes, **axes}
+            elif bind and entry["type"] != "skill":
+                pending[ref] = axes
+            entry["axes"] = axes
+            desired.append(entry)
+        desired.sort(
+            key=lambda item: (item["namespace"], item["name"], item["version"], item["member"])
+        )
+        reserved = {name for item in desired for name in item["axes"].get("tools", {})}
+        aliases = derived_aliases(
+            list(pending),
+            reserved=reserved,
+            completion=self._core.abilities.registry.permits_turn_completion,
+        )
+        for ref, name in aliases.items():
+            pending[ref]["tools"] = {name: {"id": uuid4().hex, "default": True}}
+        bound = [bound_member_ref(item) for item in desired if item["axes"]["bind"]]
+        changed = self._core.abilities.replace_instance_members(agent_id, desired, bound)
+        return _result({"changed": changed}, changed)
+
+    def set_member_bound(self, *, agent_id: str, ref: dict, bind: bool) -> ProviderResult:
+        """按实例成员池语义切换单个成员的绑定即授权状态。"""
+        identifier(agent_id, "Agent 标识")
+        requested = _ref(ref)
+        package = requested.package
+        tool = ToolRef(package, requested.version, runtime_member_name(package, requested.member))
+        entries = self._instance_members(agent_id)
+        members, found = [], False
+        for entry in entries:
+            entry.pop("_versions", None)
+            package = member_package(entry)
+            local = runtime_member_name(package, entry["member"])
+            current = ToolRef(package, entry["version"], local)
+            if (package, local) == (tool.package, tool.member):
+                if bind and current != tool:
+                    raise CoreError("ABILITY_VERSION_MISMATCH", "请先切换该成员的版本")
+                found = True
+                desired_bind = bind
+            else:
+                desired_bind = bool((entry.get("axes") or {}).get("bind"))
+            members.append(
+                {
+                    "ref": {**asdict(current), "member": entry["member"]},
+                    "visible": bool((entry.get("axes") or {}).get("visible", True)),
+                    "bind": desired_bind,
+                }
+            )
+        if not found:
+            if not bind:
+                return _result({"allowed": False, "changed": False})
+            public_ref = {
+                **asdict(requested),
+                "member": qualified_member_name(requested.package, requested.member),
+            }
+            members.append({"ref": public_ref, "visible": True, "bind": True})
+        return self.update_members(agent_id=agent_id, members=members)
 
     def grant(self, *, agent_id: str, ref: dict) -> ProviderResult:
         """持久化管理员授权。"""

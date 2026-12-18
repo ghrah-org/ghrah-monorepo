@@ -33,7 +33,6 @@ CREATE = {
             "version": "0.1.0",
             "member": "branch_info",
             "kind": "operation",
-            "default_binding": "info",
         },
     ],
 }
@@ -448,7 +447,7 @@ async def test_managed_core_consumes_pending_turn_after_restart_without_subject(
     assert len(requests) == 1
     assert requests[0]["messages"][0]["content"] == "指定分支配置"
     assert requests[0]["temperature"] == 0.3
-    assert requests[0]["tools"][0]["function"]["name"] == "info"
+    assert requests[0]["tools"][0]["function"]["name"] == "branch_info"
     with open_core(database) as core:
         assert core.messages.turn(agent, turn["turn_id"]).reply.text == "已完成"
         assert core.agents.get(agent).instance_id is None

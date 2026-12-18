@@ -1,3 +1,4 @@
+import json
 import sqlite3
 
 import pytest
@@ -17,7 +18,7 @@ from ghrah_subject.storage import SubjectError, open_database
 from ghrah_subject.template_store import Templates
 
 
-def test_template_defaults_can_be_narrowed_renamed_and_replayed(tmp_path):
+def test_template_snapshot_keeps_all_members_and_binds_only_selected(tmp_path):
     info = {
         "package": "ghrah.core",
         "version": "0.1.0",
@@ -34,12 +35,26 @@ def test_template_defaults_can_be_narrowed_renamed_and_replayed(tmp_path):
                 "creator",
                 request_id="t",
                 config={
-                    "namespace": "demo",
-                    "name": "agent",
-                    "abilities": [
-                        {**info, "default_binding": "branch_info"},
-                        {**ask, "default_binding": "ask"},
+                    "metadata": {"namespace": "demo", "name": "agent"},
+                    "available_members": [
+                        {
+                            "namespace": "ghrah",
+                            "name": "core",
+                            "member": "ghrah.core.branch_info",
+                            "type": "operation",
+                            "version": "0.1.0",
+                            "ability_type": "external",
+                        },
+                        {
+                            "namespace": "ghrah",
+                            "name": "human_input",
+                            "member": "ghrah.human_input.ask",
+                            "type": "operation",
+                            "version": "0.1.0",
+                            "ability_type": "external",
+                        },
                     ],
+                    "permission_request": {"auto_approve": ["branch_info"]},
                 },
             )
             .value
@@ -47,13 +62,14 @@ def test_template_defaults_can_be_narrowed_renamed_and_replayed(tmp_path):
         store = AgentStore(db)
         args = (project, template["template_id"], 1, "项目 Agent", "")
         complete, _ = store.prepare("creator", "all", *args, None)
-        assert [item["default_binding"] for item in complete["abilities"]] == [
-            "branch_info",
-            "ask",
-        ]
-        narrowed, _ = store.prepare("creator", "one", *args, [{**info, "default_binding": "info"}])
-        assert narrowed["abilities"] == [{**info, "default_binding": "info"}]
+        assert complete["abilities"] == [info, ask]
+        assert complete["visible_abilities"] == [info, ask]
+        narrowed, _ = store.prepare("creator", "one", *args, [info])
+        assert narrowed["abilities"] == [info]
+        assert narrowed["visible_abilities"] == [info, ask]
         assert store.prepare("creator", "all", *args, [ask, info])[0] == complete
+        with pytest.raises(SubjectError, match="能力成员引用无效"):
+            store.prepare("creator", "rejected", *args, [{**info, "default_binding": "info"}])
 
         api = AgentManagement(core, AbilityLibrary(core, None, core_tools))
         before, created = api.create(SUBJECT_PRINCIPAL, **narrowed)
@@ -63,37 +79,36 @@ def test_template_defaults_can_be_narrowed_renamed_and_replayed(tmp_path):
         assert core.abilities.granted_members(agent) == (
             ToolRef("ghrah.core", "0.1.0", "branch_info"),
         )
-        original = core.abilities.binding_snapshot(agent)
-        assert [binding["name"] for binding in original["bindings"]] == ["info"]
-        with pytest.raises(CoreError, match="创建编号"):
+        assert [item["name"] for item in core.abilities.binding_snapshot(agent)["bindings"]] == [
+            "branch_info"
+        ]
+        snapshots = {
+            item["member"]: item
+            for item in json.loads(
+                core.agents._db.execute(
+                    "SELECT members FROM agent_instances WHERE agent_id = ?", (agent,)
+                ).fetchone()[0]
+            )
+        }
+        axes = snapshots["ghrah.core.branch_info"]["axes"]
+        assert axes["visible"] and axes["bind"]
+        binding = core.abilities.binding_snapshot(agent)["bindings"][0]
+        assert axes["tools"] == {"branch_info": {"default": True, "id": binding["binding_id"]}}
+        assert snapshots["ghrah.human_input.ask"]["axes"] == {"visible": True, "bind": False}
+        with pytest.raises(CoreError, match="能力成员引用无效"):
             api.create(
                 SUBJECT_PRINCIPAL,
                 **(narrowed | {"abilities": [{**info, "default_binding": "other"}]}),
             )
 
-        core.abilities.revoke(agent, ToolRef("ghrah.core", "0.1.0", "branch_info"))
+        # 原有的工具绑定管理不随创建入口移除。
+        branch_ref = ToolRef("ghrah.core", "0.1.0", "branch_info")
+        core.abilities.bind(agent, "info", branch_ref)
+        assert {
+            binding["name"] for binding in core.abilities.binding_snapshot(agent)["bindings"]
+        } == {"info", "branch_info"}
+        core.abilities.revoke(agent, branch_ref)
         assert not core.abilities.binding_snapshot(agent)["bindings"]
-
-        db_core = core.abilities._db
-        db_core.execute("""
-            CREATE TRIGGER fail_default BEFORE INSERT ON tool_bindings WHEN new.name = 'ask'
-            BEGIN SELECT RAISE(ABORT, 'fail default'); END
-        """)
-        with pytest.raises(sqlite3.IntegrityError, match="fail default"):
-            api.create(SUBJECT_PRINCIPAL, **complete)
-        for table in (
-            "agents",
-            "action_chain_branches",
-            "action_chain_nodes",
-            "agent_configuration_seeds",
-            "ability_grants",
-            "agent_creations",
-        ):
-            assert db_core.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == (
-                2 if table == "ability_grants" else 1
-            )
-        assert db_core.execute("SELECT count(*) FROM tool_bindings").fetchone()[0] == 0
-        db_core.execute("DROP TRIGGER fail_default")
 
     with open_core(core_path) as core:
         api = AgentManagement(core, AbilityLibrary(core, None, core_tools))
@@ -102,11 +117,13 @@ def test_template_defaults_can_be_narrowed_renamed_and_replayed(tmp_path):
         receipt, created = api.create(
             SUBJECT_PRINCIPAL, **(complete | {"abilities": list(reversed(complete["abilities"]))})
         )
+        assert created
         assert api.create(SUBJECT_PRINCIPAL, **complete) == (receipt, False)
-        assert [
-            item["name"]
-            for item in core.abilities.binding_snapshot(receipt["agent_id"])["bindings"]
-        ] == ["ask", "branch_info"]
+        assert {
+            binding["name"]
+            for binding in core.abilities.binding_snapshot(receipt["agent_id"])["bindings"]
+        } == {"branch_info", "ask"}
+        assert len(core.abilities.granted_members(receipt["agent_id"])) == 2
 
 
 def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):
@@ -125,10 +142,18 @@ def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):
             "creator",
             request_id="t",
             config={
-                "namespace": "demo",
-                "name": "agent",
-                "system_prompt": "旧修订",
-                "abilities": [selected],
+                "metadata": {"namespace": "demo", "name": "agent"},
+                "prompt": {"system_prompt": "旧修订"},
+                "available_members": [
+                    {
+                        "namespace": "ghrah",
+                        "name": "core",
+                        "member": "ghrah.core.end_task",
+                        "type": "operation",
+                        "version": "0.1.0",
+                        "ability_type": "external",
+                    }
+                ],
             },
         ).value
         args = "creator", "one", project_id, version["template_id"], 1, "项目 Agent", "", [selected]
@@ -143,7 +168,9 @@ def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):
             "max_iterations",
             "communication_timeout",
             "abilities",
+            "visible_abilities",
         }
+        assert payload["visible_abilities"] == [selected]
         with pytest.raises(SubjectError, match="不属于该模板修订"):
             store.prepare(*(("creator", "bad", *args[2:-1]) + ([{**selected, "version": "9"}],)))
         # The deployment has changed since the template was saved.
@@ -151,7 +178,14 @@ def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):
         api = AgentManagement(core, library)
         with pytest.raises(CoreError, match="能力成员版本"):
             api.create(
-                SUBJECT_PRINCIPAL, **(payload | {"abilities": [{**selected, "version": "9"}]})
+                SUBJECT_PRINCIPAL,
+                **(
+                    payload
+                    | {
+                        "abilities": [{**selected, "version": "9"}],
+                        "visible_abilities": [{**selected, "version": "9"}],
+                    }
+                ),
             )
         assert core.agents.list() == ()
         receipt, created = api.create(SUBJECT_PRINCIPAL, **payload)
@@ -180,6 +214,124 @@ def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):
         assert core.agents.get(receipt["agent_id"]).system_prompt == "旧修订"
         grants = core.abilities.granted_members(receipt["agent_id"])
         assert grants == (ToolRef("ghrah.core", "0.1.0", "end_task"),)
+
+
+def test_creation_only_grants_members_and_rejects_bindings_for_all_packages(tmp_path):
+    core_member = {
+        "namespace": "ghrah",
+        "name": "core",
+        "member": "ghrah.core.search_tools",
+        "type": "operation",
+        "version": "0.2.0",
+        "ability_type": "kernel",
+    }
+    external_member = {
+        "namespace": "demo",
+        "name": "files",
+        "member": "demo.files.read_file",
+        "type": "operation",
+        "version": "1.2.0",
+        "ability_type": "external",
+    }
+    with open_database(tmp_path / "subject.sqlite3") as db:
+        project = Projects(db).create("creator", request_id="p", name="项目").value["project_id"]
+        template = (
+            Templates(db)
+            .create(
+                "creator",
+                request_id="t",
+                config={
+                    "metadata": {"namespace": "demo", "name": "agent"},
+                    "available_members": [core_member, external_member],
+                },
+            )
+            .value
+        )
+        store = AgentStore(db)
+        args = ("creator", "all", project, template["template_id"], 1, "项目 Agent", "")
+        payload, _ = store.prepare(*args, None)
+        assert payload["abilities"] == [
+            {
+                "package": "demo.files",
+                "version": "1.2.0",
+                "member": "read_file",
+                "kind": "operation",
+            },
+            {
+                "package": "ghrah.core",
+                "version": "0.2.0",
+                "member": "search_tools",
+                "kind": "operation",
+            },
+        ]
+        for member, alias in ((core_member, "search_tools"), (external_member, "read")):
+            with pytest.raises(SubjectError, match="能力成员引用无效"):
+                store.prepare(
+                    *(args[:1] + ("rejected",) + args[2:]),
+                    [{**member, "default_binding": alias}],
+                )
+
+
+def test_system_entry_template_only_grants_selected_operation(tmp_path):
+    with (
+        open_database(tmp_path / "subject.sqlite3") as db,
+        open_core(tmp_path / "core.sqlite3") as core,
+    ):
+        project = Projects(db).create("creator", request_id="p", name="项目").value["project_id"]
+        template = (
+            Templates(db)
+            .create(
+                "creator",
+                request_id="t",
+                config={
+                    "metadata": {"namespace": "demo", "name": "agent"},
+                    "available_members": [
+                        {
+                            "namespace": "ghrah",
+                            "name": "core",
+                            "member": "ghrah.core.search_tools",
+                            "type": "operation",
+                            "version": "0.2.0",
+                            "ability_type": "kernel",
+                        }
+                    ],
+                },
+            )
+            .value
+        )
+        store = AgentStore(db)
+        payload, _ = store.prepare(
+            "creator",
+            "core-only",
+            project,
+            template["template_id"],
+            1,
+            "项目 Agent",
+            "",
+            [
+                {
+                    "namespace": "ghrah",
+                    "name": "core",
+                    "member": "ghrah.core.search_tools",
+                    "type": "operation",
+                    "version": "0.2.0",
+                    "ability_type": "kernel",
+                }
+            ],
+        )
+        api = AgentManagement(core, AbilityLibrary(core, None, core_tools))
+        receipt, created = api.create(SUBJECT_PRINCIPAL, **payload)
+        assert created
+        agent = receipt["agent_id"]
+        ref = ToolRef("ghrah.core", "0.2.0", "search_tools")
+        assert core.abilities.granted_members(agent) == (ref,)
+        assert core.abilities.binding_snapshot(agent)["bindings"] == []
+        snapshots = json.loads(
+            core.agents._db.execute(
+                "SELECT members FROM agent_instances WHERE agent_id = ?", (agent,)
+            ).fetchone()[0]
+        )
+        assert snapshots[0]["axes"] == {"visible": True, "bind": True}
 
 
 def test_project_branch_reads_page_history_and_check_agent_and_room(tmp_path):

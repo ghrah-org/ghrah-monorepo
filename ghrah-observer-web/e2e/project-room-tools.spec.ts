@@ -1,3 +1,4 @@
+import { templateMember } from "./template-member.ts";
 import { expect, test } from "@playwright/test";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -78,7 +79,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     });
     const { template_id } = await call("subject/agent-templates/create", {
       request_id: "template",
-      config: { namespace: "e2e", name: "tools", endpoint_name: "tools", abilities: [conversation] },
+      config: { metadata: { namespace: "e2e", name: "tools" }, model: { endpoint_name: "tools" }, available_members: [conversation].map(templateMember) },
     });
     const { agent_id } = await project("project-agent-create", {
       project_id, request_id: "agent", name: "工具协作者", template_id,
@@ -236,10 +237,8 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const { template_id } = await call("subject/agent-templates/create", {
       request_id: "template",
       config: {
-        namespace: "e2e", name: "branch_fs", endpoint_name: "fs",
-        abilities: [conversation, ...names.map((name) => ({
-          ...fs(name), kind: "operation", default_binding: name,
-        }))],
+        metadata: { namespace: "e2e", name: "branch_fs" }, model: { endpoint_name: "fs" },
+        available_members: [conversation, ...names.map(fs)].map(templateMember),
       },
     });
     const { agent_id } = await project("project-agent-create", {
@@ -247,6 +246,13 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       template_revision: 1,
     });
     const agent = { project_id, agent_id };
+    const initialBindings = await call("core/ability/ability-bindings", { agent_id });
+    expect(initialBindings.bindings.map((item: { name: string }) => item.name)).toEqual(names);
+    const bindings = await call("core/ability/ability-bindings-replace", {
+      agent_id, expected_version: initialBindings.version,
+      bindings: names.map((name) => ({ ref: fs(name), name })),
+    });
+    expect(bindings.bindings.map((item: { name: string }) => item.name)).toEqual(names);
     async function room(name: string, key: string) {
       const { room_id } = await project("room-create", { project_id, request_id: key, name });
       const { branch_id } = await project("project-agent-branch-create", {
@@ -429,7 +435,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const { project_id } = await project("project-create", { request_id: "project", name: "配置回读" });
     const { template_id } = await call("subject/agent-templates/create", {
       request_id: "template",
-      config: { namespace: "e2e", name: "large", endpoint_name: "tools", abilities: [conversation] },
+      config: { metadata: { namespace: "e2e", name: "large" }, model: { endpoint_name: "tools" }, available_members: [conversation].map(templateMember) },
     });
     const { agent_id } = await project("project-agent-create", {
       project_id, request_id: "agent", name: "多工具助手", template_id, template_revision: 1,
@@ -439,6 +445,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const { default_branch_id } = await project("room-member-add", { ...agent, room_id, expected_revision: 0 });
     const grant = { ...agent, ref: sessionInfo };
     await project("project-agent-ability-grant", grant);
+    await project("project-agent-ability-unbind", { ...agent, name: sessionInfo.member });
     const names = Array.from({ length: 120 }, (_, i) => "alias" + String(i + 1).padStart(3, "0"));
     for (const name of names) await project("project-agent-ability-bind", { ...grant, name });
     await project("project-agent-start", agent);

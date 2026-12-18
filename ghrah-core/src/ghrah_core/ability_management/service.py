@@ -72,7 +72,8 @@ class AbilityManagement:
         routes = [
             {"method": "POST", "path": f"{HTTP_ROOT}/{name.replace('_', '-')}", "action": name}
             for name in (*API_ACTIONS, "catalog_import_status")
-            if name != "catalog_list" or config.get("publish_catalog_list") is True
+            if name != "ability_members_update"
+            and (name != "catalog_list" or config.get("publish_catalog_list") is True)
         ]
         if self._root is not None:
             routes.append(

@@ -247,6 +247,11 @@ description: Test notes
       await expect(dialog.getByRole("status").filter({ hasText: message + " test-notes 0.1.0" })).toBeVisible();
       await expect(dialog.locator(".ability-package").filter({ hasText: "test-notes" })).toBeVisible();
     }
+    const optionsResponse = await request.post(runtime.url + "/api/subject/agent-templates/member-options", { data: {} });
+    expect(optionsResponse.ok(), (await optionsResponse.text()).slice(0, 300)).toBe(true);
+    const options = await optionsResponse.json();
+    expect(options.items.length).toBeGreaterThan(0);
+    expect(options.items.some((item: { full_name: string }) => item.full_name === "test-notes")).toBe(true);
     const updatedChoices = await choices();
     expect(updatedChoices).toContainEqual(expect.objectContaining({
       package: "test-notes", version: "0.1.0", member: "test-notes", kind: "skill",
@@ -273,43 +278,37 @@ description: Test notes
     await editor.getByRole("textbox", { name: "系统提示词" }).fill("保留首个修订的提示词");
     const addPackage = async (name: string) => {
       await editor.getByRole("button", { name: "添加能力包" }).click();
-      await editor.getByRole("combobox", { name: "能力包", exact: true }).last()
-        .selectOption({ label: name + " v0.1.0" });
+      const picker = editor.getByRole("region", { name: "添加能力包" });
+      await picker.getByRole("button").filter({ hasText: name }).click();
+      if (name !== "test-notes") await editor.getByLabel(name + " 版本").selectOption("0.1.0");
     };
+    const member = (key: string) => editor.locator(".template-member-row")
+      .filter({ has: page.getByText(key, { exact: true }) }).getByRole("checkbox");
     await addPackage("ghrah.core");
-    for (const name of ["conversation Operation 需要支持纯文本回复的模型", "end_task Operation"]) {
-      const checkbox = editor.getByRole("checkbox", { name, exact: true });
-      await expect(checkbox).not.toBeChecked();
-      await checkbox.check();
+    for (const name of ["conversation", "end_task", "branch_info"]) {
+      await expect(member(name)).not.toBeChecked();
+      await member(name).check();
     }
-    await editor.getByRole("checkbox", { name: "branch_info Operation" }).check();
     await addPackage("ghrah.fs");
-    await editor.getByRole("checkbox", { name: "read_file Operation" }).check();
-    await editor.getByText("已选成员的默认绑定").click();
-    await editor.getByRole("checkbox", { name: "默认绑定 read_file" }).check();
-    await editor.getByLabel("默认工具名 read_file").fill("inspect_file");
-    await expect(editor.getByRole("checkbox", { name: "write_file Operation" })).toBeEnabled();
+    await member("read_file").check();
+    await expect(member("write_file")).toBeEnabled();
     await addPackage("test-notes");
-    await editor.getByRole("checkbox", { name: "test-notes Skill" }).check();
+    await member("test-notes").check();
 
     await editor.getByRole("button", { name: "取消" }).click();
     const discard = dialog.getByRole("alertdialog", { name: "放弃模板编辑" });
     await expect(discard).toBeVisible();
     await discard.getByRole("button", { name: "继续编辑" }).click();
     await expect(editor.getByRole("textbox", { name: "显示标题" })).toHaveValue("写作助手");
-    await expect(editor.getByRole("checkbox", { name: "test-notes Skill" })).toBeChecked();
+    await expect(member("test-notes")).toBeChecked();
     await editor.getByRole("button", { name: "保存模板" }).click();
     await expect(templatePage.getByRole("button", { name: "查看 example.writer v1" })).toBeVisible();
     await templatePage.getByRole("button", { name: "编辑", exact: true }).click();
     editor = dialog.getByRole("dialog", { name: "编辑 Agent 模板" });
-    await expect(editor.getByRole("checkbox", { name: /conversation Operation/ })).toBeChecked();
-    await editor.getByText("已选成员的默认绑定").click();
-    const selected = editor.getByRole("list", { name: "已选成员" });
-    await expect(selected.getByText("ghrah.core · 0.1.0 · branch_info")).toBeVisible();
-    await expect(selected.getByText("ghrah.core · 0.1.0 · conversation")).toHaveCount(0);
-    await expect(selected.getByText("ghrah.core · 0.1.0 · end_task")).toBeVisible();
-    await expect(selected.getByText("ghrah.fs · 0.1.0 · read_file")).toBeVisible();
-    await expect(selected.getByLabel("默认工具名 read_file")).toHaveValue("inspect_file");
+    const selected = editor.getByRole("region", { name: "已选成员快照" });
+    for (const name of ["ghrah.core.branch_info", "ghrah.core.conversation", "ghrah.core.end_task", "ghrah.fs.read_file", "test-notes.test-notes"]) {
+      await expect(selected.getByRole("button", { name: "移除 " + name, exact: true })).toBeVisible();
+    }
     await editor.getByRole("textbox", { name: "系统提示词" }).fill("第二个修订");
     await editor.getByRole("button", { name: "保存模板" }).click();
     await expect(templatePage.getByRole("button", { name: "查看 example.writer v2" })).toBeVisible();

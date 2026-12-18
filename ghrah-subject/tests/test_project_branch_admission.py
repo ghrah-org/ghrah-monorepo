@@ -73,7 +73,9 @@ async def test_project_admission_shares_text_and_serializes_work_before_and_afte
         written = workspace / "receipt.txt"
 
         async with _edition(manifest, {}) as call:
-            agent, ((first, _), (second, second_session)) = await _create_agent(call, workspace)
+            agent, ((first, first_session), (second, second_session)) = await _create_agent(
+                call, workspace
+            )
             project = {"project_id": agent["project_id"]}
             third = await call(
                 "project/room-create", {**project, "request_id": "tools", "name": "工具分支"}
@@ -105,7 +107,7 @@ async def test_project_admission_shares_text_and_serializes_work_before_and_afte
             )
             await call(_AGENT + "ability-grant", {**agent, "ref": _WRITE})
 
-            async def configure(room_id, branch_id, endpoint):
+            async def configure(room_id, branch_id, endpoint, selection):
                 scope = {**agent, "room_id": room_id, "branch_id": branch_id}
                 before = await call(_AGENT + "branch-configuration", scope)
                 await call(
@@ -113,14 +115,16 @@ async def test_project_admission_shares_text_and_serializes_work_before_and_afte
                     {
                         **scope,
                         "expected_head": before["head_node_id"],
-                        "request_id": f"configure-{endpoint}",
+                        "request_id": f"configure-{room_id}",
                         "configuration": {**before["configuration"], "model_endpoint": endpoint},
-                        "tool_selection": [{"ref": _WRITE}],
+                        "tool_selection": selection,
                     },
                 )
 
-            await configure(second.room_id, second_session.branch_id, "verified-text")
-            await configure(tool_room, tool_session["default_branch_id"], "fixture-model")
+            await configure(first.room_id, first_session.branch_id, "fixture-model", [])
+            selected = [{"ref": _WRITE}]
+            await configure(second.room_id, second_session.branch_id, "verified-text", selected)
+            await configure(tool_room, tool_session["default_branch_id"], "fixture-model", selected)
             await call(
                 _AGENT + "execution-configure",
                 {**agent, "configured_slots": 2, "expected_revision": 0},

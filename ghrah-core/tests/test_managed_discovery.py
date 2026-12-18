@@ -21,7 +21,6 @@ from ghrah.agents.directory import AgentTemplate
 from ghrah.agents.model_usage import MeteredReply
 from ghrah.agents.turn_executor import TurnSignal
 from ghrah.agents.turn_state import ToolCall, ToolResult
-from ghrah.chat.actor import Message
 from ghrah.communication.records import BranchTarget, TurnControlCommand
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
@@ -86,7 +85,7 @@ async def test_managed_discovery_lists_exact_versions_and_executes_unbound_targe
 
             async def step_for_turn(self, inputs, tools, call_id):
                 assert {tool.ref for tool in tools} == set(DISCOVERY_ENTRIES)
-                if isinstance(inputs[-1], Message):
+                if not any(isinstance(item, ToolResult) for item in inputs):
                     return _reply(
                         call_id,
                         _call("page-one", SEARCH_TOOLS, query="echo", limit=1),
@@ -169,7 +168,7 @@ async def test_managed_dispatch_checks_scope_and_both_live_grants(tmp_path, with
             managed_tool_calls = supports_tool_calls = supports_conversation = True
 
             async def step_for_turn(self, inputs, _tools, call_id):
-                if isinstance(inputs[-1], Message):
+                if not any(isinstance(item, ToolResult) for item in inputs):
                     core.abilities.grant(agent, SECOND_REF)
                     if withdraw:
                         core.abilities.revoke(agent, EXECUTE_TOOL if withdraw == "entry" else REF)
@@ -203,7 +202,7 @@ async def test_managed_dispatch_never_replays_an_interrupted_call(tmp_path):
         managed_tool_calls = supports_tool_calls = supports_conversation = True
 
         async def step_for_turn(self, inputs, _tools, call_id):
-            if isinstance(inputs[-1], Message):
+            if not any(isinstance(item, ToolResult) for item in inputs):
                 return _reply(call_id, _execute("interrupted", REF, value="once"))
             assert inputs[-1] == ToolResult(
                 "interrupted", {"error": "TOOL_INTERRUPTED", "effect": "unknown"}

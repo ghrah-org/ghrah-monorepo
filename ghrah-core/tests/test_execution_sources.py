@@ -26,7 +26,6 @@ from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.model_usage import MeteredReply
 from ghrah.agents.turn_executor import TurnSignal
 from ghrah.agents.turn_state import ToolCall, ToolResult
-from ghrah.chat.actor import Message
 from ghrah.communication.records import BranchTarget
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
@@ -55,7 +54,7 @@ class Model:
         self.calls, self.check = calls, check
 
     async def step_for_turn(self, inputs, tools, call_id):
-        if isinstance(inputs[-1], Message):
+        if not any(isinstance(item, ToolResult) for item in inputs):
             names = {tool.name for tool in tools}
             assert all(call.name in names for call in self.calls)
             if self.during:
@@ -87,7 +86,7 @@ async def test_installed_python_needs_deployment_pin_and_receives_model_call_id(
         with closing(AbilityLibrary(core, root, core_tools)):
             agent, claim = _claim(core, (LOCAL,))
             assert not core.abilities.managed_declarable(LOCAL)
-            with pytest.raises(CoreError, match="没有该工具"):
+            with pytest.raises(CoreError, match="可执行实现未装配"):
                 await core.abilities.execute_granted(claim.run, LOCAL, {"text": "call-id"})
             core.messages.complete(claim, "读取完毕")
         with closing(

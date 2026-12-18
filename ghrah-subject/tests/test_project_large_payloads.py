@@ -30,18 +30,22 @@ async def test_template_create_update_get_and_apply(tmp_path, monkeypatch):
 
     async with _project(tmp_path, model) as (call, agent, _, _db):
         path = "agent-templates/"
-        config = {"namespace": "test", "name": "large", "system_prompt": "a" * 17000}
+        config = {
+            "metadata": {"namespace": "test", "name": "large"},
+            "prompt": {"system_prompt": "a" * 17000},
+        }
         first = await call(path + "create", {"request_id": "large", "config": config})
         scope = {"template_id": first["template_id"]}
         text = "长文本" * 30001
         updated = await call(
-            path + "update", {**scope, "expected_revision": 1, "config": {"system_prompt": text}}
+            path + "update",
+            {**scope, "expected_revision": 1, "config": {"prompt": {"system_prompt": text}}},
         )
         assert updated["revision"] == 2
-        assert (await call(path + "get", scope))["system_prompt"] == text
-        assert (await call(path + "get", {**scope, "revision": 1}))["system_prompt"] == config[
+        assert (await call(path + "get", scope))["prompt"]["system_prompt"] == text
+        assert (await call(path + "get", {**scope, "revision": 1}))["prompt"][
             "system_prompt"
-        ]
+        ] == config["prompt"]["system_prompt"]
         created = await call(
             _AGENT + "create",
             {

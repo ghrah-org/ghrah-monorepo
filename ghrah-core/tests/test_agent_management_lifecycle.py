@@ -25,7 +25,6 @@ def test_generic_creation_is_atomic_and_independent_of_project_sources(tmp_path)
                 "member": "branch_info",
                 "version": "0.1.0",
                 "kind": "operation",
-                "default_binding": "info",
             }
         ],
     }

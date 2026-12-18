@@ -2,6 +2,7 @@ import type { ObserverHost, ObserverJson } from "@ghrah/observer-web/host";
 import type { AppearanceScope } from "./appearance.ts";
 import type { RoomDirectory } from "./room-directory.ts";
 import type { ProjectView } from "./project-navigation.ts";
+import { templatesApi } from "./template-client.ts";
 
 export type Arguments = Record<string, ObserverJson>;
 export type RestartPolicy = "resume" | "pause" | "drop";
@@ -263,6 +264,7 @@ export function managementApi(host: ObserverHost) {
     host.request(`/api/subject/project/${action}`, "POST", { body, signal });
   return {
     call,
+    templateMemberOptions: (signal: AbortSignal) => templatesApi(host).memberOptions(signal),
     projects: async (cursor: string | null, signal: AbortSignal) =>
       page(await call("project-list", { cursor, include_archived: true }, signal), project),
     rooms: async (project_id: string, cursor: string | null, signal: AbortSignal) =>

@@ -60,6 +60,7 @@ async def test_complete_configuration_after_model_claim(tmp_path, monkeypatch, c
         ]
         grant = {**agent, "ref": _READ_REF}
         await call(_AGENT + "ability-grant", grant)
+        await call(_AGENT + "ability-unbind", {**agent, "name": _READ_REF["member"]})
         for name in names:
             await call(_AGENT + "ability-bind", {**grant, "name": name})
         initial = await call(_READ, a)

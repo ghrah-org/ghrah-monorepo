@@ -48,7 +48,7 @@ def iteration_at(
         "delivery_cutoff": fixed.delivery_cutoff,
         "configuration_cutoff": fixed.configuration_cutoff,
         "delivery_ids": list(fixed.delivery_ids),
-        "inputs": [input_wire(item) for item in checkpoint.inputs],
+        "inputs": [input_wire(item) for item in checkpoint.model_inputs()],
         "replacements": [list(item) for item in checkpoint.replacements],
         "managed": fixed.managed,
         "policy": fixed.policy.model_dump(mode="json"),

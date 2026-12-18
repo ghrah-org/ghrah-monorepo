@@ -13,6 +13,7 @@ from ghrah.agents.branch_fork import check_inherited_tools
 from ghrah.agents.branch_tools import default_bindings, require_selected_bindings
 from ghrah.agents.configuration_updates import Update, adopt, pending
 from ghrah.agents.managed_compaction import record_selection
+from ghrah.agents.skill_catalog import bound_skills_message
 from ghrah.agents.turn_contracts import ModelCandidate, ModelToolSupport, TurnAdmission
 from ghrah.agents.turn_state import ExecutionCheckpoint, ToolCall, ToolResult
 from ghrah.chat.actor import Message, ModelError
@@ -212,7 +213,7 @@ def _record(
         confirm(claim)
         if snapshot.source_node_id != original_source:
             budget.check(
-                request.model.measure_input(tuple(state.inputs), request.tools, request.call_id)
+                request.model.measure_input(state.model_inputs(), request.tools, request.call_id)
             )
     if delivery_ids:
         head = messages.consume_supplements(
@@ -304,6 +305,11 @@ async def prepare_request(
         }
     )
     trial.claim = claim = replace(claim, tool_policy=policy)
+    if selection is not None:
+        reminder = bound_skills_message(abilities, claim.run.agent_id)
+        state.skill_prompt = reminder.text if reminder else None
+    else:
+        reminder = Message("user", state.skill_prompt) if state.skill_prompt else None
     fold_bytes = await budget.prepare(
         trial,
         model,
@@ -311,6 +317,7 @@ async def prepare_request(
         tools,
         call_id,
         managed=managed,
+        reminder=reminder,
         frozen=selection is None,
         changing=changing,
     )
@@ -332,6 +339,8 @@ async def prepare_request(
                 ).tool_policy
                 if verified != resolved:
                     raise CoreError("ABILITY_DENIED", "预检期间工具声明或授权发生变化")
+            if bound_skills_message(abilities, claim.run.agent_id) != reminder:
+                raise CoreError("ABILITY_DENIED", "预检期间技能授权或正文发生变化")
             head = _record(
                 db, messages, abilities, budget, trial, request, request_id, selection, managed
             )
