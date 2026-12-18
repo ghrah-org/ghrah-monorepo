@@ -2,15 +2,12 @@
 
 from typing import Any
 
-from ghrah_core.ability_management.ability_api import ACTIONS as API_ACTIONS
 from ghrah_core.entity import ActionOutcome, CallContext
 
 from ..actions import Action
 from ..codec import RawArguments
 from ..routes import RouteSpec
 from .base import as_outcome
-
-_API_ACTIONS = tuple(name for name in API_ACTIONS if name != Action.AGENT_ABILITY_UPDATE_MEMBERS)
 
 
 class AbilityFacade:
