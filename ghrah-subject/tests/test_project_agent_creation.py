@@ -93,7 +93,12 @@ def test_template_snapshot_keeps_all_members_and_binds_only_selected(tmp_path):
                 ).fetchone()[0]
             )
         }
-        assert snapshots["ghrah.core.branch_info"]["axes"] == {"visible": True, "bind": True}
+        branch_axes = snapshots["ghrah.core.branch_info"]["axes"]
+        assert branch_axes["visible"] is True
+        assert branch_axes["bind"] is True
+        assert set(branch_axes["tools"]) == {"branch_info"}
+        assert branch_axes["tools"]["branch_info"]["default"] is True
+        assert isinstance(branch_axes["tools"]["branch_info"]["id"], str)
         assert snapshots["ghrah.human_input.ask"]["axes"] == {"visible": True, "bind": False}
         with pytest.raises(CoreError, match="能力成员引用无效"):
             api.create(
@@ -101,12 +106,12 @@ def test_template_snapshot_keeps_all_members_and_binds_only_selected(tmp_path):
                 **(narrowed | {"abilities": [{**info, "default_binding": "other"}]}),
             )
 
-        # 原有的工具绑定管理不随创建入口移除。
+        # 原有的工具绑定管理不随创建入口移除；默认别名替换同成员的自动派生名。
         branch_ref = ToolRef("ghrah.core", "0.1.0", "branch_info")
         core.abilities.bind(agent, "info", branch_ref)
-        assert {
+        assert [
             binding["name"] for binding in core.abilities.binding_snapshot(agent)["bindings"]
-        } == {"info", "branch_info"}
+        ] == ["info"]
         core.abilities.revoke(agent, branch_ref)
         assert not core.abilities.binding_snapshot(agent)["bindings"]
 
@@ -331,7 +336,12 @@ def test_system_entry_template_only_grants_selected_operation(tmp_path):
                 "SELECT members FROM agent_instances WHERE agent_id = ?", (agent,)
             ).fetchone()[0]
         )
-        assert snapshots[0]["axes"] == {"visible": True, "bind": True}
+        axes = snapshots[0]["axes"]
+        assert axes["visible"] is True
+        assert axes["bind"] is True
+        assert set(axes["tools"]) == {"search_tools"}
+        assert axes["tools"]["search_tools"]["default"] is True
+        assert isinstance(axes["tools"]["search_tools"]["id"], str)
 
 
 def test_project_branch_reads_page_history_and_check_agent_and_room(tmp_path):
