@@ -13,6 +13,7 @@ source_inputs = [
     "ghrah-core/LICENSES",
     "examples/core-minimal/services/core-runtime.toml",
     "ghrah-core/core-abilities.toml",
+    "ghrah-core/core-management.toml",
 ]
 uv_constraints = "examples/subject-project-v2/uv-build-constraints.txt"
 depends_on = ["ghrah-kernel"]
