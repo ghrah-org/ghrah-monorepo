@@ -25,6 +25,14 @@ ghrah-agentconf-client = { workspace = true }
 ghrah-agent-room-example = { workspace = true }
 
 [dependency-groups]
+# 外部组件的运行依赖由发行方锁定，仅在发行版选入同名组件时导出。
+component-mei = [
+    "jsonschema>=4.26",
+    "packaging>=26.3",
+    "pydantic>=2.12,<3",
+    "pyyaml>=6.0.3,<7",
+    "referencing>=0.36",
+]
 dev = [
     "ghrah-agent-room-example",
     "pytest>=8.0",

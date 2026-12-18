@@ -25,22 +25,35 @@ verify_python_version() {
 
 prepare() (
   local repo=$1 commit=$2 output=$3 python python_version
+  local mei=null export_options=()
   verify_commit "$repo" "$commit"
   python=$(uv python find --system "${UV_PYTHON:-$python_request}")
   python_version=$("$python" -c 'import platform; print(platform.python_version())')
   verify_python_version "$python_version"
   mkdir -- "$output"
   cd -- "$repo"
-  uv export --locked --python "$python" --no-dev --no-emit-project \
+  if grep -q '^name = "mei"$' uv.lock; then
+    : "${MEI_COMMIT:?当前工具链需要提供 mei 仓库和完整提交号}"
+    verify_commit ../mei "$MEI_COMMIT"
+    uv build --python "$python" --wheel --out-dir "$output" \
+      --build-constraints ../mei/uv-build-constraints.txt ../mei
+    local mei_wheels=("$output"/mei-*.whl)
+    [[ ${#mei_wheels[@]} == 1 && -f ${mei_wheels[0]} ]]
+    mei=$(jq -n --arg commit "$MEI_COMMIT" --arg wheel "$(basename -- "${mei_wheels[0]}")" \
+      --arg digest "$(digest "${mei_wheels[0]}")" \
+      '{commit:$commit, wheel:$wheel, wheel_sha256:$digest}')
+    export_options+=(--no-emit-package mei)
+  fi
+  uv export --locked --python "$python" --no-dev --no-emit-project "${export_options[@]}" \
     --format requirements.txt --output-file "$output/requirements.txt"
   uv build --python "$python" --wheel --out-dir "$output" .
   local wheels=("$output"/ghrah_toolchain-*.whl)
   [[ ${#wheels[@]} == 1 && -f ${wheels[0]} ]]
-  jq -n --arg commit "$commit" --arg lock "$(digest uv.lock)" \
+  jq -n --arg commit "$commit" --arg lock "$(digest uv.lock)" --argjson mei "$mei" \
     --arg wheel "$(basename -- "${wheels[0]}")" --arg sha256 "$(digest "${wheels[0]}")" \
     --arg requirements "$(digest "$output/requirements.txt")" \
     --arg uv "$(uv --version)" --arg python "$python_version" \
-    '{commit:$commit, lock_sha256:$lock, wheel:$wheel, wheel_sha256:$sha256,
+    '{commit:$commit, lock_sha256:$lock, wheel:$wheel, wheel_sha256:$sha256, mei:$mei,
       requirements_sha256:$requirements, uv:$uv, python:$python}' > "$output/toolchain.json"
 )
 
@@ -54,10 +67,18 @@ install_tool() {
   wheel=$(jq -r .wheel "$input/toolchain.json")
   [[ $(digest "$input/$wheel") == "$(jq -r .wheel_sha256 "$input/toolchain.json")" ]]
   [[ $(digest "$input/requirements.txt") == "$(jq -r .requirements_sha256 "$input/toolchain.json")" ]]
+  local wheels=("$input/$wheel") mei_wheel
+  if jq -e '.mei != null' "$input/toolchain.json" >/dev/null; then
+    mei_wheel=$(jq -er --arg commit "${MEI_COMMIT:-}" \
+      '.mei | select(.commit == $commit) | .wheel | select(test("^mei-[A-Za-z0-9_.-]+\\.whl$"))' \
+      "$input/toolchain.json")
+    [[ $(digest "$input/$mei_wheel") == "$(jq -r .mei.wheel_sha256 "$input/toolchain.json")" ]]
+    wheels+=("$input/$mei_wheel")
+  fi
   uv venv --python "$python_version" "$env_dir" >&2
   [[ $("$env_dir/bin/python" -c 'import platform; print(platform.python_version())') == "$python_version" ]]
   uv pip sync --python "$env_dir/bin/python" --require-hashes "$input/requirements.txt" >&2
-  uv pip install --python "$env_dir/bin/python" --no-deps "$input/$wheel" >&2
+  uv pip install --python "$env_dir/bin/python" --no-deps "${wheels[@]}" >&2
   uv pip check --python "$env_dir/bin/python" >&2
   "$env_dir/bin/ghrah" --help >/dev/null
 }

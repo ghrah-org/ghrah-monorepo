@@ -2,6 +2,7 @@ kind = "component"
 schema = 3
 id = "subject-project-web"
 version = "0.3.0-alpha.0"
+license = "Apache-2.0"
 
 [build]
 source_inputs = [

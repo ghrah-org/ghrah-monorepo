@@ -11,6 +11,14 @@ on:
         description: Full toolchain commit SHA
         required: true
         type: string
+      mei_repository:
+        description: mei repository (owner/name) for toolchains that depend on mei
+        required: false
+        type: string
+      mei_commit:
+        description: Full mei commit SHA for that repository
+        required: false
+        type: string
       baseline_run:
         description: Successful release run ID for upgrade and rollback verification
         required: false
@@ -22,6 +30,7 @@ permissions:
 env:
   PRODUCT_COMMIT: ${{ inputs.product_commit }}
   TOOLCHAIN_COMMIT: ${{ inputs.toolchain_commit }}
+  MEI_COMMIT: ${{ inputs.mei_commit }}
   GHRAH_RELEASE_ARTIFACT_SUFFIX: ghrah
 
 jobs:
@@ -35,16 +44,28 @@ jobs:
         with:
           ref: ${{ env.PRODUCT_COMMIT }}
           persist-credentials: false
-      - name: 检查两仓提交输入
+      - name: 检查源码提交输入
+        env:
+          MEI_REPOSITORY: ${{ inputs.mei_repository }}
         shell: bash
         run: |
           [[ $PRODUCT_COMMIT =~ ^[0-9a-f]{40}$ ]]
           [[ $TOOLCHAIN_COMMIT =~ ^[0-9a-f]{40}$ ]]
+          if [[ -n $MEI_COMMIT || -n $MEI_REPOSITORY ]]; then
+            [[ $MEI_COMMIT =~ ^[0-9a-f]{40}$ && $MEI_REPOSITORY =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
+          fi
       - uses: actions/checkout@v4
         with:
           repository: ghrah-org/ghrah-toolchain
           ref: ${{ env.TOOLCHAIN_COMMIT }}
           path: toolchain-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: inputs.mei_commit != ''
+        with:
+          repository: ${{ inputs.mei_repository }}
+          ref: ${{ env.MEI_COMMIT }}
+          path: mei
           persist-credentials: false
       - uses: actions/setup-python@v6
         id: python
@@ -54,7 +75,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           version: '0.13.5'
-      - name: 构建单一工具链 wheel
+      - name: 构建工具链及其本地依赖 wheel
         env:
           UV_PYTHON: ${{ steps.python.outputs.python-path }}
         run: bash scripts/distribution_release.sh prepare "$GITHUB_WORKSPACE/toolchain-source" "$TOOLCHAIN_COMMIT" "$RUNNER_TEMP/toolchain"
