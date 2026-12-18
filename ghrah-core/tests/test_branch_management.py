@@ -1,17 +1,23 @@
 from contextlib import closing
 
 import pytest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import ToolRef
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.model_usage import MeteredReply, TokenUsage
-from ghrah.agents.turn_executor import TurnSignal
-from ghrah.agents.turn_state import ToolCall, ToolResult
-from ghrah.communication.records import BranchTarget
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
+from builtin_abilities import core_tools
+from legacy.ability.package.library import AbilityLibrary
+from legacy.ability.records import ToolRef
+from legacy.agents.entity.directory import AgentTemplate
+from legacy.agents.entity.model_usage import (
+    MeteredReply,
+    TokenUsage,
+)
+from legacy.agents.entity.turn_state import (
+    ToolCall,
+    ToolResult,
+)
+from legacy.agents.service.turn_signal import TurnSignal
+from legacy.communication.records import BranchTarget
+from legacy.communication.submission import Submission
+from legacy.core import open_core
+from legacy.errors import CoreError
 from test_component_tools import DEFINITION, FIRST, REF, SOURCE, EchoHost
 
 
@@ -101,6 +107,14 @@ async def test_reconstructs_settled_prefix_without_replaying_tools_or_counting_l
         core.messages.accept_external(
             "viewer", BranchTarget(agent, fork["branch_id"]), Submission("branch", "继续分支")
         )
+        with pytest.raises(CoreError) as missing:
+            core.claim_next(run, 1)
+        assert missing.value.code == "BOUND_MEMBER_MISSING"
+        assert "demo.tools@0.1.0/demo.tools.echo（可执行实现未装配）" in str(missing.value)
+        registry = core.abilities.component_tools
+        registry.register_definition(SOURCE, DEFINITION)
+        registry.admit(FIRST)
+        registry.register(FIRST, SOURCE.contract, (REF,), host.execute)
         claim = core.claim_next(run, 1)
         assert (await core.run_claim(claim, ToolModel(), TurnSignal())).reply.text == "新分支结尾"
         assert len(host.calls) == 1

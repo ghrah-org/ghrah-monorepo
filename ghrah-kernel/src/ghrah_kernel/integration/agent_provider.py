@@ -20,9 +20,9 @@ from ..provider import ProviderFault, ProviderResult
 from .identity import StaticIdentityConfig
 
 if TYPE_CHECKING:
-    from ghrah.agents.base import ActorAgent
-    from ghrah.context.manager import ContextManager
-    from ghrah.context.persistence.sqlite_backend import SqliteBackend
+    from legacy.agents.base import ActorAgent
+    from legacy.context.manager import ContextManager
+    from legacy.context.persistence.sqlite_backend import SqliteBackend
 
 AGENT_SCHEMES = [
     {
@@ -91,8 +91,8 @@ class ScriptedModel:
 
     async def generate(self, messages: list[Any], tools: list[dict] | None = None) -> Any:
         """返回 Core 的真实响应对象，保留正常迭代与 Conversation hook。"""
-        from ghrah.chat.content import TextBlock
-        from ghrah.chat.format import LLMResponse
+        from legacy.chat.content import TextBlock
+        from legacy.chat.format import LLMResponse
 
         self.configure_tools(tools or [])
         if self.calls >= len(self.responses):
@@ -115,13 +115,13 @@ class AgentResources:
 
 async def create_resources(configuration: dict, run_id: str) -> AgentResources:
     """显式依赖注入；先恢复已有检查点，避免初始化覆盖持久历史。"""
-    from ghrah.ability.builtin.core.operations.conversation import ConversationAbility
-    from ghrah.ability.execution.executor import LocalAbilityExecutor
-    from ghrah.agents.base import ActorAgent
-    from ghrah.chat.factory import ChatMessageFactory
-    from ghrah.context.manager import ContextManager
-    from ghrah.context.persistence.sqlite_backend import SqliteBackend
-    from ghrah.types.config_types import AgentConfig
+    from legacy.ability.builtin.core.operations.conversation import ConversationAbility
+    from legacy.ability.execution.executor import LocalAbilityExecutor
+    from legacy.agents.base import ActorAgent
+    from legacy.chat.factory import ChatMessageFactory
+    from legacy.context.manager import ContextManager
+    from legacy.context.persistence.sqlite_backend import SqliteBackend
+    from legacy.types.config_types import AgentConfig
 
     validate_configuration(configuration)
     principal = configuration["principal"]
@@ -258,7 +258,10 @@ class AgentProvider:
                     ),
                     "NO_EFFECT",
                 )
-            from ghrah.core.message import AgentMessage, MessageType
+            from legacy.core.message import (
+                AgentMessage,
+                MessageType,
+            )
 
             message = AgentMessage(
                 sender=context.principal,

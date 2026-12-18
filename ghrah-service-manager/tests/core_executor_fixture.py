@@ -4,14 +4,14 @@ import asyncio
 import os
 from dataclasses import asdict
 
-from ghrah.ability.records import ToolRef
-from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah_core.executor_registry import ACTION
+from executor_registry import ACTION
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
+from legacy.ability.records import ToolRef
+from legacy.agents.entity.managed_effects import ManagedCallAddress
 
 CONTRACT = "ghrah.test.echo/v1"
 REF = ToolRef("demo.echo", "0.1.0", "echo")

@@ -2,12 +2,16 @@ import json
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from ghrah.agents.model_tool_wire import input_wire
-from ghrah.agents.turn_budget import TurnBudget
-from ghrah.agents.turn_signal import TurnSignal
-from ghrah.agents.turn_state import ExecutionCheckpoint, ToolCall, ToolResult
-from ghrah.chat.actor import Message
-from ghrah_core.project_runtime.endpoint_token_budget import EndpointTokenLimits
+from legacy.agents.entity.turn_state import (
+    ExecutionCheckpoint,
+    ToolCall,
+    ToolResult,
+)
+from legacy.agents.service.model_tool_wire import input_wire
+from legacy.agents.service.turn_budget import TurnBudget
+from legacy.agents.service.turn_signal import TurnSignal
+from legacy.chat.actor import Message
+from project_runtime.endpoint_token_budget import EndpointTokenLimits
 
 
 async def test_remaining_history_can_be_compacted_again_after_a_large_tool_result():

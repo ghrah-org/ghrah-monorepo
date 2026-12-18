@@ -12,8 +12,8 @@ from time import monotonic
 from typing import TextIO
 
 import regex
-from ghrah.ability.records import MAX_TOOL_BYTES
-from ghrah.errors import CoreError
+from legacy.ability.records import MAX_TOOL_BYTES
+from legacy.errors import CoreError
 
 from . import fs_paths
 from .fs_pages import (

@@ -2,12 +2,12 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-from ghrah.core import open_core
-from ghrah.persistence.database import APPLICATION_ID
-from ghrah.persistence.schema import SCHEMA_VERSION
+from legacy.core import open_core
+from legacy.persistence.database import APPLICATION_ID
+from legacy.persistence.schema import SCHEMA_VERSION
 
 
-@pytest.mark.parametrize("version", [1, 27, 35, SCHEMA_VERSION - 1])
+@pytest.mark.parametrize("version", [1, 27, 35, SCHEMA_VERSION - 2])
 def test_previous_core_schema_requires_fresh_directory(tmp_path, version):
     database = tmp_path / "previous.sqlite3"
     with closing(sqlite3.connect(database)) as db, db:

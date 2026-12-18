@@ -1,0 +1,172 @@
+"""把受信组件目录翻译为 Core 执行器目录端口。"""
+
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import cast
+
+from entity import (
+    ApprovalGrant,
+    ExecutionRequest,
+    ExecutorInstance,
+    ManagedAddress,
+    PlanRequest,
+    PublisherPackage,
+    ToolReference,
+)
+from legacy.ability.component_tools import (
+    ComponentAbility,
+    ComponentTools,
+)
+from legacy.ability.component_tools import ExecutorInstance as ComponentInstance
+from legacy.ability.records import JsonValue as ComponentJsonValue
+from legacy.ability.records import ToolRef
+from legacy.agents.entity.managed_effects import ManagedCallAddress
+from legacy.agents.entity.tool_approval import ApprovedPlan
+from ports.executor import (
+    ExecuteCallback,
+    PlanCallback,
+)
+
+
+def _to_native_instance(instance: ExecutorInstance) -> ComponentInstance:
+    return ComponentInstance(instance.principal, instance.domain_id, instance.generation)
+
+
+def _to_entity_instance(instance: ComponentInstance) -> ExecutorInstance:
+    return ExecutorInstance(instance.principal, instance.domain_id, instance.generation)
+
+
+def _to_native_ref(ref: ToolReference) -> ToolRef:
+    return ToolRef(ref.package, ref.version, ref.member)
+
+
+def _to_native_address(address: ManagedAddress) -> ManagedCallAddress:
+    return ManagedCallAddress(
+        agent_id=address.agent_id,
+        instance_id=address.instance_id,
+        room_id=address.room_id,
+        branch_id=address.branch_id,
+        delivery_id=address.delivery_id,
+        turn_id=address.turn_id,
+        generation=address.generation,
+        model_step=address.model_step,
+        position=address.position,
+        binding_id=address.binding_id,
+    )
+
+
+def _to_entity_address(address: ManagedCallAddress) -> ManagedAddress:
+    return ManagedAddress(
+        agent_id=address.agent_id,
+        instance_id=address.instance_id,
+        room_id=address.room_id,
+        branch_id=address.branch_id,
+        delivery_id=address.delivery_id,
+        turn_id=address.turn_id,
+        generation=address.generation,
+        model_step=address.model_step,
+        position=address.position,
+        binding_id=address.binding_id,
+    )
+
+
+def _to_entity_ref(ref: ToolRef) -> ToolReference:
+    return ToolReference(ref.package, ref.version, ref.member)
+
+
+def _to_native_grant(grant: ApprovalGrant) -> ApprovedPlan:
+    return ApprovedPlan(grant.plan_id, grant.expires_at)
+
+
+def _to_entity_grant(grant: ApprovedPlan) -> ApprovalGrant:
+    return ApprovalGrant(grant.plan_id, grant.expires_at)
+
+
+def _wrap_execute(callback: ExecuteCallback) -> Callable[..., Awaitable[ComponentJsonValue]]:
+    async def execute(
+        ref: ToolRef,
+        address: ManagedCallAddress,
+        arguments: dict,
+        approval: ApprovedPlan | None,
+        authorize: Callable[[], None],
+    ) -> ComponentJsonValue:
+        request = ExecutionRequest(
+            tool=_to_entity_ref(ref),
+            address=_to_entity_address(address),
+            arguments=arguments,
+            approval=_to_entity_grant(approval) if approval is not None else None,
+            authorize=authorize,
+        )
+        return await callback(request)
+
+    return execute
+
+
+def _wrap_plan(callback: PlanCallback) -> Callable[..., Awaitable[dict]]:
+    async def plan(ref: ToolRef, address: ManagedCallAddress, arguments: dict) -> dict:
+        request = PlanRequest(
+            tool=_to_entity_ref(ref),
+            address=_to_entity_address(address),
+            arguments=arguments,
+        )
+        return cast(dict, await callback(request))
+
+    return plan
+
+
+class ComponentToolsCatalog:
+    """受信组件目录端口适配器；组件回调在这里翻译成中性执行请求。"""
+
+    def __init__(self, tools: ComponentTools) -> None:
+        """绑定已有受信组件目录。"""
+        self._tools = tools
+
+    def admitted(self, principal: str) -> ExecutorInstance | None:
+        """读取当前获接纳的执行器实例。"""
+        instance = self._tools.admitted(principal)
+        return _to_entity_instance(instance) if instance is not None else None
+
+    def approval_kind(self, ref: ToolReference) -> str | None:
+        """读取成员定义的审批类别。"""
+        return self._tools.approval_kind(_to_native_ref(ref))
+
+    def register_definition(
+        self, principal: str, contract: str, package: PublisherPackage, raw: bytes
+    ) -> None:
+        """按核定摘要登记组件定义，传入原始路径供目录记录来源。"""
+        source = ComponentAbility(
+            package.package,
+            package.version,
+            package.digest,
+            principal,
+            contract,
+            package.readonly,
+            package.approvals,
+        )
+        definition = Path(package.definition)
+        self._tools.register_definition(source, raw, definition_path=definition)
+
+    def register(
+        self,
+        instance: ExecutorInstance,
+        contract: str,
+        refs: tuple[ToolReference, ...],
+        execute: ExecuteCallback,
+        plan: PlanCallback | None,
+    ) -> bool:
+        """登记已接纳实例，并把中性回调桥接给组件目录。"""
+        return self._tools.register(
+            _to_native_instance(instance),
+            contract,
+            tuple(_to_native_ref(ref) for ref in refs),
+            _wrap_execute(execute),
+            _wrap_plan(plan) if plan is not None else None,
+        )
+
+    def admit(self, instance: ExecutorInstance) -> bool:
+        """接纳精确实例。"""
+        return self._tools.admit(_to_native_instance(instance))
+
+    def withdraw(self, instance: ExecutorInstance) -> bool:
+        """撤回精确实例。"""
+        return self._tools.withdraw(_to_native_instance(instance))

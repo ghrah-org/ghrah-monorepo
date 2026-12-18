@@ -2,18 +2,31 @@ import sqlite3
 from contextlib import closing
 from dataclasses import asdict, replace
 
-from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
-from ghrah.ability.system_entries import EXECUTE_TOOL
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.execution_policy import SlotLimits
-from ghrah.agents.model_usage import MeteredReply
-from ghrah.agents.turn_executor import TurnSignal
-from ghrah.agents.turn_state import ExecutionCheckpoint, ToolCall, ToolResult
-from ghrah.chat.actor import Message
-from ghrah.communication.records import BranchTarget, TurnControlCommand
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.persistence.schema import SCHEMA_VERSION
+import pytest
+from legacy.ability.records import (
+    AbilityPackage,
+    ToolRef,
+    ToolSpec,
+)
+from legacy.ability.system_entries import EXECUTE_TOOL
+from legacy.agents.entity.directory import AgentTemplate
+from legacy.agents.entity.execution_policy import SlotLimits
+from legacy.agents.entity.model_usage import MeteredReply
+from legacy.agents.entity.turn_state import (
+    ExecutionCheckpoint,
+    ToolCall,
+    ToolResult,
+)
+from legacy.agents.service.turn_signal import TurnSignal
+from legacy.chat.actor import Message
+from legacy.communication.records import (
+    BranchTarget,
+    TurnControlCommand,
+)
+from legacy.communication.submission import Submission
+from legacy.core import open_core
+from legacy.errors import CoreError
+from legacy.persistence.schema import SCHEMA_VERSION
 
 CONVERSATION = ToolRef("ghrah.core", "0.1.0", "conversation")
 FIRST = ToolRef("example.tools", "1.0", "example")
@@ -31,7 +44,7 @@ def _scope(core, agent, name):
     return (agent, branch_id), target
 
 
-async def test_resumed_claim_keeps_first_schema_and_rechecks_replaced_binding(tmp_path):
+async def test_resumed_claim_adopts_replaced_binding_and_rechecks_schema(tmp_path):
     database = tmp_path / "core.db"
 
     async def dispatch(_run, _arguments):
@@ -51,7 +64,7 @@ async def test_resumed_claim_keeps_first_schema_and_rechecks_replaced_binding(tm
         attach_tools(core)
         agent = core.agents.create("Agent", "worker").agent_id
         scope, target = _scope(core, agent, "session")
-        for ref in (CONVERSATION, FIRST, SECOND):
+        for ref in (CONVERSATION, FIRST):
             core.abilities.grant(agent, ref)
         binding = core.abilities.bind(agent, "example", FIRST)
         run = core.agents.attach_run(agent, "first-run")
@@ -75,6 +88,7 @@ async def test_resumed_claim_keeps_first_schema_and_rechecks_replaced_binding(tm
             ExecutionCheckpoint([Message("user", "开始")]),
         )
         core.abilities.revoke(agent, FIRST)
+        core.abilities.grant(agent, SECOND)
         new_binding = core.abilities.bind(agent, "example", SECOND)
         assert new_binding.binding_id != binding.binding_id
 
@@ -86,7 +100,7 @@ async def test_resumed_claim_keeps_first_schema_and_rechecks_replaced_binding(tm
         managed_tool_calls = supports_tool_calls = supports_conversation = True
 
         async def step_for_turn(self, inputs, tools, call_id):
-            assert tuple(tools) == (binding,)
+            assert tuple(tools) == (new_binding,)
             if isinstance(inputs[-1], Message):
                 return MeteredReply(
                     call_id,
@@ -97,7 +111,7 @@ async def test_resumed_claim_keeps_first_schema_and_rechecks_replaced_binding(tm
                     None,
                     (ToolCall("attempt", "example", {"old_input": "value"}),),
                 )
-            assert inputs[-1] == ToolResult("attempt", {"error": "ABILITY_DENIED"})
+            assert inputs[-1] == ToolResult("attempt", {"error": "INVALID_TOOL_ARGUMENTS"})
             return "旧调用已拒绝"
 
     with open_core(database) as core:
@@ -129,19 +143,27 @@ async def test_resumed_claim_keeps_first_schema_and_rechecks_replaced_binding(tm
         assert interrupted.delivery.error == "MODEL_CONFIGURATION_UNAVAILABLE"
 
 
-def test_branch_aliases_are_local_to_override(tmp_path):
+def test_bound_aliases_are_declared_without_branch_override(tmp_path):
     database = tmp_path / "core.db"
+
+    async def dispatch(_run, _arguments):
+        raise AssertionError("此测试只验证声明")
+
     with open_core(database, templates=(AgentTemplate("worker"),)) as core:
         agent = core.agents.create("Agent", "worker").agent_id
         old_scope, _ = _scope(core, agent, "old-session")
         _register(core, FIRST, "value")
     with open_core(database) as core:
-        core.abilities.replace_package_members({}, (), managed_declarations=(FIRST,))
+        core.abilities.replace_package_members({FIRST: dispatch}, (), managed_declarations=(FIRST,))
         core.abilities.grant(agent, FIRST)
+        derived_rows = core.contexts.configuration(*old_scope)["tools"]
+        assert [(row["name"], row["declared"]) for row in derived_rows] == [("example", True)]
         default = core.abilities.bind(agent, "example", FIRST)
+        assert derived_rows[0]["binding_id"] == default.binding_id
         inherit_scope, _ = _scope(core, agent, "new-session")
         old = core.contexts.configuration(*old_scope)
         assert old["configuration"]["tool_mode"] == "inherit"
+        assert [row["name"] for row in old["tools"] if row["declared"]] == ["example"]
         override, _ = core.contexts.configure(
             *old_scope,
             old["head_node_id"],
@@ -149,14 +171,19 @@ def test_branch_aliases_are_local_to_override(tmp_path):
             "choose",
             tool_selection=[{"ref": asdict(FIRST), "name": "local"}],
         )
-        [pin] = override["configuration"]["bindings"]
-        assert pin["name"] == "local"
+        assert [
+            row["name"]
+            for row in core.contexts.configuration(*old_scope)["tools"]
+            if row["declared"]
+        ] == ["example", "local"]
         inherited = core.contexts.configuration(*inherit_scope)
         assert inherited["configuration"]["tool_mode"] == "inherit"
-        assert [row["binding_id"] for row in inherited["tools"] if row["declared"]] == [
-            default.binding_id
-        ]
-        assert core.abilities.bind(agent, "local", FIRST).binding_id == pin["binding_id"]
+        local_ids = {
+            row["name"]: row["binding_id"] for row in inherited["tools"] if row["declared"]
+        }
+        assert local_ids["example"] == default.binding_id
+        assert local_ids["local"] != default.binding_id
+        assert core.abilities.bind(agent, "local", FIRST).binding_id == local_ids["local"]
         inherited = core.contexts.configuration(*inherit_scope)
         assert [row["name"] for row in inherited["tools"] if row["declared"]] == [
             "example",
@@ -176,7 +203,7 @@ def test_branch_aliases_are_local_to_override(tmp_path):
         ] == ["example", "local"]
 
 
-def test_explicit_empty_with_dispatch_scope_is_exclusive_but_text_only_is_shared(tmp_path):
+def test_text_only_branch_still_declares_bound_tools(tmp_path):
     async def execute(_run, _arguments):
         raise AssertionError("此测试只验证领取范围")
 
@@ -204,15 +231,94 @@ def test_explicit_empty_with_dispatch_scope_is_exclusive_but_text_only_is_shared
         core.messages.accept_external("viewer", plain_target, Submission("plain", "纯文本"))
         core.messages.accept_external("viewer", explicit_target, Submission("effect", "有作用"))
         plain = core.claim_work(run, slots)
-        assert plain.tool_policy.reason == "text_only_policy"
-        assert not plain.turn.delivery.exclusive and not plain.tool_policy.managed
-        assert core.scheduling_status(run, slots, ()) == (1, "exclusive_wait")
+        assert plain.tool_policy.reason == "on_demand_scope"
+        assert plain.turn.delivery.exclusive
+        assert [tool.ref for tool in plain.tool_policy.managed] == [FIRST, EXECUTE_TOOL]
+        assert [(target.ref, target.effect) for target in plain.tool_policy.on_demand_targets] == [
+            (FIRST, "effect")
+        ]
+        assert core.scheduling_status(run, slots, ()) == (1, "exclusive_running")
         assert core.claim_work(run, slots) is None
         core.messages.complete(plain, "完成")
         explicit = core.claim_work(run, slots)
         assert explicit.tool_policy.reason == "on_demand_scope"
         assert explicit.turn.delivery.exclusive
-        assert [tool.ref for tool in explicit.tool_policy.managed] == [EXECUTE_TOOL]
+        assert [tool.ref for tool in explicit.tool_policy.managed] == [FIRST, EXECUTE_TOOL]
         assert [
             (target.ref, target.effect) for target in explicit.tool_policy.on_demand_targets
         ] == [(FIRST, "effect")]
+
+
+def test_bound_tool_without_executor_fails_explicitly(tmp_path):
+    with open_core(tmp_path / "core.db", templates=(AgentTemplate("worker"),)) as core:
+        agent = core.agents.create("Agent", "worker").agent_id
+        _register(core, FIRST, "value")
+        core.abilities.grant(agent, FIRST)
+        with pytest.raises(CoreError) as raised:
+            core.abilities.authorized_tools(agent)
+        assert raised.value.code == "BOUND_MEMBER_MISSING"
+        assert "可执行实现未装配" in str(raised.value)
+
+
+async def test_prepare_capabilities_before_refresh_and_each_step_rereads_bindings(tmp_path):
+    observed = []
+
+    async def dispatch(_run, arguments):
+        observed.append(arguments)
+        core.abilities.revoke(agent, FIRST)
+        core.abilities.grant(agent, SECOND)
+        core.abilities.bind(agent, "example", SECOND)
+        return {"value": "ok"}
+
+    class Model:
+        managed_tool_calls = supports_conversation = True
+        supports_tool_calls = False
+
+        def __init__(self):
+            self.calls = []
+            self.prepared = 0
+
+        async def prepare(self, expected):
+            self.prepared += 1
+            self.supports_tool_calls = True
+            return "prepared-revision"
+
+        async def step_for_turn(self, inputs, tools, call_id):
+            self.calls.append([tool.ref for tool in tools])
+            if isinstance(inputs[-1], Message):
+                return MeteredReply(
+                    call_id,
+                    "endpoint",
+                    "model",
+                    None,
+                    None,
+                    None,
+                    (ToolCall("call", "example", {"value": "first"}),),
+                )
+            assert inputs[-1] == ToolResult("call", {"value": "ok"})
+            return "已完成"
+
+    with open_core(tmp_path / "core.db", templates=(AgentTemplate("worker"),)) as core:
+        core.abilities.replace_package_members(
+            {FIRST: dispatch, SECOND: dispatch},
+            (),
+            conversations=(CONVERSATION,),
+            readonly=(FIRST, SECOND),
+        )
+        for ref, field in ((FIRST, "value"), (SECOND, "value"), (CONVERSATION, "text")):
+            _register(core, ref, field)
+        agent = core.agents.create("Agent", "worker").agent_id
+        _, target = _scope(core, agent, "session")
+        for ref in (CONVERSATION, FIRST):
+            core.abilities.grant(agent, ref)
+        core.abilities.bind(agent, "example", FIRST)
+        run = core.agents.attach_run(agent, "run")
+        core.messages.accept_external("viewer", target, Submission("first", "开始"))
+        claim = core.claim_work(run, SlotLimits())
+        model = Model()
+        result = await core.run_claim(claim, model, TurnSignal())
+        assert result.reply.text == "已完成"
+        assert model.prepared == 1
+        assert model.calls == [[FIRST], [SECOND]]
+        assert observed == [{"value": "first"}]
+        assert core.abilities.binding_snapshot(agent)["bindings"][-1]["ref"] == asdict(SECOND)

@@ -8,8 +8,8 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from time import time
 
-from ghrah.errors import CoreError
 from ghrah_kernel.provider import ProviderFault, ProviderResult
+from legacy.errors import CoreError
 
 from . import fs_paths
 from .fs_tools import WorkspaceFileScope

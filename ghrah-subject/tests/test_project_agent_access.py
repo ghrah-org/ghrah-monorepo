@@ -18,7 +18,7 @@ def test_active_agent_resolution_rechecks_membership_and_withdraws_exact_instanc
             .create(
                 "admin",
                 request_id="template",
-                config={"namespace": "demo", "name": "default", "system_prompt": ""},
+                config={"metadata": {"namespace": "demo", "name": "default"}},
             )
             .value["template_id"]
         )

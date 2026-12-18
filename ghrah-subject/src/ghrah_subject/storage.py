@@ -7,10 +7,10 @@ from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from ghrah.persistence.file_lock import file_lock
+from legacy.persistence.file_lock import file_lock
 
 APPLICATION_ID = 0x4748504A
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 SCHEMA = """
 CREATE TABLE projects (
     project_id TEXT PRIMARY KEY,
@@ -52,20 +52,30 @@ CREATE TABLE requests (
 
 TEMPLATE_SCHEMA = """
 CREATE TABLE agent_templates (
-    template_id TEXT PRIMARY KEY,
-    namespace TEXT NOT NULL,
-    name TEXT NOT NULL,
-    latest_revision INTEGER NOT NULL,
-    archived_at TEXT,
-    UNIQUE (namespace, name)
-);
-CREATE TABLE agent_template_revisions (
-    template_id TEXT NOT NULL REFERENCES agent_templates(template_id),
-    revision INTEGER NOT NULL,
-    config TEXT NOT NULL CHECK (json_valid(config)),
+    template_id TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK (revision >= 1),
+    is_latest INTEGER NOT NULL DEFAULT 1 CHECK (is_latest IN (0, 1)),
+    format TEXT NOT NULL,
+    metadata TEXT NOT NULL CHECK (json_valid(metadata)),
+    model TEXT NOT NULL CHECK (json_valid(model)),
+    prompt TEXT NOT NULL CHECK (json_valid(prompt)),
+    context_policy TEXT NOT NULL CHECK (json_valid(context_policy)),
+    available_members TEXT NOT NULL CHECK (json_valid(available_members)),
+    permission_request TEXT NOT NULL CHECK (json_valid(permission_request)),
+    path_request TEXT NOT NULL CHECK (json_valid(path_request)),
+    reference_count INTEGER NOT NULL DEFAULT 0 CHECK (reference_count >= 0),
     created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    archived_at TEXT,
     PRIMARY KEY (template_id, revision)
 );
+CREATE UNIQUE INDEX uq_agent_templates_latest
+    ON agent_templates (template_id) WHERE is_latest = 1;
+CREATE INDEX idx_agent_templates_identity
+    ON agent_templates (
+        json_extract(metadata, '$.namespace'),
+        json_extract(metadata, '$.name')
+    );
 """
 
 AGENT_SCHEMA = """
@@ -79,7 +89,7 @@ CREATE TABLE project_agents (
     revision INTEGER NOT NULL DEFAULT 0,
     archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
     FOREIGN KEY (template_id, template_revision)
-        REFERENCES agent_template_revisions(template_id, revision)
+        REFERENCES agent_templates(template_id, revision)
 );
 CREATE INDEX agents_by_project ON project_agents(project_id, agent_id);
 CREATE TABLE agent_creations (

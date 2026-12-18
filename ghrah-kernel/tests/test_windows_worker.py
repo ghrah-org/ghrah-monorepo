@@ -22,6 +22,7 @@ class _FakePipe:
         self.written = bytearray()
         self.accepted = False
         self.closed = False
+
     def __enter__(self):
         return self
 

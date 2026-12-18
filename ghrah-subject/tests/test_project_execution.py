@@ -9,9 +9,13 @@ from pathlib import Path
 
 import pytest
 from aiohttp import ClientSession, web
-from ghrah.communication.records import BranchTarget, DeliveryState, RoomAddress
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
+from legacy.communication.records import (
+    BranchTarget,
+    DeliveryState,
+    RoomAddress,
+)
+from legacy.communication.submission import Submission
+from legacy.core import open_core
 from project_execution_fixture import ROOT, model_edition
 
 CONVERSATION = {
@@ -108,11 +112,19 @@ async def _create_agent(call, workspace: Path | None):
         {
             "request_id": "template",
             "config": {
-                "namespace": "test",
-                "name": "model",
-                "endpoint_name": "fixture-model",
-                "system_prompt": "采用项目模型",
-                "abilities": [CONVERSATION],
+                "metadata": {"namespace": "test", "name": "model"},
+                "model": {"endpoint_name": "fixture-model"},
+                "prompt": {"system_prompt": "采用项目模型"},
+                "available_members": [
+                    {
+                        "namespace": "ghrah",
+                        "name": "core",
+                        "member": "ghrah.core.conversation",
+                        "type": "operation",
+                        "version": "0.1.0",
+                        "ability_type": "external",
+                    }
+                ],
             },
         },
     )

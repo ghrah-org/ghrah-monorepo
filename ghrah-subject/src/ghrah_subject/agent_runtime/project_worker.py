@@ -1,23 +1,12 @@
 """受管 Project Agent 工作进程加载指定模型配置。"""
 
 import asyncio
+import logging
 import os
+import tempfile
+from pathlib import Path
 
 from aiohttp import ClientSession
-from ghrah.agents.model_options import ModelOptions
-from ghrah.chat.actor import ModelError
-from ghrah.errors import CoreError
-from ghrah.validation import identifier, text_value
-from ghrah_core.project_runtime import room_model_assets
-from ghrah_core.project_runtime.model_contract import (
-    ACTION,
-    CONTRACT,
-    CORE_AGENT_PATH,
-    INPUT_ACTION,
-    MAX_INPUT_BYTES,
-    SCHEME,
-)
-from ghrah_core.project_runtime.provider_calls import call_provider, provider_reference
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig
@@ -25,6 +14,26 @@ from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.payloads import decode_payload, encode_payload
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
+from legacy.agents.entity.model_options import ModelOptions
+from legacy.chat.actor import ModelError
+from legacy.errors import CoreError
+from legacy.validation import (
+    identifier,
+    text_value,
+)
+from project_runtime import room_model_assets
+from project_runtime.model_contract import (
+    ACTION,
+    CONTRACT,
+    CORE_AGENT_PATH,
+    INPUT_ACTION,
+    MAX_INPUT_BYTES,
+    SCHEME,
+)
+from project_runtime.provider_calls import (
+    call_provider,
+    provider_reference,
+)
 
 from .model_results import ModelResults
 from .models import EndpointModel, ProjectModels
@@ -128,8 +137,21 @@ async def _model_input(
     return received
 
 
+def _configure_worker_logging() -> None:
+    """将受管工作进程的模型请求日志追加到持久文件，避免 Windows 服务输出被丢弃。"""
+    target = Path(
+        os.environ.get("GHRAH_MODEL_REQUEST_LOG")
+        or Path(tempfile.gettempdir()) / "ghrah-model-requests.log"
+    )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    handler = logging.FileHandler(target, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
+
+
 async def run() -> None:
     """由 Init 确认可承接受信模型步骤的受管实例。"""
+    _configure_worker_logging()
     async with (
         connect_worker(accept_shared_mapping=os.getenv("GHRAH_SHARED_MAPPING") == "1") as worker,
         ClientSession() as session,
@@ -161,7 +183,7 @@ async def run() -> None:
                 "grant": {**grant, "allowed_actions": [ACTION]},
             }
 
-        async def invoke(context: ProviderContext, action: str, arguments: dict) -> ProviderResult:
+        async def _invoke(context: ProviderContext, action: str, arguments: dict) -> ProviderResult:
             nonlocal ready, models, mapping_windows
             if action == ACTION and ready is not None and models is not None:
                 if context.provider_object_id != ready["instance_id"]:
@@ -269,6 +291,21 @@ async def run() -> None:
                 "model_endpoint": details["model_endpoint"],
             }
             return ProviderResult(ready, "EFFECT_OCCURRED")
+
+        async def invoke(context: ProviderContext, action: str, arguments: dict) -> ProviderResult:
+            try:
+                return await _invoke(context, action, arguments)
+            except ProviderFault as exc:
+                logging.getLogger(__name__).warning(
+                    "模型步骤提供方失败 action=%s code=%s message=%s",
+                    action,
+                    exc.code,
+                    str(exc),
+                )
+                raise
+            except Exception:
+                logging.getLogger(__name__).exception("模型步骤提供方异常 action=%s", action)
+                raise
 
         provider = Provider(
             worker.endpoint,

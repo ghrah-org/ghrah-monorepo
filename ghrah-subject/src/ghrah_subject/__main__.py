@@ -6,23 +6,19 @@ import os
 import sqlite3
 from contextlib import ExitStack
 
-from ghrah.errors import CoreError
-from ghrah_core.project_runtime.manager_contract import (
-    ABILITY_BIND,
-    BRANCH_CONFIGURATION,
-    BRANCH_CONFIGURE,
-)
-from ghrah_core.project_runtime.provider_calls import call_provider
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.wire import MAX_MESSAGE_BYTES
 from ghrah_kernel.worker import connect_worker
+from legacy.errors import CoreError
+from project_runtime.manager_contract import (
+    BRANCH_CONFIGURATION,
+    BRANCH_CONFIGURE,
+)
+from project_runtime.provider_calls import call_provider
 
 from . import agent_messages, appearance, room_attachments, room_chat, storage_settings
-from .ability_choices import ACTION as ABILITY_CHOICES
-from .ability_choices import RESOURCE as ABILITY_RESOURCE
-from .ability_choices import read_choices
 from .agent_access import ACTION as RESOLVE_AGENT
 from .agent_access import CONTRACT as AGENT_ACCESS_CONTRACT
 from .agent_access import SCHEME as AGENT_ACCESS_SCHEME
@@ -38,11 +34,12 @@ from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, ProjectProtocol
 from .room_chat import ACTIONS as ROOM_CHAT_ACTIONS
 from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
 from .storage import SubjectError, Write, open_database
+from .template_options import ACTION as TEMPLATE_MEMBER_OPTIONS
+from .template_options import read_member_options
 from .template_protocol import ACTIONS as TEMPLATE_ACTIONS
 from .template_protocol import CONTRACT as TEMPLATE_CONTRACT
-from .template_protocol import HTTP_ROOT as TEMPLATE_HTTP_ROOT
 from .template_protocol import RESOURCE as TEMPLATE_RESOURCE
-from .template_protocol import TemplateProtocol, model_endpoint_names
+from .template_protocol import TemplateProtocol, model_endpoint_names, template_route_path
 from .template_store import Templates
 from .workspace_effects import DEFAULT_TIMEOUT
 from .workspace_tools import PUBLISH as PUBLISH_TOOLS
@@ -57,7 +54,6 @@ SCHEMES = [
         "contract": "ghrah.projects/v1",
         "actions": [
             *ACTIONS,
-            ABILITY_CHOICES,
             *TEMPLATE_ACTIONS,
             *WORKSPACE_CONFIG,
             *PROJECT_AGENT_ACTIONS,
@@ -106,7 +102,7 @@ async def run() -> None:
             not isinstance(ability_catalog, str) or not ability_catalog.startswith("/")
         ):
             raise ValueError("ability_catalog 必须是绝对 Scheme 路径")
-        browser_actions = [*ACTIONS, ABILITY_CHOICES] if ability_catalog else list(ACTIONS)
+        browser_actions = list(ACTIONS)
         agent_routes = config.get("agent_control")
         agent_catalog = config.get("core_agent_catalog", "/scheme/agent/default")
         if agent_routes is not None:
@@ -275,12 +271,6 @@ async def run() -> None:
                         )
                         if actions:
                             resource = project_scope(path)
-                    elif path == ABILITY_RESOURCE and ability_catalog:
-                        actions = [
-                            action
-                            for action in grant["allowed_actions"]
-                            if action == ABILITY_CHOICES
-                        ]
                     elif resource == TEMPLATE_RESOURCE:
                         actions = [
                             action
@@ -311,10 +301,6 @@ async def run() -> None:
                     "actions": actions,
                     "grant": {**grant, "allowed_actions": actions},
                 }
-
-            def can_bind_tools(context: ProviderContext) -> bool:
-                grant = identities.grant(context.principal, "system", service)
-                return ABILITY_BIND in grant["allowed_actions"]
 
             async def invoke(
                 context: ProviderContext, action: str, arguments: dict
@@ -385,9 +371,7 @@ async def run() -> None:
                                 + [
                                     {
                                         "method": "POST",
-                                        "path": TEMPLATE_HTTP_ROOT
-                                        + "/"
-                                        + name.removeprefix("template_"),
+                                        "path": template_route_path(name),
                                         "action": name,
                                     }
                                     for name in template_routes
@@ -425,11 +409,17 @@ async def run() -> None:
                             "INVALID_ARGUMENT", "实例目录读取不接受参数", effect="NO_EFFECT"
                         )
                     return ProviderResult(storage_report, "NO_EFFECT")
-                if action == ABILITY_CHOICES and ability_catalog:
-                    return await read_choices(worker.caller, ability_catalog, context, arguments)
+                if action == TEMPLATE_MEMBER_OPTIONS:
+                    if not ability_catalog:
+                        raise ProviderFault(
+                            "PROVIDER_UNAVAILABLE", "能力和模板目录暂不可用", effect="NO_EFFECT"
+                        )
+                    return await read_member_options(
+                        worker.caller, ability_catalog, context, arguments
+                    )
                 try:
                     if action == BRANCH_CONFIGURE and isinstance(arguments, dict):
-                        arguments = {**arguments, "tool_policy_editable": can_bind_tools(context)}
+                        arguments = {**arguments, "tool_policy_editable": False}
                     if action == RESOLVE_AGENT:
                         result = protocol.agent_access.resolve(
                             context.provider_object_id, arguments
@@ -462,7 +452,7 @@ async def run() -> None:
                 except sqlite3.Error as exc:
                     raise ProviderFault("STORAGE_UNAVAILABLE", "项目数据操作失败") from exc
                 if action == BRANCH_CONFIGURATION:
-                    result = {**result, "tool_selection_editable": can_bind_tools(context)}
+                    result = {**result, "tool_selection_editable": False}
                 if isinstance(result, ProviderResult):
                     return result
                 if isinstance(result, Write):

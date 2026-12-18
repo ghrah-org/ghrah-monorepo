@@ -162,10 +162,16 @@ export interface BranchToolCandidate {
 export interface AgentAbility {
   ref: AbilityRef;
   description: string;
-  allowed: boolean;
-  source: string | null;
-  grantable: boolean;
-  bindable: boolean;
+  kind: "operation" | "skill" | "mcp";
+  visible: boolean;
+  bind: boolean;
+  available: boolean;
+  problem: string | null;
+  versions: string[];
+  allowed?: boolean;
+  source?: string | null;
+  grantable?: boolean;
+  bindable?: boolean;
   bindings: string[];
 }
 
@@ -281,13 +287,15 @@ function abilityRef(value: unknown): AbilityRef {
 
 function ability(value: unknown): AgentAbility {
   const data = record(value);
-  if (typeof data.allowed !== "boolean" || typeof data.grantable !== "boolean" || typeof data.bindable !== "boolean") {
-    throw new TypeError("能力授权回执无效");
+  if (typeof data.visible !== "boolean" || typeof data.bind !== "boolean" || typeof data.available !== "boolean") {
+    throw new TypeError("实例成员回执无效");
   }
+  const kind = text(data.kind);
+  if (kind !== "operation" && kind !== "skill" && kind !== "mcp") throw new TypeError("实例成员类型无效");
   return {
-    ref: abilityRef(data), description: text(data.description),
-    allowed: data.allowed, grantable: data.grantable, bindable: data.bindable,
-    source: nullable(data.source), bindings: rows(data.bindings, text),
+    ref: abilityRef(data.ref), description: text(data.description), kind,
+    visible: data.visible, bind: data.bind, available: data.available, problem: nullable(data.problem),
+    versions: rows(data.versions, text), bindings: rows(data.bindings, text),
   };
 }
 

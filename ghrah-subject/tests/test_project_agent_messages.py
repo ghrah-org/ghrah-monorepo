@@ -3,14 +3,7 @@
 from contextlib import closing
 
 import pytest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.agents.management import AgentManagement
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
-from ghrah_core.message_management import MessageProvider
-from ghrah_core.project_runtime.contracts import SUBJECT_PRINCIPAL
+from builtin_abilities import core_tools
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import CallResult
 from ghrah_kernel.protocol import ErrorRecord
@@ -21,6 +14,13 @@ from ghrah_subject.projects import Projects
 from ghrah_subject.protocol import ProjectProtocol
 from ghrah_subject.storage import SubjectError, open_database
 from ghrah_subject.template_store import Templates
+from legacy.ability.package.library import AbilityLibrary
+from legacy.agents.service.management import AgentManagement
+from legacy.communication.submission import Submission
+from legacy.core import open_core
+from legacy.errors import CoreError
+from message_management import MessageProvider
+from project_runtime.contracts import SUBJECT_PRINCIPAL
 
 
 class LocalCoreCaller:
@@ -87,7 +87,7 @@ async def test_project_agent_message_uses_live_source_and_exact_recipient_branch
             .create(
                 "admin",
                 request_id="template",
-                config={"namespace": "test", "name": "sample", "system_prompt": ""},
+                config={"metadata": {"namespace": "test", "name": "sample"}},
             )
             .value["template_id"]
         )

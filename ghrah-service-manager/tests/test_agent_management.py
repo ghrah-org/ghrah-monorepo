@@ -2,11 +2,11 @@ import asyncio
 import json
 
 import pytest
+from agent_management import ACTIONS
 from aiohttp import web
 from fixture_manifest import load_manifest
-from ghrah.core import open_core
-from ghrah_core.agent_management import ACTIONS
 from ghrah_kernel.client import RemoteError
+from legacy.core import open_core
 from test_core_runtime import ROOT, _core_host
 
 PATH = "/scheme/agent/default"
@@ -31,7 +31,6 @@ CREATE = {
             "version": "0.1.0",
             "member": "branch_info",
             "kind": "operation",
-            "default_binding": "info",
         },
     ],
 }
@@ -63,8 +62,6 @@ actions = ["execute"]
         *MESSAGE_ACTIONS,
         "room_message_append",
         "message_commit_managed",
-        "ability_grant",
-        "ability_bind",
         "admit",
     ]
     manifest = tmp_path / "agents.toml"

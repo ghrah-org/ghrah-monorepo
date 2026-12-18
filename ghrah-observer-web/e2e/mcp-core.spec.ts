@@ -165,18 +165,18 @@ from pathlib import Path
 from sys import argv
 
 from agentconf import AgentsConfig
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import ToolRef
-from ghrah.ability.system_entries import EXECUTE_TOOL
-from ghrah.agents.model_usage import MeteredReply
-from ghrah.agents.turn_executor import TurnSignal
-from ghrah.agents.turn_state import ToolCall, ToolResult
-from ghrah.chat.actor import Message
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah_core.ability_management.ability_api import AbilityApi
-from ghrah_core.ability_management.ability_settings import mcp_tools
+from legacy.ability.builtin.core_tools import core_tools
+from legacy.ability.package.library import AbilityLibrary
+from legacy.ability.records import ToolRef
+from legacy.ability.system_entries import EXECUTE_TOOL
+from legacy.agents.entity.model_usage import MeteredReply
+from legacy.agents.service.turn_signal import TurnSignal
+from legacy.agents.entity.turn_state import ToolCall, ToolResult
+from legacy.chat.actor import Message
+from legacy.communication.submission import Submission
+from legacy.core import open_core
+from ability_management.ability_api import AbilityApi
+from ability_management.ability_settings import mcp_tools
 
 async def check():
     directory, database, agent_id, previous_key = argv[1:]

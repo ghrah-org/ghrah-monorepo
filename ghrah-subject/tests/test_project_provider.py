@@ -89,7 +89,10 @@ async def test_real_scheme_targets_scope_actions_and_survive_service_restart(tmp
         template = await observer.call(
             template_handle,
             "template_create",
-            {"request_id": "template", "config": {"namespace": "demo", "name": "template"}},
+            {
+                "request_id": "template",
+                "config": {"metadata": {"namespace": "demo", "name": "template"}},
+            },
         )
         await manager.disable("subject")
         with pytest.raises(RemoteError):
@@ -114,8 +117,8 @@ async def test_real_scheme_targets_scope_actions_and_survive_service_restart(tmp
 def test_project_agent_and_message_contracts_match_components_and_distributions():
     import tomllib
 
-    from ghrah_core.project_runtime.core_management import SCHEMES as CORE_SCHEMES
     from ghrah_subject.__main__ import SCHEMES as SUBJECT_SCHEMES
+    from project_runtime.core_management import SCHEMES as CORE_SCHEMES
 
     def load(path):
         return tomllib.loads((ROOT / path).read_text(encoding="utf-8"))
@@ -182,6 +185,59 @@ def test_project_agent_and_message_contracts_match_components_and_distributions(
             "agent_stop",
             "admit",
             "withdraw",
-            "ability_grant",
-            "ability_bind",
         }.isdisjoint(grants)
+
+
+def test_template_member_options_contract_routes_and_grants_stay_aligned():
+    import tomllib
+
+    from ghrah_subject.__main__ import SCHEMES as SUBJECT_SCHEMES
+    from ghrah_subject.template_options import ACTION as OPTIONS_ACTION
+    from ghrah_subject.template_protocol import ACTIONS as TEMPLATE_ACTIONS
+    from ghrah_subject.template_protocol import template_route_path
+
+    def load(path):
+        return tomllib.loads((ROOT / path).read_text(encoding="utf-8"))
+
+    assert OPTIONS_ACTION in TEMPLATE_ACTIONS
+    component = load("ghrah-subject/component.toml")["providers"]["subject"]["schemes"]
+    service = load("examples/subject-project-v2/services/subject.toml")
+    runtime = {item["name"]: item for item in SUBJECT_SCHEMES}
+    for name in ("project", "agent-templates"):
+        expected = {"contract": runtime[name]["contract"], "actions": runtime[name]["actions"]}
+        assert component[name] == expected
+        assert service["schemes"][name] == expected
+        assert set(TEMPLATE_ACTIONS) <= set(expected["actions"])
+
+    routes = service["observer"]["abilities"]["routes"]
+    for action in TEMPLATE_ACTIONS:
+        route = routes[action.replace("_", "-")]
+        assert route == {
+            "method": "POST",
+            "path": template_route_path(action),
+            "action": action,
+        }
+        assert "/api/subject/agent-templates/" in route["path"]
+        assert "_" not in route["path"].rsplit("/", 1)[-1]
+
+    for path in (
+        "examples/subject-abilities.toml",
+        "examples/ghrah/distribution.toml",
+        "examples/subject-abilities-v2/distribution.toml",
+    ):
+        grants = set().union(
+            *(
+                rule["actions"]
+                for rule in load(path)["access"]
+                if rule.get("subject") == "observer" and rule["resource"] == "subject"
+            )
+        )
+        assert set(TEMPLATE_ACTIONS) <= grants, path
+        catalog_grants = set().union(
+            *(
+                rule["actions"]
+                for rule in load(path)["access"]
+                if rule.get("subject") == "subject" and rule["resource"] == "core-abilities"
+            )
+        )
+        assert {"catalog_groups", "catalog_list"} <= catalog_grants, path

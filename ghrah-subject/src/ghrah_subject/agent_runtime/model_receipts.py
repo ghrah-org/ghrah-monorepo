@@ -2,9 +2,10 @@
 
 from dataclasses import dataclass
 
-from ghrah.agents.model_usage import TokenUsage, token_count
-from ghrah.agents.turn_state import ToolCall
-from ghrah.chat.actor import ModelError
+from legacy.agents.entity.model_usage import TokenUsage
+from legacy.agents.entity.turn_state import ToolCall
+from legacy.agents.service.model_usage import token_count
+from legacy.chat.actor import ModelError
 
 
 @dataclass(frozen=True, slots=True)
