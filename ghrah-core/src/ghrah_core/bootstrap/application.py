@@ -21,6 +21,8 @@ from ghrah_kernel.worker import connect_worker
 
 from ghrah_core.ability_management.service import SCHEME as ABILITY_SCHEME
 from ghrah_core.ability_management.service import AbilityManagement
+from ghrah_core.adapters.kernel.model_inputs import ProjectModelInputs
+from ghrah_core.adapters.model import ChatModel
 from ghrah_core.agent_management import ACTIONS as MANAGEMENT_ACTIONS
 from ghrah_core.agent_management import CONTROL, AgentAdmissions, AgentProvider
 from ghrah_core.bootstrap.composition import build_dispatcher
@@ -29,11 +31,9 @@ from ghrah_core.bootstrap.validation import load_manifest, validate_contract
 from ghrah_core.executor_registry import EXECUTOR_CONTROL, ExecutorRegistry
 from ghrah_core.message_management import ACTIONS as MESSAGE_ACTIONS
 from ghrah_core.message_management import COMMIT, MessageProvider
-from ghrah_core.model import ChatModel
 from ghrah_core.project_runtime import room_model_assets
 from ghrah_core.project_runtime.contracts import SUBJECT_PRINCIPAL
 from ghrah_core.project_runtime.model_contract import INPUT_ACTION
-from ghrah_core.project_runtime.model_inputs import ProjectModelInputs
 from ghrah_core.project_runtime.project_agents import ACTIONS as AGENT_ACTIONS
 from ghrah_core.project_runtime.project_agents import ProjectAgents
 from ghrah_core.project_runtime.project_execution import ProjectExecution

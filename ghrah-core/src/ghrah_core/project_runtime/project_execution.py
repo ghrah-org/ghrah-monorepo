@@ -16,9 +16,10 @@ from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah_kernel.kernel_client import KernelClient
 
+from ghrah_core.adapters.kernel.model_inputs import ProjectModelInputs
+
 from .contracts import PROJECT_MOUNT
 from .manager_contract import TURN_ADMISSION
-from .model_inputs import ProjectModelInputs
 from .project_model import ProjectTextModel
 from .provider_calls import call_provider
 from .room_messages import INPUT_KINDS

@@ -32,8 +32,8 @@ from ghrah_kernel.worker import connect_worker
 
 from .ability_management.service import SCHEME as ABILITY_SCHEME
 from .ability_management.service import AbilityManagement
+from .adapters.model import ChatModel
 from .executor_registry import ACTION, EXECUTOR_CONTROL, ExecutorRegistry, fields
-from .model import ChatModel
 
 _READ_INPUT = "read_human_input"
 _RESPOND_INPUT = "respond_human_input"

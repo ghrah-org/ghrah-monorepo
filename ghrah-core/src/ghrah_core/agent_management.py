@@ -16,7 +16,7 @@ from ghrah.errors import CoreError
 from ghrah.validation import identifier
 from ghrah_kernel.provider import ProviderResult
 
-from .model import ChatExecution, ChatModel
+from .adapters.model import ChatExecution, ChatModel
 
 ACTIONS = (
     "agent_create",

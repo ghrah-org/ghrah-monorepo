@@ -74,6 +74,10 @@ def test_bootstrap_imports_are_explicitly_contained() -> None:
             target.startswith("ghrah_core.project_runtime.core_management") for target in targets
         )
         assert not any(target.startswith("ghrah_core.runtime.") for target in targets)
+        assert not any(target.startswith("ghrah_core.model.") for target in targets)
+        assert not any(
+            target.startswith("ghrah_core.project_runtime.model_inputs") for target in targets
+        )
     entry = PACKAGE / "project_runtime" / "core_management.py"
     assert entry.read_text(encoding="utf-8").count("\n") < 20
     assert "ghrah_core.bootstrap.application" in entry.read_text(encoding="utf-8")
@@ -82,3 +86,15 @@ def test_bootstrap_imports_are_explicitly_contained() -> None:
 def test_old_dispatch_module_is_removed() -> None:
     assert find_spec("ghrah_core.project_runtime.core_actions") is None
     assert not (PACKAGE / "project_runtime" / "core_actions.py").exists()
+
+
+def test_legacy_model_paths_only_reexport_adapters() -> None:
+    from ghrah_core import model as legacy_model
+    from ghrah_core.adapters.kernel.model_inputs import ProjectModelInputs as NewInputs
+    from ghrah_core.adapters.model import ChatExecution as NewExecution
+    from ghrah_core.adapters.model import ChatModel as NewModel
+    from ghrah_core.project_runtime import model_inputs as legacy_inputs
+
+    assert legacy_model.ChatModel is NewModel
+    assert legacy_model.ChatExecution is NewExecution
+    assert legacy_inputs.ProjectModelInputs is NewInputs

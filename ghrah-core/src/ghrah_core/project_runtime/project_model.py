@@ -25,6 +25,8 @@ from ghrah_kernel.client import RemoteError
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.payloads import encode_payload
 
+from ghrah_core.adapters.kernel.model_inputs import ProjectModelInputs
+
 from .endpoint_token_budget import EndpointTokenLimits
 from .model_contract import (
     ACTION,
@@ -32,7 +34,6 @@ from .model_contract import (
     MAX_INPUT_BYTES,
     RESULT_LEASE_SECONDS,
 )
-from .model_inputs import ProjectModelInputs
 from .model_results import read_model_result
 from .provider_calls import provider_reference
 from .room_model_assets import TOKEN_BYTES, RoomModelAssets
