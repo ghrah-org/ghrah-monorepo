@@ -1,6 +1,5 @@
 """按 Agent 的实例成员池核定授权、工具别名并在执行前重新检查。"""
 
-import json
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
 from uuid import uuid4
@@ -16,10 +15,7 @@ from legacy.ability.catalog import (
     require_member,
 )
 from legacy.ability.component_tools import ComponentTools
-from legacy.ability.execution.invocation import (
-    HostedTool,
-    HostInvocation,
-)
+from legacy.ability.execution.invocation import HostedTool
 from legacy.ability.member_access import MemberAccessMixin
 from legacy.ability.member_access import same_member as _same_member
 from legacy.ability.member_bindings import (
@@ -38,16 +34,13 @@ from legacy.ability.records import (
     ToolOutcome,
     ToolRef,
     ToolSpec,
-    encode_tool_json,
 )
 from legacy.ability.system_entries import (
     SYSTEM_ENTRIES,
-    generic_target,
     is_system_binding,
 )
 from legacy.agents.entity.directory import AgentRun
 from legacy.agents.entity.managed_effects import ManagedCallAddress
-from legacy.agents.entity.termination import TurnCompletion
 from legacy.agents.entity.tool_approval import ApprovedPlan
 from legacy.agents.service.directory import (
     require_agent,
@@ -81,6 +74,10 @@ class AbilityAccess(MemberAccessMixin):
         self._actions: frozenset[ToolRef] = frozenset()
         self.catalog = AbilityCatalog(db)
         self.component_tools = ComponentTools(self.catalog)
+        from adapters.ability.execution import AbilityToolExecutionAdapter
+        from service.ability.execution import ToolExecutionService
+
+        self._execution = ToolExecutionService(AbilityToolExecutionAdapter(db, self))
 
     def replace_package_members(
         self,
@@ -133,11 +130,6 @@ class AbilityAccess(MemberAccessMixin):
     def trusted_managed_effect(self, ref: ToolRef) -> bool:
         """检查当前是否装配有独立提交边界的受管效果入口。"""
         return ref in self._effects or ref in self._actions
-
-    def _handler(self, ref: ToolRef) -> ToolHandler | None:
-        if self.conversation_available(ref) or self.component_tools.declares(ref):
-            return None
-        return self._package_handlers.get(ref) or self._handlers.get(ref)
 
     def explain(self, agent_id: str, ref: ToolRef) -> GrantDecision:
         """说明一个精确成员对 Agent 的有效权限，绑定即授权。"""
@@ -225,7 +217,9 @@ class AbilityAccess(MemberAccessMixin):
 
     def executable(self, ref: ToolRef) -> bool:
         """报告旧运行入口是否为该成员装配执行器。"""
-        return self._handler(ref) is not None
+        if self.conversation_available(ref) or self.component_tools.declares(ref):
+            return False
+        return bool(self._package_handlers.get(ref) or self._handlers.get(ref))
 
     def executor_registered(self, ref: ToolRef) -> bool:
         """报告该成员是否有已装配入口，包括受管组件的活动代次。"""
@@ -561,20 +555,16 @@ class AbilityAccess(MemberAccessMixin):
         tool_call_id: str | None = None,
     ) -> ToolOutcome:
         """重新核定精确绑定与受管只读来源，再由宿主执行工具。"""
-
-        def authorize() -> None:
-            if check_claim is not None:
-                check_claim()
-            require_run(self._db, run)
-            if not self.binding_current(run.agent_id, bound, managed=managed):
-                raise CoreError("ABILITY_DENIED", "工具绑定已失效")
-
-        if managed:
-            return await self._execute_managed(
-                run, bound.ref, arguments, address, approval, authorize, tool_call_id
-            )
-        authorize()
-        return await self._invoke(run, bound.ref, arguments)
+        return await self._execution.execute(
+            run,
+            bound,
+            arguments,
+            managed=managed,
+            address=address,
+            approval=approval,
+            check_claim=check_claim,
+            tool_call_id=tool_call_id,
+        )
 
     async def execute_on_demand(
         self,
@@ -588,90 +578,18 @@ class AbilityAccess(MemberAccessMixin):
         tool_call_id: str | None = None,
     ) -> ToolOutcome:
         """用原调用地址执行已固定的精确成员，发出效果前复核授权。"""
-
-        def authorize() -> None:
-            authorize_call()
-            require_run(self._db, run)
-            if not generic_target(ref) or not self.explain(run.agent_id, ref).allowed:
-                raise CoreError("ABILITY_DENIED", "按需调用目标未获授权")
-
-        return await self._execute_managed(
-            run, ref, arguments, address, approval, authorize, tool_call_id
+        return await self._execution.execute_on_demand(
+            run,
+            ref,
+            arguments,
+            address=address,
+            approval=approval,
+            authorize_call=authorize_call,
+            tool_call_id=tool_call_id,
         )
-
-    async def _execute_managed(
-        self,
-        run: AgentRun,
-        ref: ToolRef,
-        arguments: dict[str, JsonValue],
-        address: ManagedCallAddress | None,
-        approval: ApprovedPlan | None,
-        authorize: Callable[[], None],
-        tool_call_id: str | None,
-    ) -> ToolOutcome:
-        authorize()
-        if not self.managed_declarable(ref) or not self.trusted_managed(ref):
-            raise CoreError("TOOL_UNAVAILABLE", "受管工具的执行入口不可用")
-        if ref in self._actions:
-            raise CoreError("ABILITY_DENIED", "该动作须通过轮次的专用结算入口")
-        if self.component_tools.declares(ref):
-            if address is None:
-                raise CoreError("ABILITY_DENIED", "组件工具执行缺少受管调用地址")
-            return await self.component_tools.execute(
-                ref, address, arguments, approval=approval, authorize=authorize
-            )
-        if handler := self._hosted.get(ref):
-            if address is None or tool_call_id is None:
-                raise CoreError("ABILITY_DENIED", "执行端口缺少原领取或调用编号")
-
-            def authorize_host() -> None:
-                authorize()
-                if self._hosted.get(ref) is not handler:
-                    raise CoreError("TOOL_UNAVAILABLE", "受管来源已重新装配")
-
-            invocation = HostInvocation(tool_call_id, address, authorize_host)
-            payload = json.loads(encode_tool_json(arguments))
-            try:
-                result = await handler(run, payload, invocation)
-            except CoreError:
-                raise
-            except Exception:
-                raise CoreError("TOOL_FAILED", "受管来源执行失败") from None
-            return json.loads(encode_tool_json(result))
-        return await self._invoke(run, ref, arguments)
 
     async def execute_granted(
         self, run: AgentRun, ref: ToolRef, arguments: dict[str, JsonValue]
     ) -> ToolOutcome:
         """直接调用当前绑定的精确成员，适用于模型发现后的一次性调用。"""
-        require_run(self._db, run)
-        if not self.explain(run.agent_id, ref).allowed:
-            raise CoreError("ABILITY_DENIED", "能力成员授权已失效")
-        for entry in self._bound_entries(run.agent_id):
-            if bound_member_ref(entry) == ref:
-                problem = self.member_problem(ref)
-                if problem is not None:
-                    raise CoreError(
-                        "BOUND_MEMBER_MISSING",
-                        f"绑定的能力成员缺失：{member_label(entry)}（{problem}）",
-                    )
-        return await self._invoke(run, ref, arguments)
-
-    async def _invoke(
-        self, run: AgentRun, ref: ToolRef, arguments: dict[str, JsonValue]
-    ) -> ToolOutcome:
-        handler = self._handler(ref)
-        if handler is None:
-            raise CoreError("TOOL_UNAVAILABLE", "当前宿主没有该工具的执行入口")
-        if not isinstance(arguments, dict):
-            raise CoreError("INVALID_TOOL_JSON", "工具调用参数必须是 JSON 对象")
-        payload = json.loads(encode_tool_json(arguments))
-        try:
-            result = await handler(run, payload)
-        except CoreError:
-            raise
-        except Exception as exc:
-            raise CoreError("TOOL_FAILED", "工具执行失败") from exc
-        if isinstance(result, TurnCompletion):
-            return result
-        return json.loads(encode_tool_json(result))
+        return await self._execution.execute_granted(run, ref, arguments)

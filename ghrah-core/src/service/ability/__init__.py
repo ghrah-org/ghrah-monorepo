@@ -4,7 +4,14 @@ from service.ability.catalog import (
     PAGE_SIZE,
     CatalogService,
 )
+from service.ability.execution import ToolExecutionService
 from service.ability.importing import AbilityImportService
 from service.ability.members import InstanceMembersService
 
-__all__ = ["PAGE_SIZE", "AbilityImportService", "CatalogService", "InstanceMembersService"]
+__all__ = [
+    "PAGE_SIZE",
+    "AbilityImportService",
+    "CatalogService",
+    "InstanceMembersService",
+    "ToolExecutionService",
+]
