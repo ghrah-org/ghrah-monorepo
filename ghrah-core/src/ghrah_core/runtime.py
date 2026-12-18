@@ -8,27 +8,28 @@ from pathlib import Path
 from uuid import uuid4
 
 import httpx2 as httpx
-from ghrah.ability.records import ToolRef
-from ghrah.agents.entity.directory import AgentTemplate
-from ghrah.agents.entity.execution_policy import SlotLimits
-from ghrah.agents.service.ask import (
-    ASK_KIND,
-    ask_answers,
-)
-from ghrah.agents.service.scheduler import (
-    AgentScheduler,
-    RunExecution,
-)
-from ghrah.chat.content import block_text, content_blocks
-from ghrah.communication.records import BranchTarget, TurnRecord
-from ghrah.communication.submission import Submission
-from ghrah.core import Core, open_core
-from ghrah.errors import CoreError
-from ghrah.persistence.action_chain_archive_maintenance import archive_maintenance
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
+
+from ghrah_core.legacy.ability.records import ToolRef
+from ghrah_core.legacy.agents.entity.directory import AgentTemplate
+from ghrah_core.legacy.agents.entity.execution_policy import SlotLimits
+from ghrah_core.legacy.agents.service.ask import (
+    ASK_KIND,
+    ask_answers,
+)
+from ghrah_core.legacy.agents.service.scheduler import (
+    AgentScheduler,
+    RunExecution,
+)
+from ghrah_core.legacy.chat.content import block_text, content_blocks
+from ghrah_core.legacy.communication.records import BranchTarget, TurnRecord
+from ghrah_core.legacy.communication.submission import Submission
+from ghrah_core.legacy.core import Core, open_core
+from ghrah_core.legacy.errors import CoreError
+from ghrah_core.legacy.persistence.action_chain_archive_maintenance import archive_maintenance
 
 from .ability_management.service import SCHEME as ABILITY_SCHEME
 from .ability_management.service import AbilityManagement

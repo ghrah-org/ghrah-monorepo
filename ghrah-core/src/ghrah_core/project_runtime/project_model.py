@@ -5,27 +5,27 @@ import logging
 from contextlib import suppress
 from uuid import uuid4
 
-from ghrah.ability.records import BoundTool
-from ghrah.agents.entity.directory import AgentRun
-from ghrah.agents.entity.model_options import ModelOptions
-from ghrah.agents.entity.model_usage import (
-    MeteredReply,
-    TokenUsage,
-)
-from ghrah.agents.entity.turn_contracts import ModelInputBudget
-from ghrah.agents.entity.turn_state import ModelInput
-from ghrah.agents.service.model_tool_wire import (
-    input_wire,
-    read_calls,
-    tool_definition,
-)
-from ghrah.chat.actor import Message, ModelError
-from ghrah.communication.records import DeliveryClaim
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.payloads import encode_payload
 
 from ghrah_core.adapters.kernel.model_inputs import ProjectModelInputs
+from ghrah_core.legacy.ability.records import BoundTool
+from ghrah_core.legacy.agents.entity.directory import AgentRun
+from ghrah_core.legacy.agents.entity.model_options import ModelOptions
+from ghrah_core.legacy.agents.entity.model_usage import (
+    MeteredReply,
+    TokenUsage,
+)
+from ghrah_core.legacy.agents.entity.turn_contracts import ModelInputBudget
+from ghrah_core.legacy.agents.entity.turn_state import ModelInput
+from ghrah_core.legacy.agents.service.model_tool_wire import (
+    input_wire,
+    read_calls,
+    tool_definition,
+)
+from ghrah_core.legacy.chat.actor import Message, ModelError
+from ghrah_core.legacy.communication.records import DeliveryClaim
 
 from .endpoint_token_budget import EndpointTokenLimits
 from .model_contract import (

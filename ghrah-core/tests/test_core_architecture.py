@@ -7,6 +7,7 @@ from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parents[1] / "src" / "ghrah_core"
 LAYERS = ("entity", "ports", "routing", "service", "adapters", "bootstrap")
+LEGACY_LAYER = "legacy"
 ALLOWED_INTERNAL_LAYERS = {
     "entity": frozenset({"entity"}),
     "ports": frozenset({"ports", "entity"}),
@@ -60,6 +61,9 @@ def test_new_layers_only_import_inward() -> None:
             for target in _internal_imports(path):
                 parts = target.split(".")
                 imported_layer = parts[1] if len(parts) > 1 else ""
+                if imported_layer == LEGACY_LAYER:
+                    # 旧域尚未迁入分层；过渡期等价于原先 import ghrah.* 的外部依赖。
+                    continue
                 if imported_layer not in allowed:
                     relative = path.relative_to(PACKAGE)
                     violations.append(f"{relative} -> {target}")

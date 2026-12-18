@@ -3,9 +3,8 @@
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from ghrah.errors import CoreError
-
 from ghrah_core.entity import ActionOutcome, CallContext
+from ghrah_core.legacy.errors import CoreError
 
 from ..actions import Action
 from ..codec import RawArguments

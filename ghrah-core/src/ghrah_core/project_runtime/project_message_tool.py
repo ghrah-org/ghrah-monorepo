@@ -1,10 +1,11 @@
 """把内核定向发信工具接到 Project 的受信授权与提交路径。"""
 
-from ghrah.ability.records import JsonValue
-from ghrah.agents.entity.directory import AgentRun
-from ghrah.core import Core
-from ghrah.errors import CoreError
 from ghrah_kernel.kernel_client import KernelClient
+
+from ghrah_core.legacy.ability.records import JsonValue
+from ghrah_core.legacy.agents.entity.directory import AgentRun
+from ghrah_core.legacy.core import Core
+from ghrah_core.legacy.errors import CoreError
 
 from .contracts import MANAGED_SEND, PROJECT_MOUNT, SUBJECT_PRINCIPAL
 from .provider_calls import call_provider

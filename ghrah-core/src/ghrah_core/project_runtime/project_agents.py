@@ -4,15 +4,15 @@ import re
 from dataclasses import asdict
 from inspect import signature
 
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.agents.service.action_chain import init_id
-from ghrah.agents.service.scheduler import AgentScheduler
-from ghrah.communication.records import BranchTarget, RoomAddress
-from ghrah.core import Core
-from ghrah.errors import CoreError
 from ghrah_kernel.provider import ProviderResult
 
 from ghrah_core.ability_management.ability_api import AbilityApi
+from ghrah_core.legacy.ability.package.library import AbilityLibrary
+from ghrah_core.legacy.agents.service.action_chain import init_id
+from ghrah_core.legacy.agents.service.scheduler import AgentScheduler
+from ghrah_core.legacy.communication.records import BranchTarget, RoomAddress
+from ghrah_core.legacy.core import Core
+from ghrah_core.legacy.errors import CoreError
 
 from .agent_manager import AgentManager
 from .branch_graph import branch_cursor

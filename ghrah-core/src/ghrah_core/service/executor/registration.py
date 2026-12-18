@@ -3,8 +3,6 @@
 import asyncio
 from contextlib import suppress
 
-from ghrah.errors import CoreError
-
 from ghrah_core.entity import (
     CallerIdentity,
     ExecutionReply,
@@ -18,6 +16,7 @@ from ghrah_core.entity import (
     RegisterExecutorCommand,
     ToolReference,
 )
+from ghrah_core.legacy.errors import CoreError
 from ghrah_core.ports import (
     DefinitionReaderPort,
     ExecutorCatalogPort,

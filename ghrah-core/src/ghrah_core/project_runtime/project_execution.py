@@ -2,21 +2,21 @@
 
 from functools import partial
 
-from ghrah.agents.entity.branch_compaction_queue import BranchCompactionLease
-from ghrah.agents.entity.directory import AgentRun
-from ghrah.agents.entity.turn_contracts import (
-    ModelCandidate,
-    ModelToolSupport,
-)
-from ghrah.agents.entity.turn_state import ExecutionCheckpoint
-from ghrah.agents.service.scheduler import RunExecution
-from ghrah.agents.service.turn_signal import TurnSignal
-from ghrah.communication.records import DeliveryClaim
-from ghrah.core import Core
-from ghrah.errors import CoreError
 from ghrah_kernel.kernel_client import KernelClient
 
 from ghrah_core.adapters.kernel.model_inputs import ProjectModelInputs
+from ghrah_core.legacy.agents.entity.branch_compaction_queue import BranchCompactionLease
+from ghrah_core.legacy.agents.entity.directory import AgentRun
+from ghrah_core.legacy.agents.entity.turn_contracts import (
+    ModelCandidate,
+    ModelToolSupport,
+)
+from ghrah_core.legacy.agents.entity.turn_state import ExecutionCheckpoint
+from ghrah_core.legacy.agents.service.scheduler import RunExecution
+from ghrah_core.legacy.agents.service.turn_signal import TurnSignal
+from ghrah_core.legacy.communication.records import DeliveryClaim
+from ghrah_core.legacy.core import Core
+from ghrah_core.legacy.errors import CoreError
 
 from .contracts import PROJECT_MOUNT
 from .manager_contract import TURN_ADMISSION

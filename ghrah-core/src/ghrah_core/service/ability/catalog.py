@@ -2,9 +2,8 @@
 
 from typing import Any
 
-from ghrah.errors import CoreError
-
 from ghrah_core.entity import ActionOutcome
+from ghrah_core.legacy.errors import CoreError
 from ghrah_core.ports.ability import CatalogPort
 
 PAGE_SIZE = 20

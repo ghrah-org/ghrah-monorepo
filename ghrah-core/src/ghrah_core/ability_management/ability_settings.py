@@ -3,10 +3,11 @@
 from pathlib import Path
 
 from agentconf import AgentsConfig
-from ghrah.ability.execution.trust import ExecutablePin, ScriptPin
-from ghrah.ability.records import ToolRef
-from ghrah.mcp.runtime import Endpoint, McpTools
-from ghrah.validation import identifier, text_value
+
+from ghrah_core.legacy.ability.execution.trust import ExecutablePin, ScriptPin
+from ghrah_core.legacy.ability.records import ToolRef
+from ghrah_core.legacy.mcp.runtime import Endpoint, McpTools
+from ghrah_core.legacy.validation import identifier, text_value
 
 from .mcp_agentconf import AgentconfMcpSource
 

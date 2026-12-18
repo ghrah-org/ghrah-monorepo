@@ -3,7 +3,7 @@
 from hashlib import sha256
 from pathlib import Path
 
-from ghrah.ability.records import ToolRef
+from ghrah_core.legacy.ability.records import ToolRef
 
 CONTRACT = "ghrah.subject.workspace-tools/v1"
 TARGET = "/scheme/subject/workspace-tools"

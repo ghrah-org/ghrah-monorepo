@@ -2,9 +2,10 @@
 
 from hashlib import sha256
 
-from ghrah.chat.actor import ModelError
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.payloads import decode_payload
+
+from ghrah_core.legacy.chat.actor import ModelError
 
 from .model_contract import ACTION
 

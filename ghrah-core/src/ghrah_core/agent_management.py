@@ -4,17 +4,18 @@ from collections.abc import Callable
 from dataclasses import asdict
 from inspect import signature
 
-from ghrah.agents.entity.directory import AgentRun
-from ghrah.agents.service.action_chain import init_id
-from ghrah.agents.service.management import (
+from ghrah_kernel.provider import ProviderResult
+
+from ghrah_core.legacy.agents.entity.directory import AgentRun
+from ghrah_core.legacy.agents.service.action_chain import init_id
+from ghrah_core.legacy.agents.service.management import (
     AgentManagement,
     turn_status,
 )
-from ghrah.agents.service.scheduler import RunExecution
-from ghrah.core import Core
-from ghrah.errors import CoreError
-from ghrah.validation import identifier
-from ghrah_kernel.provider import ProviderResult
+from ghrah_core.legacy.agents.service.scheduler import RunExecution
+from ghrah_core.legacy.core import Core
+from ghrah_core.legacy.errors import CoreError
+from ghrah_core.legacy.validation import identifier
 
 from .adapters.model import ChatExecution, ChatModel
 

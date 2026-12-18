@@ -4,9 +4,10 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
-from ghrah.errors import CoreError
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.kernel_client import KernelClient
+
+from ghrah_core.legacy.errors import CoreError
 
 
 @asynccontextmanager

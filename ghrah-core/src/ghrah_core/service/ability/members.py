@@ -3,9 +3,6 @@
 from typing import Any
 from uuid import uuid4
 
-from ghrah.errors import CoreError
-from ghrah.validation import identifier
-
 from ghrah_core.entity import ActionOutcome
 from ghrah_core.entity.ability import (
     MEMBER_KEYS,
@@ -13,6 +10,8 @@ from ghrah_core.entity.ability import (
     package_name,
     qualified_member,
 )
+from ghrah_core.legacy.errors import CoreError
+from ghrah_core.legacy.validation import identifier
 from ghrah_core.ports.ability import InstanceMembersPort
 
 MAX_MEMBERS = 300

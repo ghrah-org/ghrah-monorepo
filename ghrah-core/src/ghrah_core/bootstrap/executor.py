@@ -1,7 +1,5 @@
 """执行器登记的组合根：把发行版配置和外部适配器装配成 ExecutorService。"""
 
-from ghrah.ability.component_tools import ComponentTools
-from ghrah.errors import CoreError
 from ghrah_kernel.integration.identity import Subject
 from ghrah_kernel.kernel_client import KernelClient
 
@@ -9,6 +7,8 @@ from ghrah_core.adapters.catalog.component_tools import ComponentToolsCatalog
 from ghrah_core.adapters.fs.definitions import FileDefinitionReader
 from ghrah_core.adapters.kernel.executor_runtime import KernelExecutorRuntime
 from ghrah_core.entity import PublisherPackage, PublisherRegistration, PublisherTarget
+from ghrah_core.legacy.ability.component_tools import ComponentTools
+from ghrah_core.legacy.errors import CoreError
 from ghrah_core.ports import DefinitionReaderPort
 from ghrah_core.service.executor import ExecutorService
 

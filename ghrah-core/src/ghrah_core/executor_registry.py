@@ -1,8 +1,5 @@
 """执行器登记兼容门面：保留既有 Kernel 调用入口，业务委托给 ExecutorService。"""
 
-from ghrah.ability.component_tools import ComponentTools
-from ghrah.ability.records import ToolRef
-from ghrah.errors import CoreError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import Subject
 from ghrah_kernel.kernel_client import KernelClient
@@ -14,6 +11,9 @@ from ghrah_core.entity import (
     LifecycleCommand,
     RegisterExecutorCommand,
 )
+from ghrah_core.legacy.ability.component_tools import ComponentTools
+from ghrah_core.legacy.ability.records import ToolRef
+from ghrah_core.legacy.errors import CoreError
 from ghrah_core.service.executor import EXECUTE, EXECUTOR_CONTROL, PLAN, ExecutorService
 from ghrah_core.service.executor.registration import tool_reference
 

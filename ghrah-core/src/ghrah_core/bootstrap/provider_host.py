@@ -3,12 +3,12 @@
 import sqlite3
 from typing import Any
 
-from ghrah.errors import CoreError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.mapping import MappingWindow
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from ghrah_core.entity import CallContext
+from ghrah_core.legacy.errors import CoreError
 from ghrah_core.routing.actions import Action
 from ghrah_core.routing.dispatch import Dispatcher
 

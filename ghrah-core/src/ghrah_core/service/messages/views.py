@@ -2,18 +2,6 @@
 
 from hashlib import sha256
 
-from ghrah.agents.entity.managed_effects import ManagedCallAddress
-from ghrah.agents.service.management import turn_status
-from ghrah.chat.content import block_text, content_blocks
-from ghrah.communication.records import (
-    BranchTarget,
-    MessageBatchReceipt,
-    MessageKind,
-    TurnRecord,
-)
-from ghrah.communication.submission import Submission
-from ghrah.errors import CoreError
-
 from ghrah_core.entity.messages import (
     ACTIONS,
     COMMIT,
@@ -24,6 +12,17 @@ from ghrah_core.entity.messages import (
     SEND,
     SEND_FROM,
 )
+from ghrah_core.legacy.agents.entity.managed_effects import ManagedCallAddress
+from ghrah_core.legacy.agents.service.management import turn_status
+from ghrah_core.legacy.chat.content import block_text, content_blocks
+from ghrah_core.legacy.communication.records import (
+    BranchTarget,
+    MessageBatchReceipt,
+    MessageKind,
+    TurnRecord,
+)
+from ghrah_core.legacy.communication.submission import Submission
+from ghrah_core.legacy.errors import CoreError
 
 __all__ = [
     "ACTIONS",

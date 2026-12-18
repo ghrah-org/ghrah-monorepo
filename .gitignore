@@ -9,7 +9,7 @@ __pycache__/
 dist/
 build/
 # 例外：ghrah.ability.tools.build 是源码包，不是构建产物
-!ghrah-core/src/ghrah/ability/tools/build/
+!ghrah-core/src/ghrah_core/legacy/ability/tools/build/
 
 # Node
 node_modules/

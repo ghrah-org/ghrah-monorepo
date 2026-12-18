@@ -5,13 +5,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from uuid import uuid4
 
-from ghrah.communication.records import DeliveryClaim
-from ghrah.core import Core
-from ghrah.errors import CoreError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.mapping import MappingWindow
 
 from ghrah_core.entity import CallContext
+from ghrah_core.legacy.communication.records import DeliveryClaim
+from ghrah_core.legacy.core import Core
+from ghrah_core.legacy.errors import CoreError
 
 
 @dataclass(slots=True)

@@ -3,7 +3,7 @@
 import json
 from dataclasses import asdict
 
-from ghrah.agents.service.action_chain import (
+from ghrah_core.legacy.agents.service.action_chain import (
     ActionNode,
     init_id,
 )

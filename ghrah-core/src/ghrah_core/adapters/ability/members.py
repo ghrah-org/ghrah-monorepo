@@ -2,10 +2,9 @@
 
 from typing import Any
 
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import ToolRef
-
 from ghrah_core.entity.ability import local_member, package_name, qualified_member
+from ghrah_core.legacy.ability.package.library import AbilityLibrary
+from ghrah_core.legacy.ability.records import ToolRef
 
 
 class AbilityMembersAdapter:

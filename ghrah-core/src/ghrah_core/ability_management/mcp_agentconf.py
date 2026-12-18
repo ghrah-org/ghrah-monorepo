@@ -16,8 +16,9 @@ from agentconf.exceptions import (
 from agentconf.models.mcp_provider import AUTH_PLACEHOLDER
 from agentconf.models.mcp_server import StreamableHTTPConnection
 from agentconf.models.resolved import ResolvedMCPServer
-from ghrah.errors import CoreError
-from ghrah.mcp.runtime import HttpConnection
+
+from ghrah_core.legacy.errors import CoreError
+from ghrah_core.legacy.mcp.runtime import HttpConnection
 
 type Identity = tuple[str, int, str | None, int | None]
 

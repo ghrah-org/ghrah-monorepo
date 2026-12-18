@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from ghrah.errors import CoreError
+from ghrah_core.legacy.errors import CoreError
 
 from .common import JsonValue
 

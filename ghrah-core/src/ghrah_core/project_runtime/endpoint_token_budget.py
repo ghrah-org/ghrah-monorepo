@@ -6,8 +6,9 @@ from dataclasses import dataclass
 from json import dumps
 
 from agentconf.models.resolved import ResolvedModelEndpoint
-from ghrah.agents.entity.turn_contracts import ModelInputBudget
 from ghrah_kernel.payloads import encode_payload
+
+from ghrah_core.legacy.agents.entity.turn_contracts import ModelInputBudget
 
 _OUTPUT_FIELDS = {
     "openai.chat_completions": "max_completion_tokens",

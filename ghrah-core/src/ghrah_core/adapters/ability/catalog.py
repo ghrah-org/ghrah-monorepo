@@ -3,9 +3,9 @@
 from dataclasses import asdict
 from typing import Any
 
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import ToolRef
-from ghrah.errors import CoreError
+from ghrah_core.legacy.ability.package.library import AbilityLibrary
+from ghrah_core.legacy.ability.records import ToolRef
+from ghrah_core.legacy.errors import CoreError
 
 
 class AbilityCatalogAdapter:

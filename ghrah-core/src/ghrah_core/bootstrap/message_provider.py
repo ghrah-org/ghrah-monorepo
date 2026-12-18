@@ -2,11 +2,11 @@
 
 from inspect import signature
 
-from ghrah.errors import CoreError
 from ghrah_kernel.provider import ProviderResult
 
 from ghrah_core.entity import ActionOutcome
 from ghrah_core.entity.messages import COMMIT, GET, GET_SENT, SEND, SEND_FROM
+from ghrah_core.legacy.errors import CoreError
 from ghrah_core.service.messages import MessageService
 
 

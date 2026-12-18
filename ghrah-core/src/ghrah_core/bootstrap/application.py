@@ -5,15 +5,6 @@ import os
 from pathlib import Path
 
 import httpx2 as httpx
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import ToolHandler, ToolRef
-from ghrah.agents.entity.execution_policy import MAX_TURN_SLOTS, SlotLimits
-from ghrah.agents.entity.managed_effects import DIRECTED_SEND
-from ghrah.agents.service.management import AgentManagement
-from ghrah.agents.service.scheduler import AgentScheduler
-from ghrah.core import Core, open_core
-from ghrah.persistence.action_chain_archive_maintenance import archive_maintenance
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.provider import Provider, ProviderFault
@@ -32,6 +23,15 @@ from ghrah_core.bootstrap.validation import load_manifest, validate_contract
 from ghrah_core.entity.messages import ACTIONS as MESSAGE_ACTIONS
 from ghrah_core.entity.messages import COMMIT
 from ghrah_core.executor_registry import EXECUTOR_CONTROL, ExecutorRegistry
+from ghrah_core.legacy.ability.builtin.core_tools import core_tools
+from ghrah_core.legacy.ability.package.library import AbilityLibrary
+from ghrah_core.legacy.ability.records import ToolHandler, ToolRef
+from ghrah_core.legacy.agents.entity.execution_policy import MAX_TURN_SLOTS, SlotLimits
+from ghrah_core.legacy.agents.entity.managed_effects import DIRECTED_SEND
+from ghrah_core.legacy.agents.service.management import AgentManagement
+from ghrah_core.legacy.agents.service.scheduler import AgentScheduler
+from ghrah_core.legacy.core import Core, open_core
+from ghrah_core.legacy.persistence.action_chain_archive_maintenance import archive_maintenance
 from ghrah_core.project_runtime import room_model_assets
 from ghrah_core.project_runtime.contracts import SUBJECT_PRINCIPAL
 from ghrah_core.project_runtime.model_contract import INPUT_ACTION

@@ -4,20 +4,20 @@ from base64 import b64encode
 from hashlib import sha256
 from inspect import signature
 
-from ghrah.agents.service.ask import (
-    ASK_KIND,
-    ask_answers,
-)
-from ghrah.agents.service.management import turn_status
-from ghrah.agents.service.tool_approval import approval_answer
-from ghrah.communication.queries import RoomToolStatus
-from ghrah.communication.records import BranchTarget, RoomAddress, TurnRecord
-from ghrah.core import Core
-from ghrah.errors import CoreError
-from ghrah.validation import identifier
 from ghrah_kernel.payloads import encode_payload
 from ghrah_kernel.provider import ProviderResult
 
+from ghrah_core.legacy.agents.service.ask import (
+    ASK_KIND,
+    ask_answers,
+)
+from ghrah_core.legacy.agents.service.management import turn_status
+from ghrah_core.legacy.agents.service.tool_approval import approval_answer
+from ghrah_core.legacy.communication.queries import RoomToolStatus
+from ghrah_core.legacy.communication.records import BranchTarget, RoomAddress, TurnRecord
+from ghrah_core.legacy.core import Core
+from ghrah_core.legacy.errors import CoreError
+from ghrah_core.legacy.validation import identifier
 from ghrah_core.message_management import receipt_result, submission, turn_data
 
 from .contracts import SUBJECT_PRINCIPAL

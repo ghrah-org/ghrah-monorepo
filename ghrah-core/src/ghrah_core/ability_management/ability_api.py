@@ -3,14 +3,14 @@
 from collections.abc import Callable
 from inspect import signature
 
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.core import Core
-from ghrah.errors import CoreError
 from ghrah_kernel.provider import ProviderResult
 
 from ghrah_core.adapters.ability import AbilityCatalogAdapter, AbilityMembersAdapter
 from ghrah_core.entity import ActionOutcome
 from ghrah_core.entity.ability import CATALOG_ACTIONS
+from ghrah_core.legacy.ability.package.library import AbilityLibrary
+from ghrah_core.legacy.core import Core
+from ghrah_core.legacy.errors import CoreError
 from ghrah_core.service.ability import CatalogService, InstanceMembersService
 
 ACTIONS = (*CATALOG_ACTIONS, "agent_ability_update_members")

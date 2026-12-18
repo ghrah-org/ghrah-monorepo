@@ -1,0 +1,288 @@
+"""受管模型端口与 Chat Completions 共用的结构化工具编码。"""
+
+import json
+
+from ghrah_core.legacy.ability.records import (
+    MAX_MODEL_TOOLS,
+    MAX_TOOL_BYTES,
+    BoundTool,
+    encode_tool_json,
+    valid_model_tool_name,
+)
+from ghrah_core.legacy.agents.entity.turn_state import (
+    ModelInput,
+    ToolCall,
+    ToolResult,
+)
+from ghrah_core.legacy.chat.actor import Message, ModelError
+from ghrah_core.legacy.chat.content import content_blocks
+from ghrah_core.legacy.errors import CoreError
+from ghrah_core.legacy.validation import identifier
+
+from ..entity.model_tool_wire import ToolDefinition
+
+
+def tool_definition(tool: BoundTool) -> ToolDefinition:
+    """传递模型调用所需的声明，保留绑定身份于 Core 内。"""
+    return {
+        "name": tool.name,
+        "description": tool.spec.description,
+        "parameters": tool.spec.parameters,
+    }
+
+
+def read_tools(raw: object) -> tuple[ToolDefinition, ...]:
+    """仅接受模型端口声明所用的结构。"""
+    if not isinstance(raw, list) or len(raw) > MAX_MODEL_TOOLS:
+        raise ModelError("MODEL_INVALID_INPUT")
+    for item in raw:
+        if (
+            not isinstance(item, dict)
+            or item.keys() != {"name", "description", "parameters"}
+            or not valid_model_tool_name(item["name"])
+            or not isinstance(item["description"], str)
+            or not isinstance(item["parameters"], dict)
+        ):
+            raise ModelError("MODEL_INVALID_INPUT")
+    if len({item["name"] for item in raw}) != len(raw):
+        raise ModelError("MODEL_INVALID_INPUT")
+    return tuple(raw)
+
+
+def input_wire(item: ModelInput) -> dict:
+    """编码待发送的模型输入，文本沿用已有的端口结构。"""
+    match item:
+        case Message(role, text, blocks, _):
+            value = {"role": role, "text": text}
+            if any(block.type != "text" for block in blocks):
+                value["blocks"] = [block.wire() for block in blocks]
+            return value
+        case ToolCall():
+            return {"tool_call": call_wire(item)}
+        case ToolResult(call_id, value):
+            return {"tool_result": {"call_id": call_id, "value": value}}
+
+
+def read_inputs(raw: object) -> tuple[ModelInput, ...]:
+    """解释文本、已接受的工具请求和与之对应的工具结果。"""
+    if not isinstance(raw, list) or not raw:
+        raise ModelError("MODEL_INVALID_INPUT")
+    return tuple(_read_input(item) for item in raw)
+
+
+def _read_input(item: object) -> ModelInput:
+    if not isinstance(item, dict):
+        raise ModelError("MODEL_INVALID_INPUT")
+    if item.keys() == {"tool_call"}:
+        return read_calls([item["tool_call"]])[0]
+    if item.keys() == {"tool_result"}:
+        result = item["tool_result"]
+        if not isinstance(result, dict) or result.keys() != {"call_id", "value"}:
+            raise ModelError("MODEL_INVALID_INPUT")
+        identifier(result["call_id"], "工具调用标识")
+        encode_tool_json(result["value"])
+        return ToolResult(result["call_id"], result["value"])
+    if (
+        not {"role", "text"} <= item.keys()
+        or not item.keys() <= {"role", "text", "blocks"}
+        or item["role"] not in ("system", "user", "assistant")
+        or not isinstance(item["text"], str)
+    ):
+        raise ModelError("MODEL_INVALID_INPUT")
+    blocks = content_blocks(item.get("blocks", []))
+    if blocks and item["role"] != "user":
+        raise ModelError("MODEL_INVALID_INPUT")
+    return Message(item["role"], item["text"], blocks)
+
+
+def call_wire(call: ToolCall) -> dict:
+    """编码模型返回的请求与其可见文本。"""
+    return {
+        "call_id": call.call_id,
+        "name": call.name,
+        "arguments": call.arguments,
+        "visible_text": call.visible_text,
+    }
+
+
+def read_calls(raw: object) -> tuple[ToolCall, ...]:
+    """校验跨进程携带的模型工具请求。"""
+    if not isinstance(raw, list):
+        raise ModelError("INVALID_MODEL_OUTPUT")
+    calls = []
+    try:
+        for item in raw:
+            if (
+                not isinstance(item, dict)
+                or item.keys() != {"call_id", "name", "arguments", "visible_text"}
+                or not valid_model_tool_name(item["name"])
+                or not isinstance(item["arguments"], dict)
+                or not isinstance(item["visible_text"], str)
+            ):
+                raise ModelError("INVALID_MODEL_OUTPUT")
+            identifier(item["call_id"], "工具调用标识")
+            item["visible_text"].encode("utf-8")
+            encode_tool_json(item["arguments"])
+            calls.append(ToolCall(**item))
+    except (CoreError, UnicodeError, RecursionError) as exc:
+        raise ModelError("INVALID_MODEL_OUTPUT") from exc
+    return tuple(calls)
+
+
+def read_chat_calls(message: dict) -> tuple[ToolCall, ...]:
+    """解析 Chat Completions 函数调用并拒绝非对象参数。"""
+    raw, visible = message.get("tool_calls"), message.get("content")
+    if not isinstance(raw, list) or not raw:
+        raise ModelError("INVALID_MODEL_OUTPUT")
+    calls = []
+    try:
+        for index, item in enumerate(raw):
+            if item["type"] != "function":
+                raise ValueError
+            function = item["function"]
+            arguments = function["arguments"]
+            if not isinstance(arguments, str) or len(arguments.encode()) > MAX_TOOL_BYTES:
+                raise ValueError
+            calls.append(
+                {
+                    "call_id": item["id"],
+                    "name": function["name"],
+                    "arguments": json.loads(arguments),
+                    "visible_text": visible if index == 0 and visible is not None else "",
+                }
+            )
+    except (KeyError, TypeError, ValueError, RecursionError) as exc:
+        raise ModelError("INVALID_MODEL_OUTPUT") from exc
+    return read_calls(calls)
+
+
+def chat_wire(inputs: tuple[ModelInput, ...]) -> tuple[list[dict], list[Message | None]]:
+    """编码 Chat 消息，并逐项给出对应的源消息；合成项对应 None。"""
+    dialogue: list[dict] = []
+    sources: list[Message | None] = []
+    group: dict | None = None
+    for item in inputs:
+        if isinstance(item, ToolCall):
+            if group is None:
+                group = {
+                    "role": "assistant",
+                    "content": item.visible_text or None,
+                    "tool_calls": [],
+                }
+                dialogue.append(group)
+                sources.append(None)
+            group["tool_calls"].append(
+                {
+                    "id": item.call_id,
+                    "type": "function",
+                    "function": {"name": item.name, "arguments": encode_tool_json(item.arguments)},
+                }
+            )
+            continue
+        group = None
+        if isinstance(item, ToolResult):
+            dialogue.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": item.call_id,
+                    "content": encode_tool_json(item.value),
+                }
+            )
+            sources.append(None)
+        else:
+            dialogue.append({"role": item.role, "content": item.text})
+            sources.append(item)
+    return dialogue, sources
+
+
+def chat_dialogue(inputs: tuple[ModelInput, ...]) -> list[dict]:
+    """把同一响应中的连续调用保留在一个 assistant 消息内。"""
+    return chat_wire(inputs)[0]
+
+
+def responses_wire(
+    inputs: tuple[ModelInput, ...],
+) -> tuple[list[dict], str | None, list[Message | None]]:
+    """编码 Responses 输入项，并逐项给出对应的源消息；合成项对应 None。"""
+    dialogue: list[dict] = []
+    sources: list[Message | None] = []
+    instructions: list[str] = []
+    grouped = False
+    for item in inputs:
+        if isinstance(item, ToolCall):
+            if not grouped and item.visible_text:
+                dialogue.append({"role": "assistant", "content": item.visible_text})
+                sources.append(None)
+            grouped = True
+            dialogue.append(
+                {
+                    "type": "function_call",
+                    "call_id": item.call_id,
+                    "name": item.name,
+                    "arguments": encode_tool_json(item.arguments),
+                }
+            )
+            sources.append(None)
+        elif isinstance(item, ToolResult):
+            grouped = False
+            dialogue.append(
+                {
+                    "type": "function_call_output",
+                    "call_id": item.call_id,
+                    "output": encode_tool_json(item.value),
+                }
+            )
+            sources.append(None)
+        elif item.role == "system":
+            grouped = False
+            instructions.append(item.text)
+        else:
+            grouped = False
+            dialogue.append({"role": item.role, "content": item.text})
+            sources.append(item)
+    return dialogue, "\n".join(instructions) or None, sources
+
+
+def responses_dialogue(inputs: tuple[ModelInput, ...]) -> tuple[list[dict], str | None]:
+    """把工具历史编码为 Responses 输入项，系统消息独立为指令。"""
+    dialogue, instructions, _ = responses_wire(inputs)
+    return dialogue, instructions
+
+
+def read_responses_calls(result: dict) -> tuple[ToolCall, ...]:
+    """解析 Responses 函数调用，保留首个调用旁的可见文本。"""
+    output = result["output"]
+    if not isinstance(output, list):
+        raise ModelError("INVALID_MODEL_OUTPUT")
+    visible = []
+    for item in output:
+        if isinstance(item, dict) and item.get("type") == "message":
+            content = item.get("content", [])
+            if isinstance(content, list):
+                visible.extend(
+                    part["text"]
+                    for part in content
+                    if isinstance(part, dict)
+                    and part.get("type") == "output_text"
+                    and isinstance(part.get("text"), str)
+                )
+    calls = []
+    try:
+        text = "\n".join(visible)
+        for item in output:
+            if not isinstance(item, dict) or item.get("type") != "function_call":
+                continue
+            arguments = item["arguments"]
+            if not isinstance(arguments, str) or len(arguments.encode()) > MAX_TOOL_BYTES:
+                raise ValueError
+            calls.append(
+                {
+                    "call_id": item["call_id"],
+                    "name": item["name"],
+                    "arguments": json.loads(arguments),
+                    "visible_text": text if not calls else "",
+                }
+            )
+    except (KeyError, TypeError, ValueError, RecursionError) as exc:
+        raise ModelError("INVALID_MODEL_OUTPUT") from exc
+    return read_calls(calls)

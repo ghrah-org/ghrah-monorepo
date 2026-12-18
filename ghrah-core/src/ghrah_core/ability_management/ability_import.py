@@ -10,13 +10,18 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from uuid import uuid4
 
-from ghrah.ability.package.import_mcp import McpDeclaration
-from ghrah.ability.package.installer import install_package, prepare_archive, prepare_mcp
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.core import Core
-from ghrah.errors import CoreError
-from ghrah.mcp.runtime import McpTools
 from ghrah_kernel.provider import ProviderFault, ProviderResult
+
+from ghrah_core.legacy.ability.package.import_mcp import McpDeclaration
+from ghrah_core.legacy.ability.package.installer import (
+    install_package,
+    prepare_archive,
+    prepare_mcp,
+)
+from ghrah_core.legacy.ability.package.library import AbilityLibrary
+from ghrah_core.legacy.core import Core
+from ghrah_core.legacy.errors import CoreError
+from ghrah_core.legacy.mcp.runtime import McpTools
 
 IMPORT_MAX_BYTES = 256 << 20
 CHUNK_BYTES = 32 << 10

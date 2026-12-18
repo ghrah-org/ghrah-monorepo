@@ -4,13 +4,6 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import cast
 
-from ghrah.ability.component_tools import ComponentAbility, ComponentTools
-from ghrah.ability.component_tools import ExecutorInstance as ComponentInstance
-from ghrah.ability.records import JsonValue as ComponentJsonValue
-from ghrah.ability.records import ToolRef
-from ghrah.agents.entity.managed_effects import ManagedCallAddress
-from ghrah.agents.entity.tool_approval import ApprovedPlan
-
 from ghrah_core.entity import (
     ApprovalGrant,
     ExecutionRequest,
@@ -20,6 +13,12 @@ from ghrah_core.entity import (
     PublisherPackage,
     ToolReference,
 )
+from ghrah_core.legacy.ability.component_tools import ComponentAbility, ComponentTools
+from ghrah_core.legacy.ability.component_tools import ExecutorInstance as ComponentInstance
+from ghrah_core.legacy.ability.records import JsonValue as ComponentJsonValue
+from ghrah_core.legacy.ability.records import ToolRef
+from ghrah_core.legacy.agents.entity.managed_effects import ManagedCallAddress
+from ghrah_core.legacy.agents.entity.tool_approval import ApprovedPlan
 from ghrah_core.ports.executor import ExecuteCallback, PlanCallback
 
 

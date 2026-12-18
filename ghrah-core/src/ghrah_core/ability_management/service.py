@@ -3,12 +3,13 @@
 import sqlite3
 from pathlib import Path
 
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary, BuiltinHandlers
-from ghrah.core import Core
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault, ProviderResult
+
+from ghrah_core.legacy.ability.builtin.core_tools import core_tools
+from ghrah_core.legacy.ability.package.library import AbilityLibrary, BuiltinHandlers
+from ghrah_core.legacy.core import Core
 
 from ..adapters.ability import AbilityCatalogAdapter, AbilityMembersAdapter
 from ..executor_registry import ACTION, EXECUTOR_CONTROL

@@ -5,13 +5,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from uuid import uuid4
 
-from ghrah.chat.actor import Message
-from ghrah.communication.records import DeliveryClaim
-from ghrah.core import Core
-from ghrah.errors import CoreError
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderResult
 
+from ghrah_core.legacy.chat.actor import Message
+from ghrah_core.legacy.communication.records import DeliveryClaim
+from ghrah_core.legacy.core import Core
+from ghrah_core.legacy.errors import CoreError
 from ghrah_core.message_management import MOUNT as MOUNT
 
 from .provider_calls import call_provider

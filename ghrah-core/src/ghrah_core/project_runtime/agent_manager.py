@@ -3,17 +3,17 @@
 from dataclasses import asdict
 from functools import partial
 
-from ghrah.agents.service.action_chain import init_id
-from ghrah.agents.service.scheduler import AgentScheduler
-from ghrah.chat.actor import MAX_REPLY_BYTES
-from ghrah.communication.records import BranchTarget, RoomAddress, TurnControlCommand
-from ghrah.communication.turn_control import ControlAction
-from ghrah.core import Core
-from ghrah.errors import CoreError
-from ghrah.validation import encoded_size, identifier
 from ghrah_kernel.provider import ProviderResult
 
 from ghrah_core.ability_management.ability_api import AbilityApi
+from ghrah_core.legacy.agents.service.action_chain import init_id
+from ghrah_core.legacy.agents.service.scheduler import AgentScheduler
+from ghrah_core.legacy.chat.actor import MAX_REPLY_BYTES
+from ghrah_core.legacy.communication.records import BranchTarget, RoomAddress, TurnControlCommand
+from ghrah_core.legacy.communication.turn_control import ControlAction
+from ghrah_core.legacy.core import Core
+from ghrah_core.legacy.errors import CoreError
+from ghrah_core.legacy.validation import encoded_size, identifier
 
 from .branch_graph import branch_cursor, history_items, init_data, node_data
 from .chain_topology import MAX_BRANCHES, topology

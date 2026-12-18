@@ -1,6 +1,6 @@
 """路由层的类型化错误，宿主可据错误码稳定转换。"""
 
-from ghrah.errors import CoreError
+from ghrah_core.legacy.errors import CoreError
 
 from .actions import Action
 

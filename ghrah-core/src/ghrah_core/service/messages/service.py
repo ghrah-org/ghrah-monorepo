@@ -1,12 +1,11 @@
 """消息域应用服务：校验调用者与消息地址，再驱动 Core 的消息事实。"""
 
-from ghrah.agents.entity.directory import AgentRun
-from ghrah.core import Core
-from ghrah.errors import CoreError
-from ghrah.validation import identifier
-
 from ghrah_core.entity import ActionOutcome
 from ghrah_core.entity.messages import MAX_TARGETS
+from ghrah_core.legacy.agents.entity.directory import AgentRun
+from ghrah_core.legacy.core import Core
+from ghrah_core.legacy.errors import CoreError
+from ghrah_core.legacy.validation import identifier
 from ghrah_core.service.messages.views import (
     BranchTarget,
     ManagedCallAddress,
