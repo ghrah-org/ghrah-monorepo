@@ -121,7 +121,7 @@ export const AgentAbilities = defineComponent({
       return event.target instanceof HTMLSelectElement ? event.target.value : "";
     }
     function changeItems(next: AgentAbility[]): void {
-      void command.run("project-agent-ability-update-members", {
+      void command.run("agent-ability-update-members", {
         project_id: props.scope.project_id, agent_id: props.scope.agent_id, members: payload(next),
       });
     }
@@ -157,9 +157,10 @@ export const AgentAbilities = defineComponent({
       changeItems(withoutPackage(page.data.value.items, packageName));
     }
     function toggleBinding(item: AgentAbility): void {
-      void command.run(item.bind ? "project-agent-ability-revoke" : "project-agent-ability-grant", {
-        ...props.scope, ref: { ...item.ref },
-      });
+      const nextBind = !item.bind;
+      changeItems(page.data.value.items.map((row) => row.ref.member === item.ref.member
+        ? { ...row, bind: nextBind, visible: nextBind ? true : row.visible }
+        : row));
     }
     function removeMember(item: AgentAbility): void {
       changeItems(page.data.value.items.filter((row) => row.ref.member !== item.ref.member));
@@ -332,10 +333,6 @@ export const AgentAbilities = defineComponent({
               h("li", { key: name, class: "agent-ability-alias" }, [
                 h("span", { class: "agent-ability-alias-label" }, "调用名"),
                 h("code", { title: name }, name),
-                props.editable && h("button", {
-                  type: "button", disabled: command.busy.value, "aria-label": `解绑 ${name}`,
-                  onClick: () => void command.run("project-agent-ability-unbind", { ...props.scope, name }),
-                }, "×"),
               ]))),
             item.bindings.length === 0 && item.kind === "operation" && h("span", { class: "agent-ability-fallback" }, "直接使用成员名调用"),
           ]),

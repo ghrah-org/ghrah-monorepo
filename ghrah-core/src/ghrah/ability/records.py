@@ -6,8 +6,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
-from ghrah.agents.directory import AgentRun
-from ghrah.agents.termination import TurnCompletion
+from ghrah.agents.entity.directory import AgentRun
+from ghrah.agents.entity.termination import TurnCompletion
 from ghrah.errors import CoreError
 from ghrah.validation import identifier, text_value
 

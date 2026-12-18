@@ -5,7 +5,7 @@ from functools import partial
 
 from ghrah_core.project_runtime.manager_contract import (
     ABILITY_LIST,
-    ABILITY_WRITES,
+    ABILITY_UPDATE_MEMBERS,
     BRANCH_COMPACT,
     BRANCH_COMPACTION_STATUS,
     BRANCH_CONFIGURATION,
@@ -74,7 +74,7 @@ class AgentManager:
                 )
             },
             ABILITY_LIST: self.abilities,
-            **{action: partial(self.agent_write, action) for action in ABILITY_WRITES},
+            ABILITY_UPDATE_MEMBERS: self.agent_ability_update_members,
         }
 
     async def branches(
@@ -253,6 +253,16 @@ class AgentManager:
         """读取项目内 Agent 的能力、授权和工具绑定。"""
         self._store.get(project_id=project_id, agent_id=agent_id)
         return await self._core(ABILITY_LIST, {"agent_id": agent_id, "cursor": cursor})
+
+    async def agent_ability_update_members(
+        self, *, project_id: str, agent_id: str, members: list
+    ) -> ProviderResult:
+        """校验项目归属后，把成员池整体更新请求转交 Core。"""
+        self._store.writable(project_id, agent_id)
+        result = await self._core(
+            ABILITY_UPDATE_MEMBERS, {"agent_id": agent_id, "members": members}
+        )
+        return ProviderResult(result, "EFFECT_OCCURRED" if result["changed"] else "NO_EFFECT")
 
     async def agent_write(
         self, action: str, /, *, project_id: str, agent_id: str, **arguments

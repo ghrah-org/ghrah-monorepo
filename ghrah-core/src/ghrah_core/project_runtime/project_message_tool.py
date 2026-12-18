@@ -1,7 +1,7 @@
 """把内核定向发信工具接到 Project 的受信授权与提交路径。"""
 
 from ghrah.ability.records import JsonValue
-from ghrah.agents.directory import AgentRun
+from ghrah.agents.entity.directory import AgentRun
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah_kernel.kernel_client import KernelClient

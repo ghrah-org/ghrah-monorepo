@@ -1,6 +1,9 @@
-from ghrah.agents import model_usage
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.model_usage import MeteredReply, TokenUsage
+from ghrah.agents.entity.directory import AgentTemplate
+from ghrah.agents.entity.model_usage import (
+    MeteredReply,
+    TokenUsage,
+)
+from ghrah.agents.service import model_usage
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 

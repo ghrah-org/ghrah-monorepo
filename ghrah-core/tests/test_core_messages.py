@@ -2,8 +2,8 @@ import sqlite3
 from contextlib import closing
 
 import pytest
+from ghrah.agents.entity.directory import AgentTemplate
 from ghrah_core import open_core
-from ghrah_core.agent_directory import AgentTemplate
 from ghrah_core.errors import CoreError
 from ghrah_core.message_records import BranchTarget, DeliveryState, MessageKind
 from ghrah_core.messages import Submission

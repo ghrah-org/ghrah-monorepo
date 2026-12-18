@@ -5,7 +5,7 @@ from contextlib import closing
 import pytest
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
-from ghrah.agents.management import AgentManagement
+from ghrah.agents.service.management import AgentManagement
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError

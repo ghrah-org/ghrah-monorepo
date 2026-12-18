@@ -5,13 +5,20 @@ from uuid import uuid4
 
 import httpx2 as httpx
 from ghrah.ability.records import BoundTool
-from ghrah.agents.branch_compaction_queue import BranchCompactionLease
-from ghrah.agents.model_options import ModelOptions
-from ghrah.agents.model_tool_wire import chat_dialogue, read_chat_calls, tool_definition
-from ghrah.agents.model_usage import MeteredReply, TokenUsage
-from ghrah.agents.scheduler import RunExecution
-from ghrah.agents.turn_signal import TurnSignal
-from ghrah.agents.turn_state import ModelInput
+from ghrah.agents.entity.branch_compaction_queue import BranchCompactionLease
+from ghrah.agents.entity.model_options import ModelOptions
+from ghrah.agents.entity.model_usage import (
+    MeteredReply,
+    TokenUsage,
+)
+from ghrah.agents.entity.turn_state import ModelInput
+from ghrah.agents.service.model_tool_wire import (
+    chat_dialogue,
+    read_chat_calls,
+    tool_definition,
+)
+from ghrah.agents.service.scheduler import RunExecution
+from ghrah.agents.service.turn_signal import TurnSignal
 from ghrah.chat.actor import MAX_REPLY_BYTES, ModelError
 from ghrah.communication.records import DeliveryClaim
 from ghrah.validation import encoded_size

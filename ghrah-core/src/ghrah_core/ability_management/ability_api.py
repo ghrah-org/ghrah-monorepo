@@ -1,6 +1,5 @@
 """Core Ability 应用服务的版本化管理动作。"""
 
-import re
 from collections.abc import Callable
 from dataclasses import asdict
 from inspect import signature
@@ -8,12 +7,7 @@ from uuid import uuid4
 
 from ghrah.ability.member_bindings import member_package
 from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import (
-    MAX_MODEL_TOOLS,
-    ToolRef,
-    qualified_member_name,
-    runtime_member_name,
-)
+from ghrah.ability.records import ToolRef, qualified_member_name, runtime_member_name
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah.validation import identifier
@@ -25,15 +19,7 @@ ACTIONS = (
     "catalog_member",
     "catalog_profile",
     "catalog_reload",
-    "agent_list",
-    "ability_inspect",
-    "ability_grant",
-    "ability_revoke",
-    "ability_bind",
-    "ability_unbind",
-    "ability_bindings",
-    "ability_bindings_replace",
-    "ability_members_update",
+    "agent_ability_update_members",
 )
 
 _MEMBER_KEYS = ("namespace", "name", "member", "type", "version", "ability_type", "data")
@@ -63,15 +49,7 @@ class AbilityApi:
             "catalog_member": self.catalog_member,
             "catalog_profile": self.catalog_profile,
             "catalog_reload": self.catalog_reload,
-            "agent_list": self.agent_list,
-            "ability_inspect": self.inspect,
-            "ability_grant": self.grant,
-            "ability_revoke": self.revoke,
-            "ability_bind": self.bind,
-            "ability_unbind": self.unbind,
-            "ability_bindings": self.binding_snapshot,
-            "ability_bindings_replace": self.replace_bindings,
-            "ability_members_update": self.update_members,
+            "agent_ability_update_members": self.agent_ability_update_members,
         }
         self._handlers = {name: (handler, signature(handler)) for name, handler in handlers.items()}
 
@@ -149,45 +127,6 @@ class AbilityApi:
             )
         return _result(result, changed)
 
-    def agent_list(self, *, cursor: str | None = None) -> ProviderResult:
-        """读取用于授权和绑定界面的 Core Agent 身份。"""
-        if cursor is not None:
-            identifier(cursor, "Agent 游标")
-        rows = sorted(
-            (
-                agent
-                for agent in self._core.agents.list()
-                if cursor is None or agent.agent_id > cursor
-            ),
-            key=lambda agent: agent.agent_id,
-        )[: PAGE_SIZE + 1]
-        return _result(
-            {
-                "items": [
-                    {"agent_id": agent.agent_id, "name": agent.name} for agent in rows[:PAGE_SIZE]
-                ],
-                "next_cursor": rows[PAGE_SIZE - 1].agent_id if len(rows) > PAGE_SIZE else None,
-            }
-        )
-
-    def inspect(self, *, agent_id: str, ref: dict) -> ProviderResult:
-        """读取该 Agent 对指定成员的权限与工具名。"""
-        access, tool = self._core.abilities, _ref(ref)
-        identifier(agent_id, "Agent 标识")
-        state = self._library.state(tool)
-        decision = access.explain(agent_id, tool)
-        return _result(
-            {
-                **(asdict(state) if state is not None else {}),
-                **asdict(decision),
-                "ref": asdict(tool),
-                "bindings": list(access.bindings(agent_id, tool)),
-                "grantable": state is not None and state.grantable,
-                "discoverable": decision.allowed and state is not None and state.grantable,
-                "bindable": state is not None and state.bindable,
-            }
-        )
-
     def _instance_members(self, agent_id: str) -> list[dict]:
         raw = self._core.abilities.instance_member_snapshot(agent_id)
         members = []
@@ -256,7 +195,9 @@ class AbilityApi:
             )
         return _result({"items": items, "next_cursor": None})
 
-    def update_members(self, *, agent_id: str, members: list) -> ProviderResult:
+    def agent_ability_update_members(
+        self, *, agent_id: str, members: list
+    ) -> ProviderResult:
         """以完整成员列表保存实例版本、可见性与绑定状态。"""
         identifier(agent_id, "Agent 标识")
         if not isinstance(members, list) or len(members) > 300:
@@ -332,103 +273,3 @@ class AbilityApi:
             )
         changed = self._core.abilities.replace_instance_members(agent_id, desired, bound)
         return _result({"changed": changed}, changed)
-
-    def set_member_bound(self, *, agent_id: str, ref: dict, bind: bool) -> ProviderResult:
-        """按实例成员池语义切换单个成员的绑定即授权状态。"""
-        identifier(agent_id, "Agent 标识")
-        requested = _ref(ref)
-        package = requested.package
-        tool = ToolRef(package, requested.version, runtime_member_name(package, requested.member))
-        entries = self._instance_members(agent_id)
-        members, found = [], False
-        for entry in entries:
-            entry.pop("_versions", None)
-            package = member_package(entry)
-            local = runtime_member_name(package, entry["member"])
-            current = ToolRef(package, entry["version"], local)
-            if (package, local) == (tool.package, tool.member):
-                if bind and current != tool:
-                    raise CoreError("ABILITY_VERSION_MISMATCH", "请先切换该成员的版本")
-                found = True
-                desired_bind = bind
-            else:
-                desired_bind = bool((entry.get("axes") or {}).get("bind"))
-            members.append(
-                {
-                    "ref": {**asdict(current), "member": entry["member"]},
-                    "visible": bool((entry.get("axes") or {}).get("visible", True)),
-                    "bind": desired_bind,
-                }
-            )
-        if not found:
-            if not bind:
-                return _result({"allowed": False, "changed": False})
-            public_ref = {
-                **asdict(requested),
-                "member": qualified_member_name(package, requested.member),
-            }
-            members.append({"ref": public_ref, "visible": True, "bind": True})
-        return self.update_members(agent_id=agent_id, members=members)
-
-    def grant(self, *, agent_id: str, ref: dict) -> ProviderResult:
-        """持久化管理员授权。"""
-        identifier(agent_id, "Agent 标识")
-        tool = _ref(ref)
-        state = self._library.state(tool)
-        if state is None or not state.grantable:
-            raise CoreError("TOOL_UNAVAILABLE", "能力成员尚未装配")
-        return _result({"allowed": True}, self._core.abilities.grant(agent_id, tool))
-
-    def revoke(self, *, agent_id: str, ref: dict) -> ProviderResult:
-        """撤销授权及对应绑定。"""
-        identifier(agent_id, "Agent 标识")
-        return _result({"allowed": False}, self._core.abilities.revoke(agent_id, _ref(ref)))
-
-    def bind(self, *, agent_id: str, ref: dict, name: str) -> ProviderResult:
-        """为授权成员绑定模型工具名。"""
-        access, tool = self._core.abilities, _ref(ref)
-        identifier(agent_id, "Agent 标识")
-        state = self._library.state(tool)
-        if state is None or not state.bindable:
-            raise CoreError("TOOL_UNAVAILABLE", "能力成员没有可绑定的执行器")
-        existing = {
-            binding.name
-            for binding in access.authorized_tools(agent_id, defaults_only=True)
-            if binding.ref == tool
-        }
-        bound = access.bind(agent_id, name, tool)
-        return _result({"binding_id": bound.binding_id, "name": bound.name}, name not in existing)
-
-    def unbind(self, *, agent_id: str, name: str) -> ProviderResult:
-        """解除工具名绑定，保留授权。"""
-        identifier(agent_id, "Agent 标识")
-        identifier(name, "工具绑定名")
-        changed = self._core.abilities.unbind(agent_id, name)
-        return _result({"unbound": changed}, changed)
-
-    def binding_snapshot(self, *, agent_id: str) -> ProviderResult:
-        """读取 Agent 的默认工具配置和版本。"""
-        identifier(agent_id, "Agent 标识")
-        return _result(self._core.abilities.binding_snapshot(agent_id))
-
-    def replace_bindings(
-        self, *, agent_id: str, expected_version: str, bindings: list
-    ) -> ProviderResult:
-        """原子更新默认工具配置，缺省别名取精确成员键。"""
-        identifier(agent_id, "Agent 标识")
-        if not isinstance(expected_version, str) or not re.fullmatch(
-            r"[a-f0-9]{64}", expected_version
-        ):
-            raise CoreError("INVALID_ARGUMENT", "默认工具配置版本无效")
-        if not isinstance(bindings, list) or len(bindings) > MAX_MODEL_TOOLS:
-            raise CoreError("INVALID_ARGUMENT", "默认工具绑定列表无效")
-        desired = []
-        for item in bindings:
-            if not isinstance(item, dict) or item.keys() not in ({"ref"}, {"ref", "name"}):
-                raise CoreError("INVALID_ARGUMENT", "默认绑定必须包含精确成员和可选工具名")
-            ref = _ref(item["ref"])
-            desired.append((item.get("name", ref.member), ref))
-        result, changed = self._core.abilities.replace_bindings(
-            agent_id, expected_version, tuple(desired)
-        )
-        return _result(result, changed)

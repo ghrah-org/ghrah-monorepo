@@ -1,7 +1,7 @@
-from ghrah.agents.branch_compaction_queue import BranchCompactionLease
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.execution_policy import SlotLimits
-from ghrah.agents.turn_contracts import ModelInputBudget
+from ghrah.agents.entity.branch_compaction_queue import BranchCompactionLease
+from ghrah.agents.entity.directory import AgentTemplate
+from ghrah.agents.entity.execution_policy import SlotLimits
+from ghrah.agents.entity.turn_contracts import ModelInputBudget
 from ghrah.communication.records import BranchTarget, RoomAddress
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core

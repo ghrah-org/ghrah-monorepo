@@ -4,10 +4,13 @@ from collections.abc import Callable
 from dataclasses import asdict
 from inspect import signature
 
-from ghrah.agents.action_chain import init_id
-from ghrah.agents.directory import AgentRun
-from ghrah.agents.management import AgentManagement, turn_status
-from ghrah.agents.scheduler import RunExecution
+from ghrah.agents.entity.directory import AgentRun
+from ghrah.agents.service.action_chain import init_id
+from ghrah.agents.service.management import (
+    AgentManagement,
+    turn_status,
+)
+from ghrah.agents.service.scheduler import RunExecution
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah.validation import identifier
@@ -72,9 +75,9 @@ class AgentProvider:
         if (
             create
             and (arguments.get("abilities") or arguments.get("visible_abilities"))
-            and "ability_grant" not in permissions
+            and "agent_ability_update_members" not in permissions
         ):
-            raise CoreError("ACCESS_DENIED", "初始授权与能力快照需要能力授予权限")
+            raise CoreError("ACCESS_DENIED", "初始成员池需要实例成员更新权限")
         if not create:
             self._core.agents.require_owner(principal, arguments["agent_id"])
         if action == "agent_stop":

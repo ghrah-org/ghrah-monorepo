@@ -185,8 +185,6 @@ def test_project_agent_and_message_contracts_match_components_and_distributions(
             "agent_stop",
             "admit",
             "withdraw",
-            "ability_grant",
-            "ability_bind",
         }.isdisjoint(grants)
 
 

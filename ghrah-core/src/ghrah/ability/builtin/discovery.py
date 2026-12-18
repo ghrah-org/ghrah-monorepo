@@ -11,8 +11,8 @@ from ghrah.ability.system_entries import (
     SEARCH_TOOLS,
     exact_ref,
 )
-from ghrah.agents.directory import AgentRun
-from ghrah.agents.turn_contracts import TurnToolPolicy
+from ghrah.agents.entity.directory import AgentRun
+from ghrah.agents.entity.turn_contracts import TurnToolPolicy
 from ghrah.errors import CoreError
 
 if TYPE_CHECKING:

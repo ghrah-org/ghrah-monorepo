@@ -4,9 +4,9 @@ import sys
 from contextlib import closing
 
 import pytest
+from ghrah.agents.entity.directory import AgentTemplate
 from ghrah.persistence.schema import SCHEMA_VERSION
 from ghrah_core import open_core
-from ghrah_core.agent_directory import AgentTemplate
 from ghrah_core.message_records import DeliveryState
 from ghrah_core.messages import Submission
 

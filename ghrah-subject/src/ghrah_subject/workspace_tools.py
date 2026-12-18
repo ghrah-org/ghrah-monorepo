@@ -4,7 +4,7 @@ from dataclasses import asdict
 from hashlib import sha256
 
 from ghrah.ability.records import ToolRef
-from ghrah.agents.managed_effects import ManagedCallAddress
+from ghrah.agents.entity.managed_effects import ManagedCallAddress
 from ghrah.errors import CoreError
 from ghrah_core.executor_registry import ACTION, EXECUTE, PLAN, fields, tool_ref
 from ghrah_kernel.context import ProviderContext

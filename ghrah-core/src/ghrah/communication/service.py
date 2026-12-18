@@ -5,13 +5,21 @@ from collections.abc import Callable, Sequence
 from uuid import uuid4
 
 from ghrah.ability.access import AbilityAccess
-from ghrah.agents.action_chain import ActionChains
-from ghrah.agents.branch_compaction_queue import BranchCompactionLease
-from ghrah.agents.directory import AgentRun, require_agent, require_run
-from ghrah.agents.execution_policy import SlotLimits
-from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.turn_contracts import BranchAdmission, ModelCandidate, TurnAdmission
-from ghrah.agents.turn_tool_policies import TurnToolPolicies
+from ghrah.agents.entity.branch_compaction_queue import BranchCompactionLease
+from ghrah.agents.entity.directory import AgentRun
+from ghrah.agents.entity.execution_policy import SlotLimits
+from ghrah.agents.entity.managed_effects import ManagedCallAddress
+from ghrah.agents.entity.turn_contracts import (
+    BranchAdmission,
+    ModelCandidate,
+    TurnAdmission,
+)
+from ghrah.agents.service.action_chain import ActionChains
+from ghrah.agents.service.directory import (
+    require_agent,
+    require_run,
+)
+from ghrah.agents.service.turn_tool_policies import TurnToolPolicies
 from ghrah.chat.actor import MAX_REPLY_BYTES, Message
 from ghrah.communication.acceptance import (
     MessageAcceptance,

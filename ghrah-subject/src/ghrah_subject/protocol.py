@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ghrah_core.project_runtime.contracts import PROJECT_MOUNT
 from ghrah_core.project_runtime.manager_contract import (
-    ABILITY_WRITES,
+    ABILITY_UPDATE_MEMBERS,
     BRANCH_COMPACT,
     BRANCH_CONFIGURE,
     BRANCH_DIRECTORY,
@@ -132,7 +132,7 @@ ADMISSION_WRITES = frozenset(
         "project_agent_archive",
         DELETE,
         "workspace_agent_configure",
-        *ABILITY_WRITES,
+        ABILITY_UPDATE_MEMBERS,
         CHAIN_FORK,
         BRANCH_CREATE,
         BRANCH_CONFIGURE,

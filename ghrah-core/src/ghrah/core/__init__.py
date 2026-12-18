@@ -8,23 +8,32 @@ from pathlib import Path
 
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import ToolHandler, ToolRef
-from ghrah.agents.action_chain import ActionChains
-from ghrah.agents.branch_compaction import BranchCompactions
-from ghrah.agents.branch_compaction_queue import BranchCompactionLease, recover_branch_compactions
-from ghrah.agents.context_operations import ContextOperations
-from ghrah.agents.directory import AgentDirectory, AgentRun, AgentTemplate, retire_runs
-from ghrah.agents.execution_policy import SlotLimits
-from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.managed_input import HumanInputPort
-from ghrah.agents.model_usage import ModelUsage
-from ghrah.agents.turn_contracts import (
+from ghrah.agents.entity.branch_compaction_queue import BranchCompactionLease
+from ghrah.agents.entity.directory import (
+    AgentRun,
+    AgentTemplate,
+)
+from ghrah.agents.entity.execution_policy import SlotLimits
+from ghrah.agents.entity.managed_effects import ManagedCallAddress
+from ghrah.agents.entity.managed_input import HumanInputPort
+from ghrah.agents.entity.turn_contracts import (
     BranchAdmission,
     ModelCandidate,
     ModelToolSupport,
     TurnToolPolicy,
 )
-from ghrah.agents.turn_execution import ToolModel, TurnExecutor
-from ghrah.agents.turn_signal import TurnSignal
+from ghrah.agents.service.action_chain import ActionChains
+from ghrah.agents.service.branch_compaction import BranchCompactions
+from ghrah.agents.service.branch_compaction_queue import recover_branch_compactions
+from ghrah.agents.service.context_operations import ContextOperations
+from ghrah.agents.service.directory import (
+    AgentDirectory,
+    retire_runs,
+)
+from ghrah.agents.service.model_usage import ModelUsage
+from ghrah.agents.service.ports import ToolModel
+from ghrah.agents.service.turn_service import TurnExecutor
+from ghrah.agents.service.turn_signal import TurnSignal
 from ghrah.communication.records import DeliveryClaim, DeliveryRecord, TurnRecord
 from ghrah.communication.service import MessageService
 from ghrah.persistence.action_chain_archives import ActionArchives

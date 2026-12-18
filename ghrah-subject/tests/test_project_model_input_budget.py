@@ -2,7 +2,7 @@ from contextlib import contextmanager
 from unittest.mock import AsyncMock
 
 import pytest
-from ghrah.agents.directory import AgentRun
+from ghrah.agents.entity.directory import AgentRun
 from ghrah.chat.actor import Message, ModelError
 from ghrah.chat.content import ContentBlock
 from ghrah_core.project_runtime.project_model import MAX_INPUT_BYTES, ProjectTextModel

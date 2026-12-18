@@ -8,10 +8,13 @@ import httpx2 as httpx
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolHandler, ToolRef
-from ghrah.agents.execution_policy import MAX_TURN_SLOTS, SlotLimits
-from ghrah.agents.managed_effects import DIRECTED_SEND
-from ghrah.agents.management import AgentManagement
-from ghrah.agents.scheduler import AgentScheduler
+from ghrah.agents.entity.execution_policy import (
+    MAX_TURN_SLOTS,
+    SlotLimits,
+)
+from ghrah.agents.entity.managed_effects import DIRECTED_SEND
+from ghrah.agents.service.management import AgentManagement
+from ghrah.agents.service.scheduler import AgentScheduler
 from ghrah.core import Core, open_core
 from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_archive_maintenance import archive_maintenance
@@ -33,7 +36,6 @@ from ghrah_core.model import ChatModel
 from . import room_model_assets
 from .contracts import SUBJECT_PRINCIPAL
 from .core_actions import CoreActions
-from .manager_contract import ABILITY_WRITES
 from .model_contract import INPUT_ACTION
 from .model_inputs import ProjectModelInputs
 from .project_agents import ACTIONS as AGENT_ACTIONS
@@ -131,7 +133,6 @@ async def run() -> None:
                 service=service,
                 publish_action=publish_action,
                 subject_principal=SUBJECT_PRINCIPAL,
-                writes=ABILITY_WRITES,
             )
             expected_actions = {
                 publish_action if action == "publish" else action

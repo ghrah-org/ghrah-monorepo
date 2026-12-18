@@ -8,7 +8,7 @@ from hashlib import sha256
 from pathlib import Path
 from time import perf_counter_ns
 
-from ghrah.agents.action_chain import ActionNode
+from ghrah.agents.service.action_chain import ActionNode
 from ghrah.persistence.action_chain_archive_file import (
     AgentArchive,
     ArchivePublication,

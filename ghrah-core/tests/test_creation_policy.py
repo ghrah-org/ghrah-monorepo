@@ -1,5 +1,5 @@
 import pytest
-from ghrah.agents.creation_policy import CreationPolicy
+from ghrah.agents.entity.creation_policy import CreationPolicy
 from ghrah.errors import CoreError
 
 

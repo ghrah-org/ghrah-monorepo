@@ -10,9 +10,10 @@ from ghrah.ability.system_entries import (
     SEARCH_SKILLS,
     SEARCH_TOOLS,
 )
-from ghrah.agents.ask import ASK
-from ghrah.agents.directory import AgentRun
-from ghrah.agents.termination import TurnCompletion, completion_text
+from ghrah.agents.entity.directory import AgentRun
+from ghrah.agents.entity.termination import TurnCompletion
+from ghrah.agents.service.ask import ASK
+from ghrah.agents.service.termination import completion_text
 from ghrah.core import Core
 from ghrah.errors import CoreError
 

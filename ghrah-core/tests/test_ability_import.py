@@ -11,7 +11,7 @@ from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.package.lock import read_lock
 from ghrah.ability.package.schema_fields import DEFAULT_EXECUTION
 from ghrah.ability.records import ToolRef
-from ghrah.agents.directory import AgentTemplate
+from ghrah.agents.entity.directory import AgentTemplate
 from ghrah.errors import CoreError
 from ghrah_core import open_core
 

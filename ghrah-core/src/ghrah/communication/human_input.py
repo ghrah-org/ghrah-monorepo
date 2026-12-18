@@ -7,7 +7,7 @@ from time import time
 from uuid import uuid4
 
 from ghrah.ability.records import JsonValue, encode_tool_json
-from ghrah.agents.turn_state import ExecutionCheckpoint
+from ghrah.agents.entity.turn_state import ExecutionCheckpoint
 from ghrah.communication.queries import read_turn
 from ghrah.communication.records import DeliveryClaim, DeliveryState, RoomAddress, TurnRecord
 from ghrah.communication.turn_control import (

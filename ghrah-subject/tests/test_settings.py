@@ -4,7 +4,7 @@ import pytest
 from agentconf import AgentsConfig
 from agentconf.models.capability_profile import CapabilityProfile
 from aiohttp import web
-from ghrah.agents.model_tool_wire import input_wire
+from ghrah.agents.service.model_tool_wire import input_wire
 from ghrah.chat.actor import ModelError
 from ghrah.chat.store import open_store
 from ghrah.communication.submission import Submission

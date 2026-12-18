@@ -3,8 +3,8 @@
 from dataclasses import asdict
 from functools import partial
 
-from ghrah.agents.action_chain import init_id
-from ghrah.agents.scheduler import AgentScheduler
+from ghrah.agents.service.action_chain import init_id
+from ghrah.agents.service.scheduler import AgentScheduler
 from ghrah.chat.actor import MAX_REPLY_BYTES
 from ghrah.communication.records import BranchTarget, RoomAddress, TurnControlCommand
 from ghrah.communication.turn_control import ControlAction
@@ -19,7 +19,7 @@ from .branch_graph import branch_cursor, history_items, init_data, node_data
 from .chain_topology import MAX_BRANCHES, topology
 from .manager_contract import (
     ABILITY_LIST,
-    ABILITY_WRITES,
+    ABILITY_UPDATE_MEMBERS,
     BRANCH_COMPACT,
     BRANCH_COMPACTION_STATUS,
     BRANCH_CONFIGURATION,
@@ -64,9 +64,7 @@ class AgentManager:
             TURN_RESUME: partial(self.control_turn, "resume"),
             TURN_ABORT: partial(self.control_turn, "abort"),
             ABILITY_LIST: self.abilities,
-            **{
-                name: partial(self.ability_write, action) for name, action in ABILITY_WRITES.items()
-            },
+            ABILITY_UPDATE_MEMBERS: self.agent_ability_update_members,
         }
 
     def control_turn(
@@ -395,19 +393,14 @@ class AgentManager:
         result = self._abilities.list_instance_members(agent_id=agent_id)
         return ProviderResult(result.value, result.reported_effect)
 
-    def ability_write(self, action: str, /, *, agent_id: str, **arguments) -> ProviderResult:
-        """在确认项目归属后更新实例成员池或工具别名。"""
+    def agent_ability_update_members(
+        self, *, agent_id: str, members: list
+    ) -> ProviderResult:
+        """整体更新实例成员池；成员绑定只写入 agent_instances.members。"""
         identifier(agent_id, "Agent 标识")
-        if action == "ability_grant":
-            result = self._abilities.set_member_bound(
-                agent_id=agent_id, ref=arguments["ref"], bind=True
-            )
-        elif action == "ability_revoke":
-            result = self._abilities.set_member_bound(
-                agent_id=agent_id, ref=arguments["ref"], bind=False
-            )
-        else:
-            result = self._abilities.invoke(action, {**arguments, "agent_id": agent_id})
+        result = self._abilities.agent_ability_update_members(
+            agent_id=agent_id, members=members
+        )
         return ProviderResult(
             {**result.value, "changed": result.reported_effect == "EFFECT_OCCURRED"},
             result.reported_effect,

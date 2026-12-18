@@ -23,8 +23,8 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     from ghrah.ability.records import JsonValue
-    from ghrah.agents.directory import AgentRun
-    from ghrah.agents.managed_effects import ManagedCallAddress
+    from ghrah.agents.entity.directory import AgentRun
+    from ghrah.agents.entity.managed_effects import ManagedCallAddress
 
 type HostedTool = Callable[[AgentRun, dict[str, JsonValue], HostInvocation], Awaitable[JsonValue]]
 

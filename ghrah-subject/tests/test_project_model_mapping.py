@@ -223,9 +223,12 @@ async def test_large_mixed_reply_and_room_detail_survive_control_frame_budget(tm
         async with _edition(manifest, {}) as call:
             scope, ((room, _), (other_room, _)) = await _create_agent(call, None)
             ref = {"package": "ghrah.core", "version": "0.1.0", "member": "branch_info"}
-            await call("project/project-agent-ability-grant", {**scope, "ref": ref})
             await call(
-                "project/project-agent-ability-bind", {**scope, "ref": ref, "name": "branch_info"}
+                "project/agent-ability-update-members",
+                {
+                    **scope,
+                    "members": [{"ref": ref, "visible": True, "bind": True}],
+                },
             )
             await call("project/project-agent-start", scope)
             address = {"project_id": room.project_id, "room_id": room.room_id}

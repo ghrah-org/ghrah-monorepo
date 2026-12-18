@@ -2,10 +2,10 @@
 
 import sqlite3
 
-from ghrah.agents.instance_store import SCHEMA as INSTANCE_SCHEMA
-from ghrah.agents.instance_store import SCHEMA_COMPONENT
-from ghrah.agents.instance_store import SCHEMA_VERSION as INSTANCE_VERSION
-from ghrah.agents.retirement import SCHEMA as AGENT_RETIREMENT_SCHEMA
+from ghrah.agents.service.instance_store import SCHEMA as INSTANCE_SCHEMA
+from ghrah.agents.service.instance_store import SCHEMA_COMPONENT
+from ghrah.agents.service.instance_store import SCHEMA_VERSION as INSTANCE_VERSION
+from ghrah.agents.service.retirement import SCHEMA as AGENT_RETIREMENT_SCHEMA
 from ghrah.communication.managed_messages import MANAGED_MESSAGE_SCHEMA
 from ghrah.communication.room_history import ROOM_HISTORY_SCHEMA
 from ghrah.persistence.action_chain_archive_receipts import ARCHIVE_MODEL_RECEIPTS_SCHEMA

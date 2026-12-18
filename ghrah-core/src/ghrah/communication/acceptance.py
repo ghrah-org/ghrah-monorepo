@@ -5,7 +5,7 @@ import sqlite3
 from dataclasses import dataclass
 from uuid import uuid4
 
-from ghrah.agents.retirement import require_live_agent
+from ghrah.agents.service.retirement import require_live_agent
 from ghrah.communication.queries import TURN_VIEW, turn_record
 from ghrah.communication.records import (
     BranchTarget,

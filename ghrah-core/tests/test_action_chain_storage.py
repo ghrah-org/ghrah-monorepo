@@ -2,7 +2,7 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-from ghrah.agents.directory import AgentTemplate
+from ghrah.agents.entity.directory import AgentTemplate
 from ghrah.communication.records import BranchTarget
 from ghrah.core import open_core
 

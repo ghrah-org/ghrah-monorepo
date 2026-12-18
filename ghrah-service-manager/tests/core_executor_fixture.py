@@ -5,7 +5,7 @@ import os
 from dataclasses import asdict
 
 from ghrah.ability.records import ToolRef
-from ghrah.agents.managed_effects import ManagedCallAddress
+from ghrah.agents.entity.managed_effects import ManagedCallAddress
 from ghrah_core.executor_registry import ACTION
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.context import ProviderContext

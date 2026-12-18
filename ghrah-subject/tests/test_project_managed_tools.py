@@ -11,8 +11,11 @@ from agentconf import AgentsConfig
 from agentconf.models.capability_profile import CapabilityProfile
 from aiohttp import web
 from ghrah.ability.records import BoundTool, ToolRef, ToolSpec
-from ghrah.agents.directory import AgentRun
-from ghrah.agents.turn_state import ToolCall, ToolResult
+from ghrah.agents.entity.directory import AgentRun
+from ghrah.agents.entity.turn_state import (
+    ToolCall,
+    ToolResult,
+)
 from ghrah.chat.actor import Message, ModelError
 from ghrah.chat.content import ContentBlock
 from ghrah_core.project_runtime.project_model import ProjectTextModel

@@ -98,9 +98,13 @@ async def test_agent_deletion_recovers_after_core_cleanup_and_keeps_history(tmp_
             with closing(sqlite3.connect(core)) as db:
                 assert db.execute("SELECT finished FROM retired_agents").fetchall() == [(1,)]
                 assert db.execute("SELECT 1 FROM agent_runs WHERE active = 1").fetchall() == []
-                assert db.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ability_grants'"
-                ).fetchall() == []
+                assert (
+                    db.execute(
+                        "SELECT 1 FROM sqlite_master "
+                        "WHERE type = 'table' AND name = 'ability_grants'"
+                    ).fetchall()
+                    == []
+                )
 
         workspace_db.unlink()
         saved.rename(workspace_db)

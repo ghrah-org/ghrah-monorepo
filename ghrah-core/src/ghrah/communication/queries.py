@@ -7,7 +7,7 @@ from heapq import merge
 from operator import itemgetter
 from typing import NotRequired, TypedDict
 
-from ghrah.agents.branch_fork import visible_fork_history
+from ghrah.agents.service.branch_fork import visible_fork_history
 from ghrah.chat.actor import Message
 from ghrah.chat.content import content_blocks
 from ghrah.communication.records import (

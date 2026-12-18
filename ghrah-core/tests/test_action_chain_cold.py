@@ -4,7 +4,7 @@ from contextlib import closing
 from multiprocessing import get_context
 
 import pytest
-from ghrah.agents.directory import AgentTemplate
+from ghrah.agents.entity.directory import AgentTemplate
 from ghrah.chat.content import ContentBlock
 from ghrah.communication.queries import turn_has_attachments
 from ghrah.communication.records import BranchTarget, RoomAddress

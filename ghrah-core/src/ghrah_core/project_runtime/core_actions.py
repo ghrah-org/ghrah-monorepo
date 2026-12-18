@@ -43,14 +43,12 @@ class CoreActions:
         service: str,
         publish_action: str,
         subject_principal: str,
-        writes: dict[str, str],
     ) -> None:
         self._caller = caller
         self._config = config
         self._service = service
         self._identities = identities
         self._subject = subject_principal
-        self._writes = writes
         self._abilities = abilities
         self._registry = registry
         self._agent_provider = agent_provider
@@ -135,10 +133,6 @@ class CoreActions:
         async def route(context: ProviderContext, arguments: dict) -> ProviderResult:
             grant = self._identities.grant(context.principal, "system", self._service)
             permissions = set(grant["allowed_actions"])
-            if context.principal == self._subject:
-                permissions.update(
-                    mapped for key, mapped in self._writes.items() if key in permissions
-                )
             return await self._agent_provider.invoke(
                 context.principal, action, arguments, permissions=permissions
             )

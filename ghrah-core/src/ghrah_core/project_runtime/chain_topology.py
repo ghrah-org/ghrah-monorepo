@@ -3,7 +3,11 @@
 from collections import Counter, defaultdict
 from itertools import islice
 
-from ghrah.agents.action_chain import ActionBranch, ActionChains, init_id
+from ghrah.agents.entity.action_chain import ActionBranch
+from ghrah.agents.service.action_chain import (
+    ActionChains,
+    init_id,
+)
 from ghrah.persistence.action_chain_record import ActionNode
 
 from .branch_graph import init_data, node_data

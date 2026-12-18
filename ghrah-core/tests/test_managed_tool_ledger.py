@@ -5,10 +5,13 @@ from dataclasses import asdict
 
 import pytest
 from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.model_usage import MeteredReply
-from ghrah.agents.turn_executor import TurnSignal
-from ghrah.agents.turn_state import ToolCall, ToolResult
+from ghrah.agents.entity.directory import AgentTemplate
+from ghrah.agents.entity.model_usage import MeteredReply
+from ghrah.agents.entity.turn_state import (
+    ToolCall,
+    ToolResult,
+)
+from ghrah.agents.service.turn_signal import TurnSignal
 from ghrah.chat.actor import Message
 from ghrah.communication.records import BranchTarget, RoomAddress, TurnControlCommand
 from ghrah.communication.submission import Submission

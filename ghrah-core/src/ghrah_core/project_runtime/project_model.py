@@ -6,16 +6,19 @@ from contextlib import suppress
 from uuid import uuid4
 
 from ghrah.ability.records import BoundTool
-from ghrah.agents.directory import AgentRun
-from ghrah.agents.model_options import ModelOptions
-from ghrah.agents.model_tool_wire import (
+from ghrah.agents.entity.directory import AgentRun
+from ghrah.agents.entity.model_options import ModelOptions
+from ghrah.agents.entity.model_usage import (
+    MeteredReply,
+    TokenUsage,
+)
+from ghrah.agents.entity.turn_contracts import ModelInputBudget
+from ghrah.agents.entity.turn_state import ModelInput
+from ghrah.agents.service.model_tool_wire import (
     input_wire,
     read_calls,
     tool_definition,
 )
-from ghrah.agents.model_usage import MeteredReply, TokenUsage
-from ghrah.agents.turn_contracts import ModelInputBudget
-from ghrah.agents.turn_state import ModelInput
 from ghrah.chat.actor import Message, ModelError
 from ghrah.communication.records import DeliveryClaim
 from ghrah_kernel.client import RemoteError

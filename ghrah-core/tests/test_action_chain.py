@@ -5,8 +5,11 @@ import pytest
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.turn_executor import ToolCall, ToolResult
+from ghrah.agents.entity.directory import AgentTemplate
+from ghrah.agents.entity.turn_state import (
+    ToolCall,
+    ToolResult,
+)
 from ghrah.communication.records import DeliveryState
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core

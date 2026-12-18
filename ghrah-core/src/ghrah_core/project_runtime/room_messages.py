@@ -4,9 +4,12 @@ from base64 import b64encode
 from hashlib import sha256
 from inspect import signature
 
-from ghrah.agents.ask import ASK_KIND, ask_answers
-from ghrah.agents.management import turn_status
-from ghrah.agents.tool_approval import approval_answer
+from ghrah.agents.service.ask import (
+    ASK_KIND,
+    ask_answers,
+)
+from ghrah.agents.service.management import turn_status
+from ghrah.agents.service.tool_approval import approval_answer
 from ghrah.communication.queries import RoomToolStatus
 from ghrah.communication.records import BranchTarget, RoomAddress, TurnRecord
 from ghrah.core import Core

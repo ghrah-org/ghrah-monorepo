@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 from aiohttp import ClientSession
-from ghrah.agents.model_options import ModelOptions
+from ghrah.agents.entity.model_options import ModelOptions
 from ghrah.chat.actor import ModelError
 from ghrah.errors import CoreError
 from ghrah.validation import identifier, text_value

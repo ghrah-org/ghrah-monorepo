@@ -12,7 +12,7 @@ from ghrah.ability.execution.invocation import HostInvocation, SourceTool
 from ghrah.ability.package.definition import OperationDefinition
 from ghrah.ability.package.sources import PackageVersion
 from ghrah.ability.records import JsonValue, ToolRef
-from ghrah.agents.directory import AgentRun
+from ghrah.agents.entity.directory import AgentRun
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from jsonschema import Draft202012Validator, ValidationError

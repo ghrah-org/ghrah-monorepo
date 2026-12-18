@@ -1,6 +1,6 @@
 import pytest
+from ghrah.agents.entity.directory import AgentRun, AgentTemplate
 from ghrah_core import open_core
-from ghrah_core.agent_directory import AgentRun, AgentTemplate
 from ghrah_core.errors import CoreError
 
 

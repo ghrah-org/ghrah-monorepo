@@ -9,10 +9,16 @@ from uuid import uuid4
 
 import httpx2 as httpx
 from ghrah.ability.records import ToolRef
-from ghrah.agents.ask import ASK_KIND, ask_answers
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.execution_policy import SlotLimits
-from ghrah.agents.scheduler import AgentScheduler, RunExecution
+from ghrah.agents.entity.directory import AgentTemplate
+from ghrah.agents.entity.execution_policy import SlotLimits
+from ghrah.agents.service.ask import (
+    ASK_KIND,
+    ask_answers,
+)
+from ghrah.agents.service.scheduler import (
+    AgentScheduler,
+    RunExecution,
+)
 from ghrah.chat.content import block_text, content_blocks
 from ghrah.communication.records import BranchTarget, TurnRecord
 from ghrah.communication.submission import Submission
@@ -26,7 +32,7 @@ from ghrah_kernel.worker import connect_worker
 
 from .ability_management.service import SCHEME as ABILITY_SCHEME
 from .ability_management.service import AbilityManagement
-from .executor_registry import ACTION, EXECUTOR_CONTROL, ExecutorRegistry, fields, tool_ref
+from .executor_registry import ACTION, EXECUTOR_CONTROL, ExecutorRegistry, fields
 from .model import ChatModel
 
 _READ_INPUT = "read_human_input"
@@ -39,12 +45,7 @@ SCHEMES = [
     },
     {
         **ABILITY_SCHEME,
-        "actions": [
-            *(action for action in ABILITY_SCHEME["actions"] if action != "agent_list"),
-            "grant_tool",
-            "bind_tool",
-            "tool_configuration",
-        ],
+        "actions": [action for action in ABILITY_SCHEME["actions"] if action != "agent_list"],
     },
     {
         "name": "message",
@@ -81,23 +82,6 @@ class Runtime:
                     {key: value for key, value in branch.items() if key != "agent_id"},
                     "EFFECT_OCCURRED" if changed else "NO_EFFECT",
                 )
-            case "grant_tool":
-                ref = tool_ref(fields(args, "ref")["ref"])
-                changed = self.core.abilities.grant(self._agent, ref)
-                return ProviderResult(
-                    {"changed": changed}, "EFFECT_OCCURRED" if changed else "NO_EFFECT"
-                )
-            case "bind_tool":
-                args = fields(args, "ref", "name")
-                ref = tool_ref(args["ref"])
-                exists = args["name"] in {
-                    tool.name
-                    for tool in self.core.abilities.authorized_tools(
-                        self._agent, defaults_only=True
-                    )
-                }
-                binding = self.core.abilities.bind(self._agent, args["name"], ref)
-                return ProviderResult(asdict(binding), "NO_EFFECT" if exists else "EFFECT_OCCURRED")
             case "run_turn":
                 return await self._submit(principal, args)
             case "read_turn":
@@ -125,13 +109,6 @@ class Runtime:
                 )
                 self._scheduler.notify(self._agent)
                 return ProviderResult(result, "EFFECT_OCCURRED" if changed else "NO_EFFECT")
-            case "tool_configuration":
-                branch_id = fields(args, "branch_id")["branch_id"]
-                result = self.core.contexts.configuration(self._agent, branch_id)
-                return ProviderResult(
-                    {key: value for key, value in result.items() if key != "agent_id"},
-                    "NO_EFFECT",
-                )
         raise CoreError("INVALID_ARGUMENT", "未知的 Core Runtime 操作")
 
     async def _submit(self, principal: str, args: dict) -> ProviderResult:

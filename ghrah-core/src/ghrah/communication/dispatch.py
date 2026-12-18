@@ -3,19 +3,25 @@
 import json
 import sqlite3
 
-from ghrah.agents.action_chain import ActionChains
-from ghrah.agents.branch_compaction_queue import BranchCompactionLease, claim_branch_compaction
-from ghrah.agents.branch_configuration import BranchConfiguration
-from ghrah.agents.directory import AgentRun, require_run
-from ghrah.agents.execution_policy import MAX_TURN_SLOTS, SlotLimits, read_slot_policy
-from ghrah.agents.turn_contracts import (
+from ghrah.agents.entity.branch_compaction_queue import BranchCompactionLease
+from ghrah.agents.entity.branch_configuration import BranchConfiguration
+from ghrah.agents.entity.directory import AgentRun
+from ghrah.agents.entity.execution_policy import (
+    MAX_TURN_SLOTS,
+    SlotLimits,
+)
+from ghrah.agents.entity.turn_contracts import (
     BranchAdmission,
     ModelCandidate,
     TurnAdmission,
     TurnToolPolicy,
 )
-from ghrah.agents.turn_state import ExecutionCheckpoint
-from ghrah.agents.turn_tool_policies import TurnToolPolicies
+from ghrah.agents.entity.turn_state import ExecutionCheckpoint
+from ghrah.agents.service.action_chain import ActionChains
+from ghrah.agents.service.branch_compaction_queue import claim_branch_compaction
+from ghrah.agents.service.directory import require_run
+from ghrah.agents.service.execution_policy import read_slot_policy
+from ghrah.agents.service.turn_tool_policies import TurnToolPolicies
 from ghrah.chat.actor import Message
 from ghrah.communication.queries import read_turn, turn_has_attachments
 from ghrah.communication.records import DeliveryClaim, DeliveryRecord, DeliveryState, TurnRecord

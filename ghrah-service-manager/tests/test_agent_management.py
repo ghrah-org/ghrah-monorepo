@@ -62,8 +62,6 @@ actions = ["execute"]
         *MESSAGE_ACTIONS,
         "room_message_append",
         "message_commit_managed",
-        "ability_grant",
-        "ability_bind",
         "admit",
     ]
     manifest = tmp_path / "agents.toml"

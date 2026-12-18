@@ -3,7 +3,7 @@
 from ghrah_core.project_runtime.manager_contract import (
     ABILITY_ACTIONS,
     ABILITY_LIST,
-    ABILITY_WRITES,
+    ABILITY_UPDATE_MEMBERS,
     BRANCH_COMPACT,
     BRANCH_COMPACTION_STATUS,
     BRANCH_CONFIGURATION_ACTIONS,
@@ -36,7 +36,7 @@ def manager_browser_grants(enabled: bool, granted: set[str]) -> tuple[tuple[str,
     branches = reads if enabled and set(reads) <= granted else ()
     chain = CHAIN_READS if branches and set(CHAIN_READS) <= granted else ()
     abilities = (ABILITY_LIST,) if enabled and ABILITY_LIST in granted else ()
-    writable = bool(abilities) and set(ABILITY_WRITES) <= granted
+    writable = bool(abilities) and ABILITY_UPDATE_MEMBERS in granted
     fork = (CHAIN_FORK,) if chain and CHAIN_FORK in granted else ()
     branch_configuration = (
         BRANCH_CONFIGURATION_ACTIONS
@@ -61,7 +61,7 @@ def manager_browser_grants(enabled: bool, granted: set[str]) -> tuple[tuple[str,
         *((BRANCH_COMPACTION_STATUS,) if branch_compaction_read else ()),
         *((BRANCH_COMPACT,) if branch_compaction_write else ()),
         *abilities,
-        *(ABILITY_WRITES if writable else ()),
+        *((ABILITY_UPDATE_MEMBERS,) if writable else ()),
     ), {
         "agent_branch_update": branch_update,
         "agent_branch_configuration": bool(branch_configuration),

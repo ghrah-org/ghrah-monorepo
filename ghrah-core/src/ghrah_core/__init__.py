@@ -36,11 +36,8 @@ _ALIASES = {
     "ability_catalog": "ghrah.ability.catalog",
     "ability_records": "ghrah.ability.records",
     "actor": "ghrah.chat.actor",
-    "agent_directory": "ghrah.agents.directory",
+    "agent_directory": "ghrah.agents.service.directory",
     "agents": "ghrah.agents",
-    "agents.directory": "ghrah.agents.directory",
-    "agents.termination": "ghrah.agents.termination",
-    "agents.turn_executor": "ghrah.agents.turn_executor",
     "chat": "ghrah.chat",
     "chat.actor": "ghrah.chat.actor",
     "chat.runner": "ghrah.chat.runner",
@@ -67,7 +64,7 @@ _ALIASES = {
     "persistence.schema": "ghrah.persistence.schema",
     "runner": "ghrah.chat.runner",
     "store": "ghrah.chat.store",
-    "turn_executor": "ghrah.agents.turn_executor",
+    "turn_executor": "ghrah.agents.service.turn_service",
     "validation": "ghrah.validation",
 }
 

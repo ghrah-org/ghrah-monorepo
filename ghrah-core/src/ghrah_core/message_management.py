@@ -3,9 +3,9 @@
 from hashlib import sha256
 from inspect import signature
 
-from ghrah.agents.directory import AgentRun
-from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.management import turn_status
+from ghrah.agents.entity.directory import AgentRun
+from ghrah.agents.entity.managed_effects import ManagedCallAddress
+from ghrah.agents.service.management import turn_status
 from ghrah.chat.content import block_text, content_blocks
 from ghrah.communication.records import BranchTarget, MessageBatchReceipt, MessageKind, TurnRecord
 from ghrah.communication.submission import Submission

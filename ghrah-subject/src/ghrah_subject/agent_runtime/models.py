@@ -12,16 +12,16 @@ from urllib.parse import urlsplit
 
 from agentconf.models.resolved import ResolvedModelEndpoint
 from aiohttp import ClientError, ClientSession, ClientTimeout
-from ghrah.agents.model_options import ModelOptions
-from ghrah.agents.model_tool_wire import (
-    ToolDefinition,
+from ghrah.agents.entity.model_options import ModelOptions
+from ghrah.agents.entity.model_tool_wire import ToolDefinition
+from ghrah.agents.entity.turn_state import ModelInput
+from ghrah.agents.service.model_tool_wire import (
     chat_wire,
     input_wire,
     read_chat_calls,
     read_responses_calls,
     responses_wire,
 )
-from ghrah.agents.turn_state import ModelInput
 from ghrah.chat.actor import Message, ModelError, TextModel
 from ghrah_core.project_runtime.endpoint_token_budget import (
     FALLBACK_OUTPUT_TOKENS,

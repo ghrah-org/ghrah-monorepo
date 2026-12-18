@@ -3,9 +3,9 @@ from contextlib import closing
 import pytest
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.managed_tools import ManagedToolLedger
-from ghrah.agents.turn_state import ToolCall
+from ghrah.agents.entity.directory import AgentTemplate
+from ghrah.agents.entity.turn_state import ToolCall
+from ghrah.agents.service.managed_tools import ManagedToolLedger
 from ghrah.communication.records import RoomAddress
 from ghrah.core import open_core
 from ghrah.errors import CoreError

@@ -3,10 +3,10 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
-from ghrah.agents.branch_configuration import ConfigurationSnapshot
-from ghrah.agents.directory import AgentRun
-from ghrah.agents.turn_contracts import TurnToolPolicy
-from ghrah.agents.turn_state import PauseMode
+from ghrah.agents.entity.branch_configuration import ConfigurationSnapshot
+from ghrah.agents.entity.directory import AgentRun
+from ghrah.agents.entity.turn_contracts import TurnToolPolicy
+from ghrah.agents.entity.turn_state import PauseMode
 from ghrah.chat.actor import Message
 from ghrah.chat.content import ContentBlock
 from ghrah.validation import identifier

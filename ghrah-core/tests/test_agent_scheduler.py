@@ -5,9 +5,12 @@ import pytest
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolRef
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.execution_policy import SlotLimits
-from ghrah.agents.scheduler import AgentScheduler, RunExecution
+from ghrah.agents.entity.directory import AgentTemplate
+from ghrah.agents.entity.execution_policy import SlotLimits
+from ghrah.agents.service.scheduler import (
+    AgentScheduler,
+    RunExecution,
+)
 from ghrah.communication.records import BranchTarget, TurnControlCommand
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core

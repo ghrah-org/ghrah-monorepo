@@ -2,12 +2,15 @@
 
 from functools import partial
 
-from ghrah.agents.branch_compaction_queue import BranchCompactionLease
-from ghrah.agents.directory import AgentRun
-from ghrah.agents.scheduler import RunExecution
-from ghrah.agents.turn_contracts import ModelCandidate, ModelToolSupport
-from ghrah.agents.turn_signal import TurnSignal
-from ghrah.agents.turn_state import ExecutionCheckpoint
+from ghrah.agents.entity.branch_compaction_queue import BranchCompactionLease
+from ghrah.agents.entity.directory import AgentRun
+from ghrah.agents.entity.turn_contracts import (
+    ModelCandidate,
+    ModelToolSupport,
+)
+from ghrah.agents.entity.turn_state import ExecutionCheckpoint
+from ghrah.agents.service.scheduler import RunExecution
+from ghrah.agents.service.turn_signal import TurnSignal
 from ghrah.communication.records import DeliveryClaim
 from ghrah.core import Core
 from ghrah.errors import CoreError

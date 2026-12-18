@@ -35,12 +35,19 @@ from ghrah.ability.records import (
     encode_tool_json,
 )
 from ghrah.ability.system_entries import SYSTEM_ENTRIES, generic_target, is_system_binding
-from ghrah.agents.directory import AgentRun, require_agent, require_run
-from ghrah.agents.instance_store import read_instance_members, write_instance_members
-from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.retirement import require_live_agent
-from ghrah.agents.termination import TurnCompletion
-from ghrah.agents.tool_approval import ApprovedPlan
+from ghrah.agents.entity.directory import AgentRun
+from ghrah.agents.entity.managed_effects import ManagedCallAddress
+from ghrah.agents.entity.termination import TurnCompletion
+from ghrah.agents.entity.tool_approval import ApprovedPlan
+from ghrah.agents.service.directory import (
+    require_agent,
+    require_run,
+)
+from ghrah.agents.service.instance_store import (
+    read_instance_members,
+    write_instance_members,
+)
+from ghrah.agents.service.retirement import require_live_agent
 from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
 from ghrah.validation import identifier

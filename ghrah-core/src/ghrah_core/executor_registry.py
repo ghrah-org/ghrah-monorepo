@@ -8,8 +8,8 @@ from pathlib import Path
 
 from ghrah.ability.component_tools import ComponentAbility, ComponentTools, ExecutorInstance
 from ghrah.ability.records import JsonValue, ToolRef
-from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.tool_approval import ApprovedPlan
+from ghrah.agents.entity.managed_effects import ManagedCallAddress
+from ghrah.agents.entity.tool_approval import ApprovedPlan
 from ghrah.errors import CoreError
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.context import ProviderContext

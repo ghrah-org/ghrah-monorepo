@@ -5,11 +5,15 @@ from dataclasses import asdict, replace
 import pytest
 from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
 from ghrah.ability.system_entries import EXECUTE_TOOL
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.execution_policy import SlotLimits
-from ghrah.agents.model_usage import MeteredReply
-from ghrah.agents.turn_executor import TurnSignal
-from ghrah.agents.turn_state import ExecutionCheckpoint, ToolCall, ToolResult
+from ghrah.agents.entity.directory import AgentTemplate
+from ghrah.agents.entity.execution_policy import SlotLimits
+from ghrah.agents.entity.model_usage import MeteredReply
+from ghrah.agents.entity.turn_state import (
+    ExecutionCheckpoint,
+    ToolCall,
+    ToolResult,
+)
+from ghrah.agents.service.turn_signal import TurnSignal
 from ghrah.chat.actor import Message
 from ghrah.communication.records import BranchTarget, TurnControlCommand
 from ghrah.communication.submission import Submission

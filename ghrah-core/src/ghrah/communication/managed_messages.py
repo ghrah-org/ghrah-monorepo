@@ -6,8 +6,12 @@ from uuid import uuid4
 
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import encode_tool_json
-from ghrah.agents.directory import AgentRun, require_run
-from ghrah.agents.managed_effects import DIRECTED_SEND, ManagedCallAddress
+from ghrah.agents.entity.directory import AgentRun
+from ghrah.agents.entity.managed_effects import (
+    DIRECTED_SEND,
+    ManagedCallAddress,
+)
+from ghrah.agents.service.directory import require_run
 from ghrah.communication.acceptance import MessageAcceptance, Sender, require_branch
 from ghrah.communication.queries import read_turn
 from ghrah.communication.records import BranchTarget, DeliveryState, MessageKind

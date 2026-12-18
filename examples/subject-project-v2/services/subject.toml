@@ -14,7 +14,7 @@ actions = [
     "room_update", "room_archive", "room_restore",
     "workspace_list", "workspace_attach", "workspace_set_default",
     "workspace_get", "workspace_update", "workspace_detach",
-    "ability_choices", "template_list", "template_get",
+    "template_list", "template_get",
     "template_revisions", "template_members", "template_create", "template_update",
     "template_archive", "template_endpoints", "template_member_options", "workspace_agent_get",
     "workspace_agent_configure",
@@ -25,8 +25,7 @@ actions = [
     "project_agent_chain_branches",
     "project_agent_chain_history", "project_agent_chain_node",
     "project_agent_chain_topology", "project_agent_chain_turn", "project_agent_ability_list",
-    "project_agent_ability_grant", "project_agent_ability_revoke", "project_agent_ability_update_members",
-    "project_agent_ability_bind", "project_agent_ability_unbind",
+    "agent_ability_update_members",
     "project_agent_chain_fork", "project_agent_branch_configuration",
     "project_agent_branch_configure", "project_agent_branch_update", "project_agent_turn_pause", "project_agent_turn_resume",
     "project_agent_turn_abort", "project_agent_execution_configure", "project_agent_branch_compact",
@@ -116,7 +115,6 @@ workspace-set-default = { method = "POST", path = "/api/subject/project/workspac
 workspace-get = { method = "POST", path = "/api/subject/project/workspace-get", action = "workspace_get" }
 workspace-update = { method = "POST", path = "/api/subject/project/workspace-update", action = "workspace_update" }
 workspace-detach = { method = "POST", path = "/api/subject/project/workspace-detach", action = "workspace_detach" }
-ability-choices = { method = "POST", path = "/api/subject/project/ability-choices", action = "ability_choices" }
 project-agent-list = { method = "POST", path = "/api/subject/project/project-agent-list", action = "project_agent_list", timeout_ms = 12000 }
 project-agent-create = { method = "POST", path = "/api/subject/project/project-agent-create", action = "project_agent_create", timeout_ms = 12000 }
 project-agent-get = { method = "POST", path = "/api/subject/project/project-agent-get", action = "project_agent_get", timeout_ms = 12000 }
@@ -149,11 +147,7 @@ project-agent-execution-configure = { method = "POST", path = "/api/subject/proj
 project-agent-branch-compaction-status = { method = "POST", path = "/api/subject/project/project-agent-branch-compaction-status", action = "project_agent_branch_compaction_status", timeout_ms = 12000 }
 project-agent-branch-compact = { method = "POST", path = "/api/subject/project/project-agent-branch-compact", action = "project_agent_branch_compact", timeout_ms = 12000 }
 project-agent-ability-list = { method = "POST", path = "/api/subject/project/project-agent-ability-list", action = "project_agent_ability_list", timeout_ms = 12000 }
-project-agent-ability-grant = { method = "POST", path = "/api/subject/project/project-agent-ability-grant", action = "project_agent_ability_grant", timeout_ms = 12000 }
-project-agent-ability-revoke = { method = "POST", path = "/api/subject/project/project-agent-ability-revoke", action = "project_agent_ability_revoke", timeout_ms = 12000 }
-project-agent-ability-update-members = { method = "POST", path = "/api/subject/project/project-agent-ability-update-members", action = "project_agent_ability_update_members", timeout_ms = 12000 }
-project-agent-ability-bind = { method = "POST", path = "/api/subject/project/project-agent-ability-bind", action = "project_agent_ability_bind", timeout_ms = 12000 }
-project-agent-ability-unbind = { method = "POST", path = "/api/subject/project/project-agent-ability-unbind", action = "project_agent_ability_unbind", timeout_ms = 12000 }
+agent-ability-update-members = { method = "POST", path = "/api/subject/project/agent-ability-update-members", action = "agent_ability_update_members", timeout_ms = 12000 }
 workspace-agent-get = { method = "POST", path = "/api/subject/project/workspace-agent-get", action = "workspace_agent_get" }
 workspace-agent-configure = { method = "POST", path = "/api/subject/project/workspace-agent-configure", action = "workspace_agent_configure" }
 template-list = { method = "POST", path = "/api/subject/agent-templates/list", action = "template_list" }

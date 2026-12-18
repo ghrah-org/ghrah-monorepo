@@ -33,7 +33,7 @@ WORKSPACE = Path(__file__).resolve().parents[2]
 async def test_core_ability_distribution_starts_without_observer_or_subject(
     tmp_path, service, component, disabled
 ):
-    from ghrah.agents.directory import AgentTemplate
+    from ghrah.agents.entity.directory import AgentTemplate
     from ghrah.communication.submission import Submission
     from ghrah.core import open_core
 

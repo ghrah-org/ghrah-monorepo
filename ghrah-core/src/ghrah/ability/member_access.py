@@ -4,7 +4,7 @@ from collections.abc import Iterable, Mapping
 
 from ghrah.ability.member_bindings import bound_member_ref, is_member_bound, member_package
 from ghrah.ability.records import ToolRef, qualified_member_name
-from ghrah.agents.instance_store import read_instance_members
+from ghrah.agents.service.instance_store import read_instance_members
 
 
 def same_member(entry: Mapping, ref: ToolRef) -> bool:

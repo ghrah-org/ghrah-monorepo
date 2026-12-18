@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from json import dumps
 
 from agentconf.models.resolved import ResolvedModelEndpoint
-from ghrah.agents.turn_contracts import ModelInputBudget
+from ghrah.agents.entity.turn_contracts import ModelInputBudget
 from ghrah_kernel.payloads import encode_payload
 
 _OUTPUT_FIELDS = {

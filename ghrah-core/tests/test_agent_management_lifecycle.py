@@ -4,10 +4,10 @@ import pytest
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolRef
-from ghrah.agents.directory import AgentRun
-from ghrah.agents.execution_policy import SlotLimits
-from ghrah.agents.management import AgentManagement
-from ghrah.agents.scheduler import RunExecution
+from ghrah.agents.entity.directory import AgentRun
+from ghrah.agents.entity.execution_policy import SlotLimits
+from ghrah.agents.service.management import AgentManagement
+from ghrah.agents.service.scheduler import RunExecution
 from ghrah.core import open_core
 from ghrah.errors import CoreError
 from ghrah_core.project_runtime.contracts import SUBJECT_PRINCIPAL

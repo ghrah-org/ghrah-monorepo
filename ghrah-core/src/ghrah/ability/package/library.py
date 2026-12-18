@@ -20,9 +20,9 @@ from ghrah.ability.system_entries import (
     TRANSACTIONAL_ACTIONS,
     exact_ref,
 )
-from ghrah.agents.ask import ASK
-from ghrah.agents.directory import AgentRun
-from ghrah.agents.managed_effects import DIRECTED_SEND
+from ghrah.agents.entity.directory import AgentRun
+from ghrah.agents.entity.managed_effects import DIRECTED_SEND
+from ghrah.agents.service.ask import ASK
 from ghrah.core import Core
 from ghrah.errors import CoreError
 

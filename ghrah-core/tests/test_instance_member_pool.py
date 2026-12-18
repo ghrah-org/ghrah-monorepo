@@ -6,7 +6,7 @@ import pytest
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolRef
-from ghrah.agents.management import AgentManagement
+from ghrah.agents.service.management import AgentManagement
 from ghrah.core import open_core
 from ghrah.errors import CoreError
 from ghrah_core.ability_management.ability_api import AbilityApi
@@ -52,28 +52,25 @@ def test_instance_member_pool_uses_catalog_names_and_runtime_refs(tmp_path):
         )
         assert stored[0]["member"] == "ghrah.core.branch_info"
 
-        api.set_member_bound(agent_id=agent_id, ref=item["ref"], bind=False)
+        handlers = AgentManager(core, api, None).handlers()
+        assert "project_agent_ability_grant" not in handlers
+        assert "project_agent_ability_revoke" not in handlers
+        assert "project_agent_ability_bind" not in handlers
+        assert "project_agent_ability_unbind" not in handlers
+
+        handlers["agent_ability_update_members"](
+            agent_id=agent_id, members=[{"ref": item["ref"], "visible": True, "bind": False}]
+        )
         unbound = api.list_instance_members(agent_id=agent_id).value["items"][0]
         assert unbound["ref"] == item["ref"]
         assert unbound["bind"] is False
         assert core.abilities.binding_snapshot(agent_id)["bindings"] == []
 
-        api.set_member_bound(agent_id=agent_id, ref=item["ref"], bind=True)
+        handlers["agent_ability_update_members"](
+            agent_id=agent_id, members=[{"ref": item["ref"], "visible": True, "bind": True}]
+        )
         rebound = api.list_instance_members(agent_id=agent_id).value["items"][0]
         assert rebound["bind"] is True
-        assert [row["name"] for row in core.abilities.binding_snapshot(agent_id)["bindings"]] == [
-            "branch_info"
-        ]
-
-        handlers = AgentManager(core, api, None).handlers()
-        handlers["project_agent_ability_revoke"](agent_id=agent_id, ref=item["ref"])
-        revoked = api.list_instance_members(agent_id=agent_id).value["items"][0]
-        assert revoked["bind"] is False
-        assert core.abilities.binding_snapshot(agent_id)["bindings"] == []
-
-        handlers["project_agent_ability_grant"](agent_id=agent_id, ref=item["ref"])
-        granted = api.list_instance_members(agent_id=agent_id).value["items"][0]
-        assert granted["bind"] is True
         assert [row["name"] for row in core.abilities.binding_snapshot(agent_id)["bindings"]] == [
             "branch_info"
         ]

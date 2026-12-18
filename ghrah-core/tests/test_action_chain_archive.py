@@ -16,12 +16,20 @@ from archive_catalog_fixture import ArchiveCatalog
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
-from ghrah.agents.action_chain import ActionBranch, ActionNode
-from ghrah.agents.branch_compaction_queue import BranchCompactionLease
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.execution_policy import SlotLimits
-from ghrah.agents.model_usage import MeteredReply, TokenUsage
-from ghrah.agents.turn_state import ExecutionCheckpoint, ToolCall, ToolResult
+from ghrah.agents.entity.action_chain import ActionBranch
+from ghrah.agents.entity.branch_compaction_queue import BranchCompactionLease
+from ghrah.agents.entity.directory import AgentTemplate
+from ghrah.agents.entity.execution_policy import SlotLimits
+from ghrah.agents.entity.model_usage import (
+    MeteredReply,
+    TokenUsage,
+)
+from ghrah.agents.entity.turn_state import (
+    ExecutionCheckpoint,
+    ToolCall,
+    ToolResult,
+)
+from ghrah.agents.service.action_chain import ActionNode
 from ghrah.communication.records import BranchTarget, TurnControlCommand, TurnRecord
 from ghrah.communication.submission import Submission
 from ghrah.core import Core, open_core

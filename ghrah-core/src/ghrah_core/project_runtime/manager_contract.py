@@ -24,15 +24,8 @@ TURN_ACTIONS = (TURN_PAUSE, TURN_RESUME, TURN_ABORT)
 TURN_ADMISSION = "project_agent_turn_admission"
 
 ABILITY_LIST = "project_agent_ability_list"
-ABILITY_BIND = "project_agent_ability_bind"
-ABILITY_WRITES = {
-    "project_agent_ability_grant": "ability_grant",
-    "project_agent_ability_revoke": "ability_revoke",
-    "project_agent_ability_update_members": "ability_members_update",
-    ABILITY_BIND: "ability_bind",
-    "project_agent_ability_unbind": "ability_unbind",
-}
-ABILITY_ACTIONS = (ABILITY_LIST, *ABILITY_WRITES)
+ABILITY_UPDATE_MEMBERS = "agent_ability_update_members"
+ABILITY_ACTIONS = (ABILITY_LIST, ABILITY_UPDATE_MEMBERS)
 MANAGER_ACTIONS = (
     *CHAIN_READS,
     *ABILITY_ACTIONS,

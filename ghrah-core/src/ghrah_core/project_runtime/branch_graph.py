@@ -3,7 +3,10 @@
 import json
 from dataclasses import asdict
 
-from ghrah.agents.action_chain import ActionNode, init_id
+from ghrah.agents.service.action_chain import (
+    ActionNode,
+    init_id,
+)
 
 
 def init_data(agent_id: str) -> dict:

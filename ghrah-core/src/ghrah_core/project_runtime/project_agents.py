@@ -5,8 +5,8 @@ from dataclasses import asdict
 from inspect import signature
 
 from ghrah.ability.package.library import AbilityLibrary
-from ghrah.agents.action_chain import init_id
-from ghrah.agents.scheduler import AgentScheduler
+from ghrah.agents.service.action_chain import init_id
+from ghrah.agents.service.scheduler import AgentScheduler
 from ghrah.communication.records import BranchTarget, RoomAddress
 from ghrah.core import Core
 from ghrah.errors import CoreError

@@ -19,7 +19,7 @@ from ghrah.ability.execution.invocation import (
 )
 from ghrah.ability.execution.trust import ExecutablePin
 from ghrah.ability.records import JsonValue, ToolRef
-from ghrah.agents.directory import AgentRun
+from ghrah.agents.entity.directory import AgentRun
 from ghrah.errors import CoreError
 from ghrah.types.results import ActionOutcome, ActionResult
 from pydantic import BaseModel, ValidationError

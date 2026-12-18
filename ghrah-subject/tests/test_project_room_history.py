@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from ghrah.agents.directory import AgentTemplate
+from ghrah.agents.entity.directory import AgentTemplate
 from ghrah.communication.records import RoomAddress
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core

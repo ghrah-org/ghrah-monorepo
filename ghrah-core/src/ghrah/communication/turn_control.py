@@ -4,8 +4,8 @@ import json
 import sqlite3
 from typing import Literal
 
-from ghrah.agents.directory import require_run
-from ghrah.agents.turn_state import ExecutionCheckpoint
+from ghrah.agents.entity.turn_state import ExecutionCheckpoint
+from ghrah.agents.service.directory import require_run
 from ghrah.communication.queries import read_turn
 from ghrah.communication.records import (
     DeliveryClaim,

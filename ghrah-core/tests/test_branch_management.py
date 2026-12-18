@@ -4,10 +4,16 @@ import pytest
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolRef
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.model_usage import MeteredReply, TokenUsage
-from ghrah.agents.turn_executor import TurnSignal
-from ghrah.agents.turn_state import ToolCall, ToolResult
+from ghrah.agents.entity.directory import AgentTemplate
+from ghrah.agents.entity.model_usage import (
+    MeteredReply,
+    TokenUsage,
+)
+from ghrah.agents.entity.turn_state import (
+    ToolCall,
+    ToolResult,
+)
+from ghrah.agents.service.turn_signal import TurnSignal
 from ghrah.communication.records import BranchTarget
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core

@@ -8,7 +8,7 @@ import pytest
 from agentconf import AgentsConfig
 from agentconf.models.capability_profile import CapabilityProfile
 from aiohttp import web
-from ghrah.agents.branch_context_observations import COMPACTION_WATERMARK
+from ghrah.agents.service.branch_context_observations import COMPACTION_WATERMARK
 from ghrah_core.project_runtime.endpoint_token_budget import EndpointTokenLimits
 from project_execution_fixture import model_edition
 from test_project_execution import _create_agent, _edition, _wait_state

@@ -13,8 +13,8 @@ from ghrah.ability.package.definition import parse_definition
 from ghrah.ability.package.digest import tree_digest
 from ghrah.ability.package.sources import PackageVersion, capture_packages
 from ghrah.ability.records import AbilityPackage, JsonValue, ToolRef, ToolSpec, encode_tool_json
-from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.tool_approval import ApprovedPlan
+from ghrah.agents.entity.managed_effects import ManagedCallAddress
+from ghrah.agents.entity.tool_approval import ApprovedPlan
 from ghrah.errors import CoreError
 from ghrah.validation import identifier
 from jsonschema import Draft202012Validator, SchemaError
