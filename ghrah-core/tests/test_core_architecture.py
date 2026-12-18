@@ -78,6 +78,7 @@ def test_bootstrap_imports_are_explicitly_contained() -> None:
         assert not any(
             target.startswith("ghrah_core.project_runtime.model_inputs") for target in targets
         )
+        assert not any(target.startswith("ghrah_core.message_management") for target in targets)
     entry = PACKAGE / "project_runtime" / "core_management.py"
     assert entry.read_text(encoding="utf-8").count("\n") < 20
     assert "ghrah_core.bootstrap.application" in entry.read_text(encoding="utf-8")
@@ -98,3 +99,10 @@ def test_legacy_model_paths_only_reexport_adapters() -> None:
     assert legacy_model.ChatModel is NewModel
     assert legacy_model.ChatExecution is NewExecution
     assert legacy_inputs.ProjectModelInputs is NewInputs
+
+
+def test_legacy_message_provider_only_reexports_bootstrap_adapter() -> None:
+    from ghrah_core.bootstrap.message_provider import MessageProvider as NewProvider
+    from ghrah_core.message_management import MessageProvider as LegacyProvider
+
+    assert LegacyProvider is NewProvider

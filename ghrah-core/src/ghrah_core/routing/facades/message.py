@@ -11,10 +11,10 @@ from .base import as_outcome
 
 
 class MessageFacade:
-    """转调消息受管 Provider 的读写动作。"""
+    """转调消息应用服务的读写动作。"""
 
     def __init__(self, messages: Any) -> None:
-        """注入消息 Provider。"""
+        """注入消息应用服务。"""
         self._messages = messages
 
     def routes(self) -> tuple[RouteSpec, ...]:
@@ -27,36 +27,36 @@ class MessageFacade:
             RouteSpec(Action.MESSAGE_COMMIT_MANAGED, RawArguments, self.message_commit_managed),
         )
 
-    def _invoke(self, action: Action, context: CallContext, arguments: RawArguments):
-        return as_outcome(
-            self._messages.invoke(context.principal, action.value, dict(arguments.values))
-        )
-
     async def message_send(self, context: CallContext, arguments: RawArguments) -> ActionOutcome:
         """发送一条消息。"""
-        return self._invoke(Action.MESSAGE_SEND, context, arguments)
+        result = self._messages.send(context.principal, **dict(arguments.values))
+        return as_outcome(result)
 
     async def message_get(self, context: CallContext, arguments: RawArguments) -> ActionOutcome:
         """读取一条消息。"""
-        return self._invoke(Action.MESSAGE_GET, context, arguments)
+        result = self._messages.get(context.principal, **dict(arguments.values))
+        return as_outcome(result)
 
     async def message_send_from(
         self, context: CallContext, arguments: RawArguments
     ) -> ActionOutcome:
         """以指定来源身份发送消息。"""
-        return self._invoke(Action.MESSAGE_SEND_FROM, context, arguments)
+        result = self._messages.send_from(context.principal, **dict(arguments.values))
+        return as_outcome(result)
 
     async def message_get_sent(
         self, context: CallContext, arguments: RawArguments
     ) -> ActionOutcome:
         """读取已发送消息记录。"""
-        return self._invoke(Action.MESSAGE_GET_SENT, context, arguments)
+        result = self._messages.get_sent(context.principal, **dict(arguments.values))
+        return as_outcome(result)
 
     async def message_commit_managed(
         self, context: CallContext, arguments: RawArguments
     ) -> ActionOutcome:
         """提交受管消息效果。"""
-        return self._invoke(Action.MESSAGE_COMMIT_MANAGED, context, arguments)
+        result = self._messages.commit(context.principal, **dict(arguments.values))
+        return as_outcome(result)
 
 
 class RoomFacade:

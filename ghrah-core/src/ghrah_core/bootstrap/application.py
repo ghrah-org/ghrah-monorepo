@@ -26,11 +26,12 @@ from ghrah_core.adapters.model import ChatModel
 from ghrah_core.agent_management import ACTIONS as MANAGEMENT_ACTIONS
 from ghrah_core.agent_management import CONTROL, AgentAdmissions, AgentProvider
 from ghrah_core.bootstrap.composition import build_dispatcher
+from ghrah_core.bootstrap.message_provider import MessageProvider
 from ghrah_core.bootstrap.provider_host import CoreProviderHost
 from ghrah_core.bootstrap.validation import load_manifest, validate_contract
+from ghrah_core.entity.messages import ACTIONS as MESSAGE_ACTIONS
+from ghrah_core.entity.messages import COMMIT
 from ghrah_core.executor_registry import EXECUTOR_CONTROL, ExecutorRegistry
-from ghrah_core.message_management import ACTIONS as MESSAGE_ACTIONS
-from ghrah_core.message_management import COMMIT, MessageProvider
 from ghrah_core.project_runtime import room_model_assets
 from ghrah_core.project_runtime.contracts import SUBJECT_PRINCIPAL
 from ghrah_core.project_runtime.model_contract import INPUT_ACTION
@@ -41,6 +42,7 @@ from ghrah_core.project_runtime.project_message_tool import DirectedMessageTool
 from ghrah_core.project_runtime.room_messages import ACTIONS as ROOM_ACTIONS
 from ghrah_core.project_runtime.room_messages import RoomMessages
 from ghrah_core.project_runtime.workspace_publication import workspace_definitions
+from ghrah_core.service.messages import MessageService
 
 _SUBJECT_ACTIONS = (set(AGENT_ACTIONS) - {"project_agent_model"}) | set(ROOM_ACTIONS) | {COMMIT}
 SCHEMES = [
@@ -100,7 +102,8 @@ class CoreApplication:
             return {**core_tools(runtime, library), DIRECTED_SEND: self.directed.send}
 
         self.abilities = AbilityManagement(core, config, builtin_handlers)
-        self.messages = MessageProvider(core)
+        self.message_service = MessageService(core)
+        self.messages = MessageProvider(core, self.message_service)
         self.room_messages = RoomMessages(core)
         self.assets = room_model_assets.RoomModelAssets(core, worker.caller)
         self.model_inputs = ProjectModelInputs(core)
@@ -130,7 +133,7 @@ class CoreApplication:
         self.dispatcher = build_dispatcher(
             caller=worker.caller,
             abilities=self.abilities,
-            messages=self.messages,
+            messages=self.message_service,
             room_messages=self.room_messages,
             assets=self.assets,
             agents=self.agents,

@@ -138,10 +138,35 @@ async def test_project_message_and_room_facades_preserve_action() -> None:
         calls.append(("project", action, arguments))
         return ProviderResult({"ok": True}, "NO_EFFECT")
 
-    def message_invoke(principal, action, arguments):
-        """记录同步消息调用。"""
-        calls.append(("message", principal, action, arguments))
-        return ProviderResult({"ok": True}, "NO_EFFECT")
+    def message_call(action):
+        """记录消息应用服务的具体方法调用。"""
+
+        def call(principal, **arguments):
+            """返回旧信封形状以核验门面归一化。"""
+            calls.append(("message", principal, action, arguments))
+            return ProviderResult({"ok": True}, "NO_EFFECT")
+
+        return call
+
+    message_service = SimpleNamespace(
+        **{
+            name: message_call(action)
+            for name, action in {
+                "send": "message_send",
+                "get": "message_get",
+                "send_from": "message_send_from",
+                "get_sent": "message_get_sent",
+                "commit": "message_commit_managed",
+            }.items()
+        }
+    )
+    message_actions = {
+        Action.MESSAGE_SEND: "message_send",
+        Action.MESSAGE_GET: "message_get",
+        Action.MESSAGE_SEND_FROM: "message_send_from",
+        Action.MESSAGE_GET_SENT: "message_get_sent",
+        Action.MESSAGE_COMMIT_MANAGED: "message_commit_managed",
+    }
 
     def room_invoke(action, arguments):
         """记录房间调用。"""
@@ -161,8 +186,13 @@ async def test_project_message_and_room_facades_preserve_action() -> None:
             lambda action: ("project", action, {"k": "v"}),
         ),
         (
-            MessageFacade(SimpleNamespace(invoke=message_invoke)),
-            lambda action: ("message", "alice", action, {"k": "v"}),
+            MessageFacade(message_service),
+            lambda action: (
+                "message",
+                "alice",
+                message_actions[Action(action)],
+                {"k": "v"},
+            ),
         ),
         (
             RoomFacade(
