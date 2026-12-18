@@ -16,18 +16,18 @@ from ghrah.agents.entity.managed_effects import DIRECTED_SEND
 from ghrah.agents.service.management import AgentManagement
 from ghrah.agents.service.scheduler import AgentScheduler
 from ghrah.core import Core, open_core
-from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_archive_maintenance import archive_maintenance
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig
-from ghrah_kernel.mapping import MappingWindow
-from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
+from ghrah_kernel.provider import Provider, ProviderFault
 from ghrah_kernel.worker import connect_worker
 
 from ghrah_core.ability_management.service import SCHEME as ABILITY_SCHEME
 from ghrah_core.ability_management.service import AbilityManagement
 from ghrah_core.agent_management import ACTIONS as MANAGEMENT_ACTIONS
 from ghrah_core.agent_management import CONTROL, AgentAdmissions, AgentProvider
+from ghrah_core.bootstrap import CoreProviderHost, build_dispatcher
+from ghrah_core.bootstrap.validation import load_manifest, validate_contract
 from ghrah_core.executor_registry import EXECUTOR_CONTROL, ExecutorRegistry
 from ghrah_core.message_management import ACTIONS as MESSAGE_ACTIONS
 from ghrah_core.message_management import COMMIT, MessageProvider
@@ -35,7 +35,6 @@ from ghrah_core.model import ChatModel
 
 from . import room_model_assets
 from .contracts import SUBJECT_PRINCIPAL
-from .core_actions import CoreActions
 from .model_contract import INPUT_ACTION
 from .model_inputs import ProjectModelInputs
 from .project_agents import ACTIONS as AGENT_ACTIONS
@@ -118,7 +117,7 @@ async def run() -> None:
                 else None
             )
             agent_provider = AgentProvider(core, management, model, model_name)
-            actions = CoreActions(
+            dispatcher = build_dispatcher(
                 caller=worker.caller,
                 abilities=abilities,
                 messages=messages,
@@ -131,16 +130,11 @@ async def run() -> None:
                 identities=identities,
                 config=config,
                 service=service,
-                publish_action=publish_action,
-                subject_principal=SUBJECT_PRINCIPAL,
+                model_inputs=model_inputs,
             )
-            expected_actions = {
-                publish_action if action == "publish" else action
-                for spec in SCHEMES
-                for action in spec["actions"]
-            }
-            if set(actions.routes) | {INPUT_ACTION} != expected_actions:
-                raise RuntimeError("Core 动作路由表与 Scheme 声明不一致")
+            manifest = load_manifest()
+            validate_contract(manifest, SCHEMES, dispatcher.routes)
+            host = CoreProviderHost(dispatcher, publish_action=publish_action)
 
             def open_resource(context: ProviderContext, path: str) -> dict:
                 scheme = provider.bound[context.scheme_id]
@@ -166,43 +160,13 @@ async def run() -> None:
                     "grant": {**grant, "allowed_actions": actions},
                 }
 
-            async def invoke(
-                context: ProviderContext, action: str, arguments: dict
-            ) -> ProviderResult:
-                return await actions.invoke(context, action, arguments)
-
-            def map_input(
-                context: ProviderContext,
-                action: str,
-                arguments: object,
-                offset: int,
-                target: memoryview,
-            ) -> MappingWindow:
-                if action != INPUT_ACTION or context.provider_object_id != "agent":
-                    raise ProviderFault(
-                        "NOT_SUPPORTED", "该 Core 资源不提供映射", effect="NO_EFFECT"
-                    )
-                try:
-                    return model_inputs.publish(context, arguments, offset, target)
-                except CoreError as exc:
-                    raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
-
             provider = Provider(
                 worker.endpoint,
                 worker.enrollment,
-                [
-                    {
-                        **spec,
-                        "actions": [
-                            publish_action if action == "publish" else action
-                            for action in spec["actions"]
-                        ],
-                    }
-                    for spec in SCHEMES
-                ],
+                host.provider_schemes(SCHEMES),
                 open_handler=open_resource,
-                invoke_handler=invoke,
-                map_handler=map_input,
+                invoke_handler=host.invoke,
+                map_handler=host.map_input,
                 mapping_actions={"agent": [INPUT_ACTION]},
             )
 

@@ -19,3 +19,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ghrah_core", "src/ghrah"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"core-management.toml" = "ghrah_core/core-management.toml"

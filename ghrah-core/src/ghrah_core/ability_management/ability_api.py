@@ -195,9 +195,7 @@ class AbilityApi:
             )
         return _result({"items": items, "next_cursor": None})
 
-    def agent_ability_update_members(
-        self, *, agent_id: str, members: list
-    ) -> ProviderResult:
+    def agent_ability_update_members(self, *, agent_id: str, members: list) -> ProviderResult:
         """以完整成员列表保存实例版本、可见性与绑定状态。"""
         identifier(agent_id, "Agent 标识")
         if not isinstance(members, list) or len(members) > 300:

@@ -11,6 +11,8 @@ from ghrah.errors import CoreError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.mapping import MappingWindow
 
+from ghrah_core.entity import CallContext
+
 
 @dataclass(slots=True)
 class _Input:
@@ -44,7 +46,11 @@ class ProjectModelInputs:
             self._pending.pop(token, None)
 
     def publish(
-        self, context: ProviderContext, arguments: object, offset: int, target: memoryview
+        self,
+        context: ProviderContext | CallContext,
+        arguments: object,
+        offset: int,
+        target: memoryview,
     ) -> MappingWindow:
         """复核调用者和领取，将快照写入本次映射。"""
         if (

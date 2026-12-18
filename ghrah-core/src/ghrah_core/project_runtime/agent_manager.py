@@ -393,14 +393,10 @@ class AgentManager:
         result = self._abilities.list_instance_members(agent_id=agent_id)
         return ProviderResult(result.value, result.reported_effect)
 
-    def agent_ability_update_members(
-        self, *, agent_id: str, members: list
-    ) -> ProviderResult:
+    def agent_ability_update_members(self, *, agent_id: str, members: list) -> ProviderResult:
         """整体更新实例成员池；成员绑定只写入 agent_instances.members。"""
         identifier(agent_id, "Agent 标识")
-        result = self._abilities.agent_ability_update_members(
-            agent_id=agent_id, members=members
-        )
+        result = self._abilities.agent_ability_update_members(agent_id=agent_id, members=members)
         return ProviderResult(
             {**result.value, "changed": result.reported_effect == "EFFECT_OCCURRED"},
             result.reported_effect,
