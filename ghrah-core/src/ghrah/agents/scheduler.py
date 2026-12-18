@@ -9,7 +9,8 @@ from ghrah.agents.directory import AgentRun
 from ghrah.agents.execution_policy import SlotLimits
 from ghrah.agents.managed_input import HumanInputPort
 from ghrah.agents.turn_contracts import ModelCandidate, ModelToolSupport
-from ghrah.agents.turn_executor import ToolModel, TurnSignal
+from ghrah.agents.turn_execution import ToolModel
+from ghrah.agents.turn_signal import TurnSignal
 from ghrah.chat.actor import ModelError
 from ghrah.communication.records import (
     DeliveryClaim,

@@ -23,7 +23,8 @@ from ghrah.agents.turn_contracts import (
     ModelToolSupport,
     TurnToolPolicy,
 )
-from ghrah.agents.turn_executor import ToolModel, TurnExecutor, TurnSignal
+from ghrah.agents.turn_execution import ToolModel, TurnExecutor
+from ghrah.agents.turn_signal import TurnSignal
 from ghrah.communication.records import DeliveryClaim, DeliveryRecord, TurnRecord
 from ghrah.communication.service import MessageService
 from ghrah.persistence.action_chain_archives import ActionArchives

@@ -12,7 +12,7 @@ from ghrah.communication.records import DeliveryClaim
 from ghrah.validation import encoded_size, text_value
 
 if TYPE_CHECKING:
-    from ghrah.agents.turn_executor import ToolModel
+    from ghrah.agents.turn_execution import ToolModel
 
 _KEEP_RECENT = 4
 _BATCH_SIZE = 8

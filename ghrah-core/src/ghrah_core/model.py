@@ -10,7 +10,7 @@ from ghrah.agents.model_options import ModelOptions
 from ghrah.agents.model_tool_wire import chat_dialogue, read_chat_calls, tool_definition
 from ghrah.agents.model_usage import MeteredReply, TokenUsage
 from ghrah.agents.scheduler import RunExecution
-from ghrah.agents.turn_executor import TurnSignal
+from ghrah.agents.turn_signal import TurnSignal
 from ghrah.agents.turn_state import ModelInput
 from ghrah.chat.actor import MAX_REPLY_BYTES, ModelError
 from ghrah.communication.records import DeliveryClaim

@@ -15,7 +15,8 @@ if TYPE_CHECKING:
     from ghrah.ability.records import BoundTool
     from ghrah.agents.branch_compaction import BranchCompactions
     from ghrah.agents.model_usage import ModelUsage
-    from ghrah.agents.turn_executor import ToolModel, TurnSignal, _Execution
+    from ghrah.agents.turn_execution import ToolModel, TurnExecution
+    from ghrah.agents.turn_signal import TurnSignal
     from ghrah.agents.turn_state import ModelInput
     from ghrah.communication.service import MessageService
 
@@ -30,7 +31,7 @@ class TurnBudget:
 
     async def prepare(
         self,
-        execution: _Execution,
+        execution: TurnExecution,
         model: ToolModel,
         signal: TurnSignal,
         tools: tuple[BoundTool, ...],
@@ -78,7 +79,7 @@ class TurnBudget:
 
     async def _compact_text(
         self,
-        execution: _Execution,
+        execution: TurnExecution,
         signal: TurnSignal,
         factory: Callable[[str | None], ToolModel],
         inputs: tuple[Message, ...],
@@ -131,7 +132,7 @@ class TurnBudget:
 
     async def _compact_managed(
         self,
-        execution: _Execution,
+        execution: TurnExecution,
         signal: TurnSignal,
         factory: Callable[[str | None], ToolModel],
         measure: Callable[[tuple[ModelInput, ...]], ModelInputBudget],

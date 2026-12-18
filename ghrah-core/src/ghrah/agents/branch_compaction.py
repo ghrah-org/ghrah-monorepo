@@ -27,7 +27,7 @@ from ghrah.persistence.database import transaction
 from ghrah.validation import encoded_size, identifier, text_value
 
 if TYPE_CHECKING:
-    from ghrah.agents.turn_executor import ToolModel
+    from ghrah.agents.turn_execution import ToolModel
 
 _logger = logging.getLogger(__name__)
 _KEEP_RECENT = 4

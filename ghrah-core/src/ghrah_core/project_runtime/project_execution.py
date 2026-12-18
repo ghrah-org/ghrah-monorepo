@@ -6,7 +6,7 @@ from ghrah.agents.branch_compaction_queue import BranchCompactionLease
 from ghrah.agents.directory import AgentRun
 from ghrah.agents.scheduler import RunExecution
 from ghrah.agents.turn_contracts import ModelCandidate, ModelToolSupport
-from ghrah.agents.turn_executor import TurnSignal
+from ghrah.agents.turn_signal import TurnSignal
 from ghrah.agents.turn_state import ExecutionCheckpoint
 from ghrah.communication.records import DeliveryClaim
 from ghrah.core import Core
