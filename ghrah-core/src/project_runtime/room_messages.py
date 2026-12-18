@@ -1,307 +1,57 @@
-"""Core 的受信 Room 文本受理与轮次读取端口。"""
+"""兼容旧导入路径：Room 消息受理、读取与人工输入已分层迁移。"""
 
-from base64 import b64encode
-from hashlib import sha256
-from inspect import signature
-
-from ghrah_kernel.payloads import encode_payload
-from ghrah_kernel.provider import ProviderResult
-from legacy.agents.service.ask import (
-    ASK_KIND,
-    ask_answers,
+from bootstrap.room_provider import RoomProvider
+from entity.messages import (
+    ROOM_ACTIONS as ACTIONS,
 )
-from legacy.agents.service.tool_approval import approval_answer
-from legacy.communication.queries import RoomToolStatus
-from legacy.communication.records import (
-    BranchTarget,
-    RoomAddress,
-    TurnRecord,
+from entity.messages import (
+    ROOM_APPEND as APPEND,
 )
-from legacy.core import Core
-from legacy.errors import CoreError
-from legacy.validation import identifier
-from message_management import (
-    receipt_result,
-    submission,
+from entity.messages import (
+    ROOM_ARCHIVE as ARCHIVE,
 )
-from service.agents.views import (
-    PAGE_SIZE,
-    history_before,
-    turn_control_wire,
-    turn_wire,
+from entity.messages import (
+    ROOM_CHECK as CHECK,
 )
-
-from project_runtime.contracts import SUBJECT_PRINCIPAL
-from project_runtime.workspace_publication import (
-    WORKSPACE_SHELL_KIND,
-    WORKSPACE_WRITE_KIND,
+from entity.messages import (
+    ROOM_INPUT_KINDS as INPUT_KINDS,
 )
+from entity.messages import (
+    ROOM_READ as READ,
+)
+from entity.messages import (
+    ROOM_RESPOND as RESPOND,
+)
+from service.agents.views import PAGE_SIZE, history_before
+from service.messages.room_views import (
+    PAGE_BYTES,
+    encode_room_payload,
+    turn_detail_wire,
+    turn_page,
+    turn_summary,
+)
+from service.messages.rooms import DETAIL_BYTES, SENDER
 
-APPEND = "room_message_append"
-READ = "room_transcript_read"
-RESPOND = "room_input_respond"
-CHECK = "room_branch_check"
-ARCHIVE = "room_history_archive"
-ACTIONS = (APPEND, READ, CHECK, ARCHIVE, RESPOND)
-INPUT_KINDS = frozenset({ASK_KIND, WORKSPACE_WRITE_KIND, WORKSPACE_SHELL_KIND})
-PAGE_BYTES = 36_000
-DETAIL_BYTES = 24 * 1024
-SENDER = "project-room-viewer"
-
-
-def turn_summary(turn: TurnRecord) -> dict:
-    """保留稳定导航字段，正文和状态列表由详情端口读取。"""
-
-    def preview(value: str) -> str:
-        return value[:128] + ("…" if len(value) > 128 else "")
-
-    delivery, message, reply = turn.delivery, turn.message, turn.reply
-    return {
-        **turn_control_wire(turn),
-        "sequence": str(delivery.sequence),
-        "message_id": message.message_id,
-        "client_request_id": message.client_request_id,
-        "text": preview(message.text),
-        "submitted_at": delivery.submitted_at,
-        "started_at": delivery.started_at,
-        "finished_at": delivery.finished_at,
-        "reply": {"message_id": reply.message_id, "text": preview(reply.text)} if reply else None,
-        "detail_pending": True,
-    }
-
-
-def turn_detail_wire(turn, tools, inputs) -> dict:
-    """在同一个详情版本下包含原始消息和可观察状态。"""
-    item = turn_wire(turn)
-    if statuses := tools.get(turn.turn_id):
-        item["tool_calls"] = statuses
-    if turn.turn_id in inputs:
-        item["human_input"] = inputs[turn.turn_id]
-    return item
+__all__ = [
+    "ACTIONS",
+    "APPEND",
+    "ARCHIVE",
+    "CHECK",
+    "DETAIL_BYTES",
+    "INPUT_KINDS",
+    "PAGE_BYTES",
+    "PAGE_SIZE",
+    "READ",
+    "RESPOND",
+    "SENDER",
+    "RoomMessages",
+    "encode_room_payload",
+    "history_before",
+    "turn_detail_wire",
+    "turn_page",
+    "turn_summary",
+]
 
 
-def turn_page(
-    rows: tuple[TurnRecord, ...],
-    *,
-    tools: dict[str, list[RoomToolStatus]] | None = None,
-    inputs: dict[str, dict] | None = None,
-    summary: bool = False,
-) -> ProviderResult:
-    """返回按时间正序的一页轮次，并限制返回体积。"""
-    page = []
-    remaining = PAGE_BYTES
-    for row in rows:
-        item = turn_summary(row) if summary else turn_detail_wire(row, tools or {}, inputs or {})
-        size = len(encode_payload(item))
-        if size > PAGE_BYTES:
-            item = turn_summary(row)
-            size = len(encode_payload(item))
-        if len(page) == PAGE_SIZE or size > remaining:
-            break
-        page.append(item)
-        remaining -= size
-    return ProviderResult(
-        {
-            "turns": page[::-1],
-            "next_before": page[-1]["sequence"] if len(rows) > len(page) else None,
-        },
-        "NO_EFFECT",
-    )
-
-
-class RoomMessages:
-    """将已授权的 Room 操作交给 Core Message 权威。"""
-
-    def __init__(self, core: Core) -> None:
-        self._messages = core.messages
-        self._agents = core.agents
-        self._chains = core.action_chains
-
-    def invoke(self, action: str, arguments: dict) -> ProviderResult:
-        """校验项目聊天请求形状并分发。"""
-        handler = {
-            APPEND: self.append,
-            READ: self.read,
-            CHECK: self.check_branch,
-            ARCHIVE: self.archive,
-            RESPOND: self.respond,
-        }[action]
-        try:
-            signature(handler).bind(**arguments)
-        except TypeError as exc:
-            raise CoreError("INVALID_ARGUMENT", "Room 消息请求参数无效") from exc
-        if "agent_id" in arguments:
-            self._agents.require_owner(SUBJECT_PRINCIPAL, arguments["agent_id"])
-        return handler(**arguments)
-
-    def append(
-        self,
-        *,
-        project_id: str,
-        room_id: str,
-        agent_id: str,
-        client_request_id: str,
-        allow_new: bool,
-        branch_id: str,
-        text: str = "",
-        blocks: list | None = None,
-    ) -> ProviderResult:
-        """受理已核定的单收件人文本，或回放已提交的回执。"""
-        if type(allow_new) is not bool:
-            raise CoreError("INVALID_ARGUMENT", "Room 受理模式无效")
-        identifier(branch_id, "Room 投递分支标识")
-        receipt = self._messages.accept_external_many(
-            SENDER,
-            (BranchTarget(agent_id, branch_id),),
-            submission(client_request_id, text, blocks),
-            room=RoomAddress(project_id, room_id),
-            allow_new=allow_new,
-        )
-        result = receipt_result(receipt)
-        target = self._chains.read_branch(agent_id, receipt.turns[0].delivery.branch_id)
-        return ProviderResult(
-            {
-                **result.value,
-                "branch_head": {"branch_id": target.branch_id, "head_node_id": target.head_node_id},
-            },
-            result.reported_effect,
-        )
-
-    def check_branch(
-        self,
-        *,
-        agent_id: str,
-        branch_id: str,
-    ) -> ProviderResult:
-        """确认目标分支可写，并向 Branch 调用者返回当前链头。"""
-        identifier(branch_id, "Room 投递分支标识")
-        branch = self._chains.require_writable(agent_id, branch_id)
-        value = {"branch_id": branch.branch_id, "head_node_id": branch.head_node_id}
-        return ProviderResult(value, "NO_EFFECT")
-
-    def read(
-        self,
-        *,
-        project_id: str,
-        room_id: str,
-        before: str | None = None,
-        summary: bool = False,
-        detail: dict | None = None,
-    ) -> ProviderResult:
-        """读取轮次摘要页，或按偏移读取指定轮次的详情。"""
-        room = RoomAddress(project_id, room_id)
-        if type(summary) is not bool:
-            raise CoreError("INVALID_ARGUMENT", "Room 摘要模式无效")
-        if detail is not None:
-            if summary or before is not None:
-                raise CoreError("INVALID_ARGUMENT", "Room 详情不可与分页模式同时使用")
-            return self._detail(room, detail)
-        cursor = history_before(before)
-        through = self._messages.room_archive_through(room)
-        after = through if cursor is None or cursor > through + 1 else 0
-        rows = self._messages.room_turns(room, before=cursor, after=after, limit=PAGE_SIZE + 1)
-        tools, inputs = ({}, {}) if summary else self._details(room, rows)
-        page = turn_page(rows, tools=tools, inputs=inputs, summary=summary).value
-        return ProviderResult(
-            {
-                **page,
-                "next_before": page["next_before"] or (str(after + 1) if after else None),
-                "archive_through": str(through),
-            },
-            "NO_EFFECT",
-        )
-
-    def _detail(self, room: RoomAddress, detail: dict) -> ProviderResult:
-        if (
-            not isinstance(detail, dict)
-            or not {"agent_id", "turn_id", "offset"} <= detail.keys()
-            or (detail.keys() - {"agent_id", "turn_id", "offset", "version"})
-        ):
-            raise CoreError("INVALID_ARGUMENT", "Room 详情参数无效")
-        offset, version = detail["offset"], detail.get("version")
-        if type(offset) is not int or offset < 0 or (offset and not isinstance(version, str)):
-            raise CoreError("INVALID_ARGUMENT", "Room 详情偏移无效")
-        agent_id, turn_id = detail["agent_id"], detail["turn_id"]
-        identifier(agent_id, "Agent 标识")
-        identifier(turn_id, "轮次标识")
-        turn = self._messages.turn(agent_id, turn_id)
-        if turn.message.room != room:
-            raise CoreError("NOT_FOUND", "Room 内没有该轮次")
-        tools, inputs = self._details(room, (turn,))
-        payload = encode_payload(turn_detail_wire(turn, tools, inputs))
-        actual = sha256(payload).hexdigest()
-        if version is not None and version != actual:
-            raise CoreError("STALE_REFERENCE", "轮次详情已更新，请重新读取")
-        if offset >= len(payload):
-            raise CoreError("INVALID_ARGUMENT", "Room 详情偏移超出范围")
-        end = min(offset + DETAIL_BYTES, len(payload))
-        return ProviderResult(
-            {
-                "version": actual,
-                "offset": offset,
-                "next_offset": end if end < len(payload) else None,
-                "data": b64encode(payload[offset:end]).decode("ascii"),
-            },
-            "NO_EFFECT",
-        )
-
-    def _details(self, room: RoomAddress, rows: tuple[TurnRecord, ...]) -> tuple[dict, dict]:
-        turn_ids = tuple(row.turn_id for row in rows)
-        tools = self._messages.room_tool_statuses(room, turn_ids)
-        asks = self._messages.human_inputs.pending(room, turn_ids, kind=ASK_KIND)
-        inputs = {
-            turn_id: {
-                "request_id": request["request_id"],
-                "expires_at": request["expires_at"],
-                "questions": request["prompt"]["questions"],
-            }
-            for turn_id, request in asks.items()
-        }
-        for kind, fields in (
-            (WORKSPACE_WRITE_KIND, ("file_path", "bytes", "overwrite", "preview", "truncated")),
-            (WORKSPACE_SHELL_KIND, ("command", "cwd", "read_roots", "write_roots", "timeout_ms")),
-        ):
-            approvals = self._messages.human_inputs.pending(room, turn_ids, kind=kind)
-            inputs.update(
-                {
-                    turn_id: {
-                        "kind": kind,
-                        "request_id": request["request_id"],
-                        "expires_at": request["expires_at"],
-                        **{key: request["prompt"][key] for key in fields},
-                    }
-                    for turn_id, request in approvals.items()
-                }
-            )
-        return tools, inputs
-
-    def archive(self, *, project_id: str, room_id: str) -> ProviderResult:
-        """手动归档已完成的旧轮次。"""
-        changed = self._messages.archive_room_history(RoomAddress(project_id, room_id))
-        return ProviderResult({"changed": changed}, "EFFECT_OCCURRED" if changed else "NO_EFFECT")
-
-    def respond(
-        self,
-        *,
-        project_id: str,
-        room_id: str,
-        agent_id: str,
-        request_id: str,
-        answers: list | dict | None,
-        kind: str = ASK_KIND,
-    ) -> ProviderResult:
-        """提交答复并按原分支队首预约继续。"""
-        if kind not in INPUT_KINDS:
-            raise CoreError("INVALID_ARGUMENT", "人类输入请求种类无效")
-        if kind != ASK_KIND and answers is None:
-            raise CoreError("INVALID_ARGUMENT", "请提交明确的批准或拒绝")
-        value, changed = self._messages.human_inputs.respond(
-            RoomAddress(project_id, room_id),
-            agent_id,
-            None,
-            request_id,
-            answers,
-            kind=kind,
-            normalize=ask_answers if kind == ASK_KIND else approval_answer,
-        )
-        return ProviderResult(value, "EFFECT_OCCURRED" if changed else "NO_EFFECT")
+class RoomMessages(RoomProvider):
+    """兼容旧名称的 Room 门面，行为委托给分层的 RoomProvider。"""

@@ -133,3 +133,10 @@ def test_legacy_message_provider_only_reexports_bootstrap_adapter() -> None:
     from message_management import MessageProvider as LegacyProvider
 
     assert LegacyProvider is NewProvider
+
+
+def test_legacy_room_messages_only_reexports_bootstrap_adapter() -> None:
+    from bootstrap.room_provider import RoomProvider as NewProvider
+    from project_runtime.room_messages import RoomMessages as LegacyProvider
+
+    assert issubclass(LegacyProvider, NewProvider)

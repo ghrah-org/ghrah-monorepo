@@ -17,7 +17,7 @@ from agent_management import (
     AgentProvider,
 )
 from entity.messages import ACTIONS as MESSAGE_ACTIONS
-from entity.messages import COMMIT
+from entity.messages import COMMIT, ROOM_ACTIONS
 from executor_registry import (
     EXECUTOR_CONTROL,
     ExecutorRegistry,
@@ -51,8 +51,6 @@ from project_runtime.project_agents import ACTIONS as AGENT_ACTIONS
 from project_runtime.project_agents import ProjectAgents
 from project_runtime.project_execution import ProjectExecution
 from project_runtime.project_message_tool import DirectedMessageTool
-from project_runtime.room_messages import ACTIONS as ROOM_ACTIONS
-from project_runtime.room_messages import RoomMessages
 from project_runtime.workspace_publication import workspace_definitions
 from service.agents import AgentChainQueryService
 from service.messages import MessageService
@@ -60,6 +58,7 @@ from service.messages import MessageService
 from bootstrap.composition import build_dispatcher
 from bootstrap.message_provider import MessageProvider
 from bootstrap.provider_host import CoreProviderHost
+from bootstrap.room_provider import RoomProvider
 from bootstrap.validation import (
     load_manifest,
     validate_contract,
@@ -125,7 +124,7 @@ class CoreApplication:
         self.abilities = AbilityManagement(core, config, builtin_handlers)
         self.message_service = MessageService(core)
         self.messages = MessageProvider(core, self.message_service)
-        self.room_messages = RoomMessages(core)
+        self.room_messages = RoomProvider(core)
         self.assets = room_model_assets.RoomModelAssets(core, worker.caller)
         self.model_inputs = ProjectModelInputs(core)
         limits = SlotLimits(

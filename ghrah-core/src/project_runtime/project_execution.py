@@ -3,6 +3,7 @@
 from functools import partial
 
 from adapters.kernel.model_inputs import ProjectModelInputs
+from entity.messages import ROOM_INPUT_KINDS as INPUT_KINDS
 from ghrah_kernel.kernel_client import KernelClient
 from legacy.agents.entity.branch_compaction_queue import BranchCompactionLease
 from legacy.agents.entity.directory import AgentRun
@@ -21,7 +22,6 @@ from project_runtime.contracts import PROJECT_MOUNT
 from project_runtime.manager_contract import TURN_ADMISSION
 from project_runtime.project_model import ProjectTextModel
 from project_runtime.provider_calls import call_provider
-from project_runtime.room_messages import INPUT_KINDS
 from project_runtime.room_model_assets import RoomModelAssets
 
 

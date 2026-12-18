@@ -16,7 +16,8 @@ from legacy.communication.records import (
 from legacy.core import Core
 from legacy.errors import CoreError
 from service.agents import AgentChainQueryService
-from service.agents.views import branch_cursor
+from service.agents.views import PAGE_SIZE, branch_cursor, history_before
+from service.messages.room_views import turn_page
 
 from project_runtime.agent_manager import AgentManager
 from project_runtime.contracts import SUBJECT_PRINCIPAL
@@ -25,11 +26,6 @@ from project_runtime.manager_contract import (
     BRANCH_DIRECTORY,
     BRANCH_TRANSCRIPT,
     MANAGER_ACTIONS,
-)
-from project_runtime.room_messages import (
-    PAGE_SIZE,
-    history_before,
-    turn_page,
 )
 
 ACTIONS = (
@@ -131,13 +127,16 @@ class ProjectAgents:
         if room_id is not None and project_id is None:
             raise CoreError("INVALID_ARGUMENT", "Room 对话需要项目标识")
         room = RoomAddress(project_id, room_id) if room_id is not None else None
-        return turn_page(
-            self._core.messages.branch_turns(
-                BranchTarget(agent_id, branch_id),
-                room,
-                before=history_before(before),
-                limit=PAGE_SIZE + 1,
-            )
+        return ProviderResult(
+            turn_page(
+                self._core.messages.branch_turns(
+                    BranchTarget(agent_id, branch_id),
+                    room,
+                    before=history_before(before),
+                    limit=PAGE_SIZE + 1,
+                )
+            ),
+            "NO_EFFECT",
         )
 
     def usage(
