@@ -4,8 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 from ghrah.ability.component_tools import ExecutorInstance as NativeInstance
+from ghrah.ability.records import ToolRef
 from ghrah.errors import CoreError
-from ghrah_core.executor_registry import ExecutorRegistry
+from ghrah_core.executor_registry import ExecutorRegistry, tool_ref
 
 PRINCIPAL = '["ghrah","shell"]'
 
@@ -129,4 +130,14 @@ async def test_registry_facade_rejects_malformed_arguments(tmp_path) -> None:
     assert error.value.code == "INVALID_ARGUMENT"
     with pytest.raises(CoreError) as error:
         await registry.register(context, {"contract": "shell", "refs": [{"package": "x"}]})
+    assert error.value.code == "INVALID_ARGUMENT"
+
+
+def test_legacy_tool_ref_helper_returns_catalog_identity() -> None:
+    """兼容门面继续提供 Workspace 等旧调用方引用的 tool_ref 转换。"""
+    assert tool_ref({"package": "ghrah.fs", "version": "0.2.0", "member": "read_file"}) == ToolRef(
+        "ghrah.fs", "0.2.0", "read_file"
+    )
+    with pytest.raises(CoreError) as error:
+        tool_ref({"package": "ghrah.fs"})
     assert error.value.code == "INVALID_ARGUMENT"

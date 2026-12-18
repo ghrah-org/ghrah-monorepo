@@ -1,6 +1,7 @@
 """执行器登记兼容门面：保留既有 Kernel 调用入口，业务委托给 ExecutorService。"""
 
 from ghrah.ability.component_tools import ComponentTools
+from ghrah.ability.records import ToolRef
 from ghrah.errors import CoreError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import Subject
@@ -25,6 +26,7 @@ __all__ = [
     "ExecutorRegistry",
     "PLAN",
     "fields",
+    "tool_ref",
 ]
 
 
@@ -33,6 +35,11 @@ def fields(args: object, *keys: str) -> dict:
     if not isinstance(args, dict) or args.keys() != set(keys):
         raise CoreError("INVALID_ARGUMENT", "操作参数缺失或含未知字段")
     return args
+
+
+def tool_ref(value: object) -> ToolRef:
+    """把线上的引用转换为带版本的目录身份，兼容 Workspace 等旧调用方。"""
+    return ToolRef(**fields(value, "package", "version", "member"))
 
 
 class ExecutorRegistry:
