@@ -2,11 +2,11 @@ import json
 import sqlite3
 
 import pytest
+from builtin_abilities import core_tools
 from ghrah_subject.agent_store import AgentStore
 from ghrah_subject.projects import Projects
 from ghrah_subject.storage import SubjectError, open_database
 from ghrah_subject.template_store import Templates
-from builtin_abilities import core_tools
 from legacy.ability.package.library import AbilityLibrary
 from legacy.ability.records import ToolRef
 from legacy.agents.service.management import AgentManagement
