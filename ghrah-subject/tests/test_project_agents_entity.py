@@ -39,7 +39,7 @@ async def test_context_and_scoped_input_are_checked_before_call(tmp_path):
             {
                 TemplateFacade: None,
                 ProjectAgentFacade: ProjectAgentFacade(service),
-                **room_bindings(db, True),
+                **room_bindings(db, (None, "core")),
             }
         )
         protocol = ProjectProtocol(

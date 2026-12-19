@@ -8,16 +8,14 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 
 from ghrah_core.project_runtime.manager_contract import (
-    BRANCH_DEFAULT,
     BRANCH_DIRECTORY,
     BRANCH_TRANSCRIPT,
     TURN_ADMISSION,
 )
-from ghrah_kernel.client import RemoteError
-from ghrah_kernel.kernel_client import KernelClient, closing_reference
+from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault, ProviderResult
-from ghrah_kernel.rpc_requests import RequestError
 
+from .adapters.kernel.agent_management import KernelAgentManagement
 from .agent_deletion import DELETE, AgentDeletions
 from .agent_manager import AgentManager
 from .agent_manager_contract import BRANCH_CREATE, MANAGER_ACTIONS
@@ -25,7 +23,7 @@ from .agent_store import AgentStore
 from .legacy_handlers import unique_handlers
 from .rooms import Rooms
 from .storage import SubjectError
-from .validation import PAGE_SIZE, page, page_args, resource_id
+from .validation import PAGE_SIZE, page, page_args
 from .workspace_runs import WorkspaceRuns
 from .workspaces import Workspaces
 
@@ -115,8 +113,9 @@ class ProjectAgents:
         human_input_enabled: bool = False,
         lookup_endpoint: Callable[[str], Awaitable[dict | None]] | None = None,
     ) -> None:
-        self._store, self._workspace, self._caller = store, workspace, caller
-        self._target, self._control, self._rooms = target, control, rooms
+        self._store, self._workspace = store, workspace
+        self._core = KernelAgentManagement(caller, target).call
+        self._control, self._rooms = control, rooms
         self._lookup_endpoint = lookup_endpoint
         self._manager = AgentManager(
             store,
@@ -148,99 +147,6 @@ class ProjectAgents:
     def deletions(self, db: sqlite3.Connection, workspaces: Workspaces) -> AgentDeletions:
         """复用 Core 与 Init 控制通道协调删除。"""
         return AgentDeletions(db, self._store, workspaces, self._core, self._control.request)
-
-    async def _core(self, action: str, arguments: dict) -> dict:
-        try:
-            handle = await self._caller.open(self._target, actions=[action])
-            async with closing_reference(self._caller, handle):
-                result = await self._caller.call(handle, action, arguments)
-        except RequestError as exc:
-            await exc.abandon(self._caller.rpc)
-            raise ProviderFault(
-                exc.code,
-                "Core 请求交付失败",
-                effect="UNKNOWN" if exc.invocation_id else "NO_EFFECT",
-            ) from exc
-        except RemoteError as exc:
-            if exc.code.startswith("MAPPING_") or exc.code in {
-                "MESSAGE_TOO_LARGE",
-                "RESULT_EXPIRED",
-                "STALE_REFERENCE",
-                "EXPIRED",
-                "REVOKED",
-                "PROTOCOL_ERROR",
-                "TIMED_OUT",
-            }:
-                evidence = exc.receipt.effect_evidence if exc.receipt else "UNKNOWN"
-                effect = {
-                    "PROVIDER_REPORTED_NO_EFFECT": "NO_EFFECT",
-                    "PROVIDER_REPORTED_EFFECT": "EFFECT_OCCURRED",
-                }.get(evidence, "UNKNOWN")
-                raise ProviderFault(exc.code, "Core 结果交付失败", effect=effect) from exc
-            if exc.code in ("BRANCH_NOT_FOUND", "NODE_NOT_FOUND"):
-                raise SubjectError("NOT_FOUND", str(exc)) from exc
-            if exc.code in {
-                "INVALID_ARGUMENT",
-                "NOT_FOUND",
-                "AGENT_NOT_FOUND",
-                "AGENT_BUSY",
-                "AGENT_RETIRED",
-                "ABILITY_UNAVAILABLE",
-                "IDEMPOTENCY_CONFLICT",
-                "AGENT_CONFIG_CONFLICT",
-                "AGENT_EXECUTION_CONFLICT",
-                "ACCESS_DENIED",
-                "ABILITY_DENIED",
-                "TOOL_UNAVAILABLE",
-                "ABILITY_MEMBER_NOT_FOUND",
-                "TOOL_NAME_CONFLICT",
-                "INVALID_TOOL_NAME",
-                "INVALID_TOOL_SELECTION",
-                "SESSION_NAME_CONFLICT",
-                "BRANCH_NAME_CONFLICT",
-                "BRANCH_HEAD_CONFLICT",
-                "BRANCH_CONFIGURATION_CONFLICT",
-                "BRANCH_CHANGED",
-                "BRANCH_SCOPE_CONFLICT",
-                "BRANCH_ARCHIVED",
-                "BRANCH_DEFAULT",
-                "AGENT_STATE_UNAVAILABLE",
-                "BRANCH_FORK_UNAVAILABLE",
-                "ACTION_CHAIN_ARCHIVE_UNAVAILABLE",
-                "ACTION_CHAIN_CORRUPT",
-                "BRANCH_CONFIGURATION_UNAVAILABLE",
-                "CONTEXT_BUSY",
-                "CONTEXT_CONFLICT",
-                "STALE_AGENT_RUN",
-                "STALE_DELIVERY",
-                "TURN_NOT_FOUND",
-                "TURN_NOT_PAUSED",
-                "WAITING_HUMAN_INPUT",
-                "MODEL_UNAVAILABLE",
-            }:
-                raise SubjectError(exc.code, str(exc)) from exc
-            raise ProviderFault("CORE_UNAVAILABLE", "Core 请求结果未确认") from exc
-        except OSError as exc:
-            raise ProviderFault("CORE_UNAVAILABLE", "Core 请求结果未确认") from exc
-        if not isinstance(result, dict):
-            raise ProviderFault("CORE_UNAVAILABLE", "Core 请求结果格式无效")
-        return result
-
-    async def read_branch(self, agent_id: str, branch_id: str | None) -> str:
-        """向 Core 读取已有的可写分支，Room 仅保存其引用。"""
-        scope = {"agent_id": agent_id}
-        if branch_id is not None:
-            scope["branch_id"] = branch_id
-        receipt = await self._core(BRANCH_DEFAULT, scope)
-        if not isinstance(receipt.get("head_node_id"), str):
-            raise ProviderFault("CORE_UNAVAILABLE", "Core 分支回执缺少 Head")
-        try:
-            selected = resource_id(receipt.get("branch_id"))
-        except SubjectError as exc:
-            raise ProviderFault("CORE_UNAVAILABLE", "Core 分支回执无效") from exc
-        if branch_id is not None and selected != branch_id:
-            raise ProviderFault("CORE_UNAVAILABLE", "Core 返回了不同的分支")
-        return selected
 
     async def list(
         self,

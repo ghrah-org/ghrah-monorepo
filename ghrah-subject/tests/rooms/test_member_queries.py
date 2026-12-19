@@ -6,7 +6,6 @@ import pytest
 from ghrah_subject.bootstrap.room_queries import room_queries
 from ghrah_subject.entity.common import SubjectError
 from ghrah_subject.entity.room_members import RoomMember, RoomMemberListInputDTO
-from ghrah_subject.rooms import Rooms
 from ghrah_subject.service.room_members.queries import RoomMemberQueries
 from ghrah_subject.storage import open_database
 
@@ -164,11 +163,9 @@ async def test_history_keeps_author_when_member_is_no_longer_selectable(host, sa
     with open_database(sample.path) as db:
         db.execute("UPDATE room_members SET active=0 WHERE agent_id=?", (sample.agent,))
         db.execute("INSERT INTO agent_deletions(agent_id,finished) VALUES (?,1)", (sample.agent,))
-        rooms = Rooms(db)
-        assert not rooms.agent_room_deliveries(sample.project, sample.agent)
-        assert (
-            rooms.agent_room_delivery(sample.project, sample.agent, sample.room)["active"] is False
-        )
+        rooms = room_queries(db).directory
+        assert not rooms.deliveries(sample.project, sample.agent)
+        assert rooms.delivery(sample.project, sample.agent, sample.room).active is False
     async with host.running():
         assert not (
             await host.request("room_member_list", {**sample.scope, "include_removed": True})

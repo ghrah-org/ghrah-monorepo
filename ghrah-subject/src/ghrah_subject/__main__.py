@@ -52,9 +52,15 @@ from .bootstrap.validation import (
 from .config import SubjectConfig
 from .project_agents import BASE_BROWSER_ACTIONS, TURN_ADMISSION
 from .project_agents import USAGE as AGENT_USAGE
-from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, ProjectProtocol
+from .protocol import (
+    ACTIONS,
+    BROWSER,
+    MOUNT,
+    ROOM_MEMBER_ACTIONS,
+    WORKSPACE_CONFIG,
+    ProjectProtocol,
+)
 from .results import StorageError, SubjectError, Write
-from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
 from .storage import open_database
 from .template_protocol import ACTIONS as TEMPLATE_ACTIONS
 from .template_protocol import RESOURCE as TEMPLATE_RESOURCE
@@ -171,7 +177,9 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 formats=agentconf_formats,
                 abilities=ability_catalog,
                 agents=agents,
-                domains=room_bindings(db, bool(agent_routes), queries),
+                domains=room_bindings(
+                    db, (worker.caller, agent_catalog) if agent_routes else None, queries
+                ),
                 check_write=check_write_result,
             )
             protocol = ProjectProtocol(
@@ -181,7 +189,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                     *instance_storage.get("init_protected", []),
                 ],
                 dispatcher=dispatcher,
-                directory=queries.directory,
+                queries=queries,
                 shell_timeout=config.get("workspace_shell_timeout_seconds", DEFAULT_TIMEOUT),
                 data_dir=subject_config.database.parent,
                 project_data_root=subject_config.project_data_root,

@@ -42,9 +42,9 @@ REF = {"template_id": "a" * 32}
 
 def test_index_is_exhaustive_unique_and_read_only():
     index = index_routes(ROUTES)
-    assert set(index) == set(Action) and len(index) == 17
-    assert len({route.handler for route in ROUTES}) == 17
-    assert len({dto for route in ROUTES for dto in (route.input, route.output)}) == 34
+    assert set(index) == set(Action) and len(index) == 20
+    assert len({route.handler for route in ROUTES}) == 20
+    assert len({dto for route in ROUTES for dto in (route.input, route.output)}) == 40
     with pytest.raises(TypeError):
         index["template_get"] = ROUTES[0]
     first, other = ROUTES[:2]
@@ -74,7 +74,7 @@ def test_packaged_contract_covers_old_and_new_handlers_without_overlap(tmp_path)
             project.appearance.close()
             project.attachments.close()
     actions = index_routes(ROUTES).keys()
-    assert len(legacy) == 81
+    assert len(legacy) == 78
 
     def check(old=legacy, payloads=TEMPLATE_PAYLOADS):
         validate_contract(contract, SCHEMES, actions, old, payloads, LARGE_PAYLOADS)
@@ -384,14 +384,12 @@ async def test_third_facade_needs_no_dispatcher_branch(monkeypatch):
     assert denied.value.code == "ACCESS_DENIED"
 
 
-def test_legacy_member_entries_are_checked_before_zip_becomes_a_dict(monkeypatch):
-    from ghrah_subject import room_members
-
-    original = room_members.WRITES
-    monkeypatch.setattr(room_members, "WRITES", (original[0], original[0]))
-    members = room_members.RoomMembers(None, None, None, None)
-    with pytest.raises(ValueError, match=original[0] + ".*RoomMembers"):
-        members.handlers()
+def test_member_commands_each_require_their_own_facade_binding():
+    members = [route for route in ROUTES if route.facade is RoomMemberFacade]
+    assert len(members) == 4
+    for route in members:
+        with pytest.raises(ValueError, match=route.action):
+            index_routes(tuple(item for item in ROUTES if item is not route))
 
 
 def test_missing_or_explicitly_disabled_creation_cannot_enable_agent_management(tmp_path):

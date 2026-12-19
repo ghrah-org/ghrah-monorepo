@@ -13,9 +13,9 @@ from .agent_store import AgentStore
 from .message_port import call_message_port
 from .projects import ProjectQueries
 from .room_attachments import RoomAttachments
-from .room_members import RoomMembers
 from .rooms import Rooms
-from .storage import SubjectError, Write
+from .service.room_members.queries import RoomMemberQueries
+from .storage import SubjectError
 from .validation import resource_id
 
 SEND = "room_chat_send"
@@ -67,7 +67,7 @@ class RoomChat:
         caller: KernelClient,
         projects: ProjectQueries,
         rooms: Rooms,
-        members: RoomMembers,
+        members: RoomMemberQueries,
         agents: AgentStore,
         attachments: RoomAttachments,
         *,
@@ -171,37 +171,6 @@ class RoomChat:
                 "STORAGE_UNAVAILABLE", "Room 投递已受理，回执保存失败，请用原请求重试"
             ) from exc
         return result
-
-    async def set_default_branch(
-        self,
-        context: ProviderContext,
-        /,
-        *,
-        project_id: str,
-        room_id: str,
-        agent_id: str,
-        branch_id: str,
-        expected_revision: int,
-    ) -> Write:
-        """验证分支归属后更新成员的默认投递入口。"""
-        branch_id = resource_id(branch_id)
-        self._rooms.get(project_id=project_id, room_id=room_id)
-        _, active = self._members.chat_target(project_id, room_id, agent_id)
-        if not active:
-            raise SubjectError("ROOM_READ_ONLY", "该成员当前无法接收 Room 消息")
-        branch = await call_message_port(
-            self._caller,
-            context,
-            CORE,
-            "room_branch_check",
-            {"agent_id": agent_id, "branch_id": branch_id},
-        )
-        target = branch.value
-        if target.get("branch_id") != branch_id or not isinstance(target.get("head_node_id"), str):
-            raise SubjectError("BRANCH_NOT_FOUND", "无法核对 Core 返回的默认分支链头")
-        return self._members.set_default_branch(
-            project_id, room_id, agent_id, branch_id, expected_revision
-        )
 
     async def read(
         self,

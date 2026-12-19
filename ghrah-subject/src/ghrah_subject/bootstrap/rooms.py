@@ -3,6 +3,10 @@
 import sqlite3
 from uuid import uuid4
 
+from ghrah_kernel.kernel_client import KernelClient
+
+from ..adapters.kernel.agent_management import KernelAgentManagement
+from ..adapters.persistence.member_writer import SQLiteMemberWriter
 from ..adapters.persistence.room_writer import SQLiteRoomWriter
 from ..routing.dispatch import Dispatcher
 from ..routing.facades.project_agents import ProjectAgentFacade
@@ -11,6 +15,8 @@ from ..routing.facades.room_members import RoomMemberFacade
 from ..routing.facades.templates import TemplateFacade
 from ..service.room_directory.commands import RoomDirectoryCommands
 from ..service.room_directory.queries import RoomDirectoryQueries
+from ..service.room_members.commands import RoomMemberCommands
+from ..service.room_members.ports import MemberBranches
 from .room_queries import RoomQueries, room_queries
 
 
@@ -19,14 +25,25 @@ def room_commands(db: sqlite3.Connection) -> RoomDirectoryCommands:
     return RoomDirectoryCommands(SQLiteRoomWriter(db), lambda: uuid4().hex)
 
 
+def member_commands(db: sqlite3.Connection, branches: MemberBranches) -> RoomMemberCommands:
+    """为成员服务注入原库写端口和两个分支核定入口。"""
+    return RoomMemberCommands(SQLiteMemberWriter(db), branches)
+
+
 def room_bindings(
-    db: sqlite3.Connection, agent_enabled: bool, queries: RoomQueries | None = None
+    db: sqlite3.Connection,
+    agent_channel: tuple[KernelClient, str] | None = None,
+    queries: RoomQueries | None = None,
 ) -> dict[type, object | None]:
     """目录独立可用，成员页沿用项目 Agent 控制条件。"""
     reads = queries or room_queries(db)
     return {
         RoomDirectoryFacade: RoomDirectoryFacade(reads.directory, room_commands(db)),
-        RoomMemberFacade: RoomMemberFacade(reads.members) if agent_enabled else None,
+        RoomMemberFacade: RoomMemberFacade(
+            reads.members, member_commands(db, KernelAgentManagement(*agent_channel))
+        )
+        if agent_channel
+        else None,
     }
 
 

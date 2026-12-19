@@ -19,6 +19,9 @@ _SEMANTICS = {
     Action.ROOM_UPDATE: "修改活动 Room 名称。同名不推进修订。",
     Action.ROOM_ARCHIVE: "归档 Room。既有成员、Agent 和聊天历史不变。",
     Action.ROOM_RESTORE: "恢复原 Room，保留身份和成员。",
+    Action.ROOM_MEMBER_ADD: "核定可写分支后加入 Room，重入复用原分支引用。",
+    Action.ROOM_MEMBER_REMOVE: "停用成员并保留历史与默认分支引用。",
+    Action.ROOM_MEMBER_SET_DEFAULT_BRANCH: "经 Core 核定后切换活动成员的默认投递分支。",
     Action.ROOM_MEMBER_LIST: "按 Agent ID 升序读取成员。默认只含活动关系，"
     "include_removed 才含退出关系。"
     "归档 Agent 可见，删除中及已删除 Agent 始终排除。",
@@ -37,6 +40,8 @@ def _schema(model: type, mode: Literal["validation", "serialization"]) -> dict:
         for name, field in fields.items():
             if name in {"project_id", "room_id", "agent_id", "default_branch_id"}:
                 field.update(_ID)
+            elif name == "branch_id":
+                (field["anyOf"][0] if "anyOf" in field else field).update(_ID)
             elif name in {"cursor", "next_cursor"}:
                 field["anyOf"][0].update(_ID)
             elif name == "limit":
@@ -95,6 +100,33 @@ def handlers() -> dict[str, dict]:
                 constraints.append("先核对修订，状态未变化时不增加修订。")
                 if route.action == Action.ROOM_UPDATE:
                     errors["ROOM_ARCHIVED"] = "已归档的室不能改名。"
+                if "agent_id" in route.input.__dataclass_fields__:
+                    example["agent_id"] = "c" * 32
+                    errors.update(
+                        INVALID_ARGUMENT="标识、分支或修订无效。",
+                        NOT_FOUND="项目、Room、Agent、成员或指定分支不存在。",
+                        ROOM_ARCHIVED="已归档的室不能修改成员。",
+                    )
+                    if route.action == Action.ROOM_MEMBER_REMOVE:
+                        constraints.append("允许清退已归档的 Agent，不接收 branch_id。")
+                    else:
+                        example["branch_id"] = "d" * 32
+                        errors.update(
+                            CORE_UNAVAILABLE="Core 分支核定未确认。", BRANCH_ARCHIVED="分支已归档。"
+                        )
+                        if route.action == Action.ROOM_MEMBER_ADD:
+                            constraints.append(
+                                "显式分支优先。未指定时沿用原关系的分支，首次由 Core 选择。"
+                            )
+                            errors.update(
+                                AGENT_RETIRED="Agent 已进入删除流程。",
+                                AGENT_ARCHIVED="Agent 已归档。",
+                            )
+                        else:
+                            errors.update(
+                                ROOM_READ_ONLY="成员不可投递。",
+                                BRANCH_NOT_FOUND="无法核定指定分支和链头。",
+                            )
                 retry = "先读取当前状态，确认仍需修改后按当前修订提交。"
         elif route.action != Action.ROOM_GET:
             example["limit"] = 10

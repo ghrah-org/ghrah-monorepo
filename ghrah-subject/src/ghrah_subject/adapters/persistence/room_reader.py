@@ -14,7 +14,7 @@ from ...entity.room_directory import (
     RoomGetOutputDTO,
     RoomItem,
 )
-from ...entity.room_members import RoomMember
+from ...entity.room_members import MemberKey, Membership, MemberState, RoomMember
 
 _COLUMNS = "room_id, project_id, name, archived, revision"
 # 列表与摘要都排除删除意图，归档只影响投递资格。退出关系仅由成员列表显式选入。
@@ -144,3 +144,30 @@ class SQLiteRoomReader:
                 AgentRoomDelivery(key, name, bool(archived), revision, bool(active), branch)
                 for key, name, archived, revision, active, branch in rows
             )
+
+    def state(self, key: MemberKey) -> MemberState | None:
+        """单条语句读取成员资格，保留退出、归档及删除中的引用以便历史定位。"""
+        try:
+            row = self._db.execute(
+                """SELECT p.archived, r.archived, r.revision, a.archived,
+                          d.agent_id IS NOT NULL, m.default_branch_id, m.active
+                   FROM rooms r JOIN projects p USING(project_id)
+                   LEFT JOIN project_agents a ON a.project_id=r.project_id AND a.agent_id=?
+                   LEFT JOIN agent_deletions d ON d.agent_id=a.agent_id
+                   LEFT JOIN room_members m ON m.room_id=r.room_id AND m.agent_id=a.agent_id
+                   WHERE r.project_id=? AND r.room_id=?""",
+                (key.agent_id, key.project_id, key.room_id),
+            ).fetchone()
+        except sqlite3.Error as exc:
+            raise StorageError("成员资格读取失败") from exc
+        if row is None:
+            return None
+        project, room, revision, agent, retiring, branch, active = row
+        return MemberState(
+            bool(project),
+            bool(room),
+            revision,
+            None if agent is None else bool(agent),
+            bool(retiring),
+            Membership(branch, bool(active)) if branch is not None else None,
+        )

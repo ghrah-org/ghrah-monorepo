@@ -87,7 +87,7 @@ def compose_templates(
     )
     bindings = {TemplateFacade: templates, ProjectAgentFacade: agents}
     if domains is None:
-        domains = room_bindings(db, agents is not None)
+        domains = room_bindings(db)
     for facade, instance in domains.items():
         if facade in bindings:
             raise ValueError(f"重复装配门面 {facade.__name__}")

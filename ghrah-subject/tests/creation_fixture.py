@@ -60,4 +60,6 @@ def creation_dispatcher(db, caller, target="core"):
     from ghrah_subject.routing.facades.templates import TemplateFacade
 
     agents, _ = project_agents(db, caller, target, {})
-    return Dispatcher({TemplateFacade: None, ProjectAgentFacade: agents, **room_bindings(db, True)})
+    return Dispatcher(
+        {TemplateFacade: None, ProjectAgentFacade: agents, **room_bindings(db, (caller, target))}
+    )

@@ -7,13 +7,12 @@ from unittest.mock import AsyncMock
 import pytest
 from ghrah_subject.agent_store import AgentStore
 from ghrah_subject.bootstrap.composition import creation_registry
-from ghrah_subject.bootstrap.rooms import room_commands
+from ghrah_subject.bootstrap.rooms import member_commands, room_commands
 from ghrah_subject.entity.common import SubjectError
 from ghrah_subject.entity.creation import CoreReceipt
 from ghrah_subject.entity.room_directory import RoomCreateInputDTO
+from ghrah_subject.entity.room_members import RoomMemberAddInputDTO
 from ghrah_subject.projects import Projects
-from ghrah_subject.room_members import RoomMembers
-from ghrah_subject.rooms import Rooms
 from template_fixture import TemplateFixture
 
 
@@ -64,10 +63,11 @@ async def test_room_only_accepts_explicit_writable_registered_identity(creation)
     agents = AgentStore(db)
     project = request.project_id
     foreign = Projects(db).create("owner", request_id="other", name="异项目").value["project_id"]
-    rooms = Rooms(db)
     room = room_commands(db).create("owner", RoomCreateInputDTO(project, "r", "房间")).value
     read_branch = AsyncMock(return_value="f" * 32)
-    members = RoomMembers(db, rooms, agents, read_branch)
+    branches = AsyncMock()
+    branches.read_branch = read_branch
+    members = member_commands(db, branches)
     for key in "abcde":
         item = replace(request, request_id=key, project_id=foreign if key == "e" else project)
         intent = registry.accept("owner", item).intent
@@ -95,11 +95,16 @@ async def test_room_only_accepts_explicit_writable_registered_identity(creation)
         "bcde", ("NOT_FOUND", "AGENT_ARCHIVED", "AGENT_RETIRED", "NOT_FOUND"), strict=True
     ):
         with pytest.raises(SubjectError) as failure:
-            await members.add(**scope, agent_id=key * 32)
+            await members.add(RoomMemberAddInputDTO(**scope, agent_id=key * 32))
         assert failure.value.code == code
+    assert not db.execute("SELECT 1 FROM room_members").fetchall()
     read_branch.assert_not_awaited()
-    assert (await members.add(**scope, agent_id="a" * 32)).changed
+    assert (await members.add(RoomMemberAddInputDTO(**scope, agent_id="a" * 32))).changed
     read_branch.assert_awaited_once_with("a" * 32, None)
+    assert (
+        db.execute("SELECT revision FROM rooms WHERE room_id=?", (room.room_id,)).fetchone()[0] == 1
+    )
+    assert not db.execute("SELECT 1 FROM project_workspaces").fetchall()
 
 
 def test_replay_uses_frozen_candidates_and_projects_only_public_columns(creation):

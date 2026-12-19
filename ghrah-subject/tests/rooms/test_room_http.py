@@ -14,7 +14,7 @@ async def test_offline_room_delivery_reopens_through_observer(tmp_path: Path) ->
     send = "/api/project-room/messages"
     read = "/api/project-room/transcript"
     async with _edition(manifest, {}) as call:
-        agent, ((room, target), (other, _)) = await _create_agent(call, None)
+        agent, ((room, target), (other, other_target)) = await _create_agent(call, None)
         scope = {"project_id": room.project_id, "room_id": room.room_id}
         body = {**agent, **scope, "client_request_id": "offline", "text": "保留排队消息"}
         receipt = await call(send, body)
@@ -75,6 +75,25 @@ async def test_offline_room_delivery_reopens_through_observer(tmp_path: Path) ->
                 "revision": revision + 1,
             }
         assert await call("project/room-create", create) == first
+        member_scope = {**fresh, "agent_id": agent["agent_id"]}
+        for revision, (route, branch) in enumerate(
+            (
+                ("project/room-member-add", target.branch_id),
+                ("/api/project-room/default-branch", other_target.branch_id),
+                ("project/room-member-remove", None),
+            ),
+            start=3,
+        ):
+            args = {**member_scope, "expected_revision": revision}
+            if branch is not None:
+                args["branch_id"] = branch
+            assert await call(route, args) == {
+                "room_id": fresh["room_id"],
+                "agent_id": agent["agent_id"],
+                "active": branch is not None,
+                "default_branch_id": branch or other_target.branch_id,
+                "revision": revision + 1,
+            }
         assert await call(send, body) == {**receipt, "created": False}
         (item,) = (await call(read, scope))["turns"]
         assert (item["text"], item["delivery_id"], item["turn_id"]) == (

@@ -13,9 +13,8 @@ from ..agent_access import ACTION as RESOLVE_AGENT
 from ..agent_access import CONTRACT as AGENT_ACCESS_CONTRACT
 from ..agent_access import SCHEME as AGENT_ACCESS_SCHEME
 from ..project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
-from ..protocol import ACTIONS, ROOM_COLLECTION, ROOM_ITEM, WORKSPACE_CONFIG
+from ..protocol import ACTIONS, ROOM_COLLECTION, ROOM_ITEM, ROOM_MEMBER_ACTIONS, WORKSPACE_CONFIG
 from ..room_chat import ACTIONS as ROOM_CHAT_ACTIONS
-from ..room_members import ACTIONS as ROOM_MEMBER_ACTIONS
 from ..routing.actions import Action
 from ..template_protocol import ACTIONS as TEMPLATE_ACTIONS
 from ..template_protocol import CONTRACT as TEMPLATE_CONTRACT

@@ -33,6 +33,7 @@ from .agent_manager_contract import (
 )
 from .agent_store import AgentStore
 from .bootstrap.provider_host import invoke_project
+from .bootstrap.room_queries import RoomQueries, room_queries
 from .bootstrap.rooms import directory_dispatcher
 from .entity.common import CallContext
 from .entity.room_directory import RoomGetInputDTO
@@ -42,12 +43,9 @@ from .project_agents import COLLECTION, MEMBER, USAGE, AgentControl, ProjectAgen
 from .projects import Projects
 from .room_chat import ACTIONS as CHAT_ACTIONS
 from .room_chat import ARCHIVE, READ, RESPOND, SEND, SET_DEFAULT, RoomChat
-from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
-from .room_members import RoomMembers
 from .rooms import Rooms
 from .routing.actions import Action
 from .routing.dispatch import Dispatcher
-from .service.room_directory.queries import RoomDirectoryQueries
 from .storage import SubjectError, Write
 from .workspace_effects import DEFAULT_TIMEOUT, WorkspaceEffects
 from .workspace_runs import WorkspaceRuns
@@ -59,6 +57,12 @@ PATH_ID = r"[0-9a-f]{32}"
 PROJECT = rf"/projects/(?P<project_id>{PATH_ID})"
 BINDING = PROJECT + r"/agents/(?P<agent_id>[A-Za-z0-9_-]{1,128})/workspace"
 WORKSPACE_CONFIG = ("workspace_agent_get", "workspace_agent_configure")
+# 这三个动作由项目管理入口发布，切换默认分支仍受聊天入口许可约束。
+ROOM_MEMBER_ACTIONS = (
+    Action.ROOM_MEMBER_LIST.value,
+    Action.ROOM_MEMBER_ADD.value,
+    Action.ROOM_MEMBER_REMOVE.value,
+)
 ROOM_COLLECTION = ("room_list", "room_create")
 ROOM_ITEM = ("room_get", "room_update", "room_archive", "room_restore")
 SCOPES = (
@@ -189,7 +193,7 @@ class ProjectProtocol:
         human_input_enabled: bool = False,
         lookup_endpoint: Callable[[str], Awaitable[dict | None]] | None = None,
         dispatcher: Dispatcher | None = None,
-        directory: RoomDirectoryQueries | None = None,
+        queries: RoomQueries | None = None,
         agent_management: tuple[KernelClient, str, dict] | None = None,
     ) -> None:
         if agent_management and (
@@ -198,7 +202,8 @@ class ProjectProtocol:
             raise ValueError("project_agent_create 缺少受管创建服务")
         self._admission = asyncio.Lock()
         self._projects = Projects(db)
-        self._rooms = Rooms(db, directory)
+        queries = queries or room_queries(db)
+        self._rooms = Rooms(db, queries.directory)
         self.attachments = room_attachments.RoomAttachments(db, data_dir, self._rooms.directory)
         self.appearance = appearance.Appearance(db)
         self.workspaces = Workspaces(db, protected, project_data_root=project_data_root)
@@ -243,13 +248,11 @@ class ProjectProtocol:
             groups.append(("ProjectAgents", agents.handlers().items()))
             self.agent_deletions = agents.deletions(db, self.workspaces)
             groups.append(("AgentDeletions", [(DELETE, self.agent_deletions.delete)]))
-            members = RoomMembers(db, self._rooms, self._agents, agents.read_branch)
-            groups.append(("RoomMembers", members.handlers().items()))
             chat = RoomChat(
                 caller,
                 self._projects.queries,
                 self._rooms,
-                members,
+                queries.members,
                 self._agents,
                 self.attachments,
                 attachments_enabled=attachments_enabled,
@@ -259,7 +262,7 @@ class ProjectProtocol:
                 caller,
                 self.agent_access,
                 self._agents,
-                self._rooms,
+                self._rooms.directory,
             )
             groups.append(
                 (
@@ -269,7 +272,6 @@ class ProjectProtocol:
                         (READ, chat.read),
                         (ARCHIVE, chat.archive),
                         (RESPOND, chat.respond),
-                        (SET_DEFAULT, chat.set_default_branch),
                         (agent_messages.SEND, messages.send),
                         (agent_messages.GET, messages.get),
                         (agent_messages.MANAGED_SEND, messages.send_managed),

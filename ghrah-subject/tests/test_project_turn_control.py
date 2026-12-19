@@ -362,7 +362,21 @@ async def test_project_turn_control_uses_branch_endpoint_and_resumes_after_resta
             paused = await read_turn(call, room_a, a)
 
         async with _edition(manifest, {}) as call:
-            assert (await read_turn(call, room_a, a))["state"] == "paused"
+            # 重启后直接用原投递核对继续资格，不先读取聊天历史。
+            member = {**agent, "room_id": room_a.room_id}
+            left = await call("project/room-member-remove", {**member, "expected_revision": 1})
+            assert not left["active"] and left["default_branch_id"] == paused["branch_id"]
+            await call(
+                _AGENT + "turn-resume",
+                _target(paused, "after-exit"),
+                expected_error="ROOM_READ_ONLY",
+            )
+            rejoined = await call(
+                "project/room-member-add", {**member, "expected_revision": left["revision"]}
+            )
+            assert rejoined["active"] and rejoined["default_branch_id"] == paused["branch_id"]
+            if slots == 2:
+                assert (await read_turn(call, room_a, a))["state"] == "paused"
             runtime = (await call(_AGENT + "get", agent))["runtime"]
             suspended = next(
                 t for t in runtime["suspended_turns"] if t["turn_id"] == original["turn_id"]

@@ -69,3 +69,8 @@ class RoomDirectoryQueries:
             resource_id(agent_id),
             resource_id(room_id) if room_id is not None else None,
         )
+
+    def delivery(self, project_id: str, agent_id: str, room_id: str) -> AgentRoomDelivery | None:
+        """指定室时保留历史关系，调用方按动作决定是否要求活动成员。"""
+        rows = self.deliveries(project_id, agent_id, room_id)
+        return rows[0] if rows else None

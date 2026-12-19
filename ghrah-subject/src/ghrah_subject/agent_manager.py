@@ -32,6 +32,7 @@ from .agent_manager_contract import (
 from .agent_store import AgentStore
 from .legacy_handlers import unique_handlers
 from .rooms import Rooms
+from .serialization import encode
 from .storage import SubjectError
 from .validation import resource_id
 
@@ -133,15 +134,17 @@ class AgentManager:
                 raise SubjectError("INVALID_ARGUMENT", "入会只使用一个 Room 范围")
             return await self._core(BRANCH_DIRECTORY, arguments)
         if room_id is not None:
-            delivery = self._rooms.agent_room_delivery(project_id, agent_id, resource_id(room_id))
+            delivery = self._rooms.directory.delivery(project_id, agent_id, resource_id(room_id))
             if delivery is None:
                 raise SubjectError("NOT_FOUND", "该 Agent 不是此 Room 的成员")
             result = await self._core(BRANCH_DIRECTORY, arguments)
-            return {**result, "room_delivery": delivery}
+            return {**result, "room_delivery": encode(delivery)}
         result = await self._core(BRANCH_DIRECTORY, arguments)
         return {
             **result,
-            "room_deliveries": self._rooms.agent_room_deliveries(project_id, agent_id),
+            "room_deliveries": [
+                encode(item) for item in self._rooms.directory.deliveries(project_id, agent_id)
+            ],
         }
 
     async def topology(self, *, project_id: str, agent_id: str, branches: list) -> dict:
@@ -195,12 +198,12 @@ class AgentManager:
             self._store.get(project_id=project_id, agent_id=agent_id)
         if room_id is not None:
             room_id = resource_id(room_id)
-            delivery = self._rooms.agent_room_delivery(project_id, agent_id, room_id)
+            delivery = self._rooms.directory.delivery(project_id, agent_id, room_id)
             if delivery is None:
                 raise SubjectError("NOT_FOUND", "该 Agent 不是此 Room 的成员")
-            if write and delivery["archived"]:
+            if write and delivery.archived:
                 raise SubjectError("ROOM_ARCHIVED", "请先恢复已归档的 Room")
-            if require_active and not delivery["active"]:
+            if require_active and not delivery.active:
                 raise SubjectError("ROOM_READ_ONLY", "该 Agent 已退出原 Room")
 
     async def create_branch(
@@ -241,8 +244,8 @@ class AgentManager:
             action == BRANCH_UPDATE
             and arguments.get("archive") is True
             and any(
-                room["default_branch_id"] == arguments.get("branch_id")
-                for room in self._rooms.agent_room_deliveries(project_id, agent_id)
+                room.default_branch_id == arguments.get("branch_id")
+                for room in self._rooms.directory.deliveries(project_id, agent_id)
             )
         ):
             raise SubjectError("BRANCH_DEFAULT", "请先切换 Room 默认分支")

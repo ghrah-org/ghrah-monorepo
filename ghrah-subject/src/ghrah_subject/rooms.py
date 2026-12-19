@@ -141,12 +141,3 @@ class Rooms:
             )
             return row["room_id"] if updated.rowcount else None
         return row["room_id"] if row["turn_id"] == turn["turn_id"] else None
-
-    def agent_room_delivery(self, project_id: str, agent_id: str, room_id: str) -> dict | None:
-        """按 Room 成员关系读取投递状态和默认分支。"""
-        rows = self.directory.deliveries(project_id, agent_id, room_id)
-        return encode(rows[0]) if rows else None
-
-    def agent_room_deliveries(self, project_id: str, agent_id: str) -> list[dict]:
-        """返回当前 Agent 在各 Room 的成员关系及默认投递引用。"""
-        return [encode(row) for row in self.directory.deliveries(project_id, agent_id)]

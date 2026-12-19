@@ -23,6 +23,9 @@ class Action(StrEnum):
     ROOM_ARCHIVE = "room_archive"
     ROOM_RESTORE = "room_restore"
     ROOM_MEMBER_LIST = "room_member_list"
+    ROOM_MEMBER_ADD = "room_member_add"
+    ROOM_MEMBER_REMOVE = "room_member_remove"
+    ROOM_MEMBER_SET_DEFAULT_BRANCH = "room_member_set_default_branch"
 
 
 def implements[F: Callable](action: Action) -> Callable[[F], F]:

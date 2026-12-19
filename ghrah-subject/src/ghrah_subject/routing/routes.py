@@ -20,7 +20,16 @@ from ..entity.room_directory import (
     RoomUpdateInputDTO,
     RoomUpdateOutputDTO,
 )
-from ..entity.room_members import RoomMemberListInputDTO, RoomMemberListOutputDTO
+from ..entity.room_members import (
+    RoomMemberAddInputDTO,
+    RoomMemberAddOutputDTO,
+    RoomMemberListInputDTO,
+    RoomMemberListOutputDTO,
+    RoomMemberRemoveInputDTO,
+    RoomMemberRemoveOutputDTO,
+    RoomMemberSetDefaultBranchInputDTO,
+    RoomMemberSetDefaultBranchOutputDTO,
+)
 from ..serialization import strict_decode
 from .actions import Action
 from .facades.project_agents import ProjectAgentFacade
@@ -171,6 +180,27 @@ _ROOM_MEMBERS = (
         RoomMemberListOutputDTO,
         RoomMemberFacade,
         RoomMemberFacade.list,
+    ),
+    RouteSpec(
+        Action.ROOM_MEMBER_ADD,
+        RoomMemberAddInputDTO,
+        RoomMemberAddOutputDTO,
+        RoomMemberFacade,
+        RoomMemberFacade.add,
+    ),
+    RouteSpec(
+        Action.ROOM_MEMBER_REMOVE,
+        RoomMemberRemoveInputDTO,
+        RoomMemberRemoveOutputDTO,
+        RoomMemberFacade,
+        RoomMemberFacade.remove,
+    ),
+    RouteSpec(
+        Action.ROOM_MEMBER_SET_DEFAULT_BRANCH,
+        RoomMemberSetDefaultBranchInputDTO,
+        RoomMemberSetDefaultBranchOutputDTO,
+        RoomMemberFacade,
+        RoomMemberFacade.set_default_branch,
     ),
 )
 
