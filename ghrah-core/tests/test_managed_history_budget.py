@@ -80,3 +80,52 @@ def test_history_selection_keeps_supplements_with_their_trigger():
     for index in range(4):
         inputs.extend([Message("user", str(index)), Message("assistant", "近期")])
     assert HistoryPrefix(1, len(inputs)).summarizable(inputs) == [(4, "原始输入\n补充", "共同回复")]
+
+
+async def test_auto_summary_includes_old_tool_pairs_and_keeps_recent_tools_out_of_active_turn():
+    limits = EndpointTokenLimits(9000, 512)
+    summaries = []
+
+    class Model:
+        def for_compaction(self, endpoint):
+            return self
+
+        def measure_input(self, inputs, tools, call_id):
+            return limits.measure({"messages": [input_wire(item) for item in inputs]}, None)
+
+        async def step(self, inputs, tools):
+            summaries.extend(json.loads(inputs[-1].text)["turns"])
+            return "保留工具结论"
+
+    def turn(key, size):
+        return [
+            Message("user", key),
+            ToolCall(key, "lookup", {"arg": key}, "查找"),
+            ToolResult(key, {"output": "a" * size}),
+            Message("user", "补充"),
+            Message("assistant", "完成"),
+        ]
+
+    old = turn("old", 6000)
+    recent = [item for i in range(4) for item in turn(str(i), 200)]
+    current = Message("user", "本轮")
+    state = ExecutionCheckpoint(
+        [*old, *recent, current], uncompressed_history=(0, len(old + recent))
+    )
+    messages = Mock()
+    messages.require_claim.return_value.delivery.pause_mode = None
+    claim = Mock()
+    claim.configuration.configuration.model_options = ModelOptions()
+    service = TurnBudget(messages, Mock(), Mock())
+    execution = SimpleNamespace(claim=claim, state=state)
+    model = Model()
+    assert not model.measure_input(state.inputs, (), "before").fits_model_context
+    await service.prepare(execution, model, TurnSignal(), (), "new", managed=True)
+    assert len(summaries) == 1
+    prompt = summaries[0]["input"].splitlines()
+    assert prompt[0] == "old" and prompt[-1] == "补充"
+    assert [json.loads(s) for s in prompt[1:3]] == [input_wire(item) for item in old[1:3]]
+    restored = ExecutionCheckpoint.decode(state.encode())
+    assert restored.inputs[1:] == [*recent, current]
+    assert restored.active_inputs == [current]
+    assert model.measure_input(restored.inputs, (), "after").fits_model_context

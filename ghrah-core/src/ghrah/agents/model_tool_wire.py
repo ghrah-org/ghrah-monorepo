@@ -1,6 +1,9 @@
 """受管模型端口与 Chat Completions 共用的结构化工具编码。"""
 
 import json
+from collections.abc import Iterator
+from dataclasses import replace
+from itertools import groupby
 from typing import TypedDict
 
 from ghrah.ability.records import (
@@ -158,11 +161,23 @@ def read_chat_calls(message: dict) -> tuple[ToolCall, ...]:
     return read_calls(calls)
 
 
+def _group_visible_text(inputs: tuple[ModelInput, ...]) -> Iterator[ModelInput]:
+    """同一批的可见文本汇总到首个声明，避免后续声明携带的文本消失。"""
+    for is_call, group in groupby(inputs, key=lambda item: isinstance(item, ToolCall)):
+        if not is_call:
+            yield from group
+            continue
+        calls = list(group)
+        text = "\n".join(dict.fromkeys(call.visible_text for call in calls if call.visible_text))
+        yield replace(calls[0], visible_text=text)
+        yield from calls[1:]
+
+
 def chat_dialogue(inputs: tuple[ModelInput, ...]) -> list[dict]:
     """把同一响应中的连续调用保留在一个 assistant 消息内。"""
     dialogue: list[dict] = []
     group: dict | None = None
-    for item in inputs:
+    for item in _group_visible_text(inputs):
         if isinstance(item, ToolCall):
             if group is None:
                 group = {
@@ -201,7 +216,7 @@ def responses_dialogue(inputs: tuple[ModelInput, ...]) -> tuple[list[dict], str 
     dialogue: list[dict] = []
     instructions: list[str] = []
     grouped = False
-    for item in inputs:
+    for item in _group_visible_text(inputs):
         if isinstance(item, ToolCall):
             if not grouped and item.visible_text:
                 dialogue.append({"role": "assistant", "content": item.visible_text})
@@ -230,6 +245,24 @@ def responses_dialogue(inputs: tuple[ModelInput, ...]) -> tuple[list[dict], str 
             grouped = False
             dialogue.append({"role": item.role, "content": item.text})
     return dialogue, "\n".join(instructions) or None
+
+
+def tool_body(
+    inputs: tuple[ModelInput, ...], tools: tuple[ToolDefinition, ...], *, responses: bool
+) -> dict:
+    """预算预检和模型发送共用同一份对话与工具编码。"""
+    if responses:
+        dialogue, instructions = responses_dialogue(inputs)
+        body = {"input": dialogue}
+        if instructions:
+            body["instructions"] = instructions
+        if tools:
+            body["tools"] = [{"type": "function", **tool} for tool in tools]
+    else:
+        body = {"messages": chat_dialogue(inputs)}
+        if tools:
+            body["tools"] = [{"type": "function", "function": tool} for tool in tools]
+    return body
 
 
 def read_responses_calls(result: dict) -> tuple[ToolCall, ...]:

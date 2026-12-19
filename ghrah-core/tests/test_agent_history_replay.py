@@ -242,7 +242,12 @@ async def test_poster_history_is_stable_across_fork_archive_and_restart(tmp_path
         assert later[1]["source_turn_id"] == original.turn_id and later[1]["task_id"] == "R17"
         assert later[1]["result_ref"] == "artifact:poster" and later[1]["iteration"] == 0
         assert core.history.iteration(**follow, iteration=0)["inputs"] == requests[-1]
-        assert requests[-1][-1]["text"] == "海报完成"
+        assert requests[-1] == [
+            *m2["inputs"],
+            {"role": "assistant", "text": "完成"},
+            {"role": "user", "text": "结算后再看"},
+            {"role": "user", "text": "海报完成"},
+        ]
         assert core.archives.seal_branch(agent, target.branch_id, "cold", keep_recent=1)
         assert views(core.history, point) == expected
         assert core.messages.claim(run) is None

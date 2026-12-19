@@ -6,14 +6,16 @@ from itertools import groupby
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import BoundTool
 from ghrah.agents.agent_state import Context, ContextEntry
+from ghrah.agents.tool_projection import HistoryTools
+from ghrah.agents.turn_state import ModelInput
 from ghrah.chat.actor import Message
 from ghrah.communication.records import DeliveryClaim
 from ghrah.errors import CoreError
 
 
-def dialogue(context: Context) -> tuple[Message, ...]:
+def dialogue(context: Context, tools: HistoryTools | None = None) -> tuple[ModelInput, ...]:
     """完整问答沿用对话格式，未配齐的工具只作为有来源的历史资料。"""
-    messages = []
+    messages: list[ModelInput] = []
     if context.summary:
         messages.append(Message("user", "此前对话摘要：\n" + context.summary.text))
     for _, items in groupby(context.entries, key=lambda item: item.turn_id):
@@ -21,7 +23,17 @@ def dialogue(context: Context) -> tuple[Message, ...]:
         first, last = group[0], group[-1]
         if first.kind != "message_adopted" or first.message is None:
             raise CoreError("AGENT_STATE_UNAVAILABLE", "上下文缺少已采用的输入")
-        if last.kind in ("reply_adopted", "model_replied") and not last.declarations:
+        answered = last.kind in ("reply_adopted", "model_replied") and not last.declarations
+        completion = tools.completion(last) if tools else None
+        if tools and (answered or completion is not None) and any(e.declarations for e in group):
+            projected = tools.turn(group)
+            if projected is not None:
+                messages.extend(projected)
+                if completion is not None:
+                    messages.append(Message("assistant", completion))
+                continue
+            messages.append(_fragment(group))
+        elif answered:
             assert last.message is not None
             messages.extend(e.message for e in group if e.kind == "message_adopted" and e.message)
             messages.append(last.message)

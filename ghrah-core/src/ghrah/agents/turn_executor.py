@@ -213,7 +213,7 @@ class TurnExecutor:
         previous_text = next(
             (
                 item.visible_text
-                for item in reversed(state.inputs)
+                for item in reversed(state.active_inputs)
                 if isinstance(item, ToolCall) and item.visible_text.strip()
             ),
             "",
@@ -223,12 +223,13 @@ class TurnExecutor:
         elif state.iterations and policy:
             batch = self._ledger.batch(claim, state.iterations)
             if batch and not any(
-                isinstance(x, ToolCall) and x.call_id == batch[0].call.call_id for x in state.inputs
+                isinstance(x, ToolCall) and x.call_id == batch[0].call.call_id
+                for x in state.active_inputs
             ):
                 previous_text = await self._legacy_result(
                     execution, signal, batch[0].call, policy.legacy, previous_text
                 )
-        seen = {item.call_id for item in state.inputs if isinstance(item, ToolCall)}
+        seen = {item.call_id for item in state.active_inputs if isinstance(item, ToolCall)}
         while state.reply is None and not self._messages.require_claim(claim).delivery.pause_mode:
             reply = await next_reply(
                 self._db,
@@ -301,7 +302,7 @@ class TurnExecutor:
     ) -> str:
         claim, state = execution.claim, execution.state
         batch = self._ledger.batch(claim, state.iterations)
-        adopted = {item.call_id for item in state.inputs if isinstance(item, ToolCall)}
+        adopted = {item.call_id for item in state.active_inputs if isinstance(item, ToolCall)}
         if not batch or batch[0].call.call_id in adopted:
             return previous_text
         calls: list[ToolCall] = []
