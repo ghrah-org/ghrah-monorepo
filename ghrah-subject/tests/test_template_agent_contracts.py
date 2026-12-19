@@ -1,5 +1,8 @@
 """用受管句柄对照模板和项目 Agent 创建的公开调用。"""
 
+import asyncio
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -140,3 +143,164 @@ async def test_template_and_agent_resource_contracts(tmp_path: Path, reverse: bo
             client, other, "template_archive", {**ref, "expected_revision": 1}, "REVISION_CONFLICT"
         )
         await _reject(client, scoped, CREATE, {**agent, "request_id": "other"}, "TEMPLATE_ARCHIVED")
+
+
+async def test_managed_recovery_after_rollback_revocation_and_restart(tmp_path: Path) -> None:
+    """受管服务真正关库重启。恢复时撤掉创建权限，只凭原主体查证补登记。"""
+    path = model_edition(tmp_path, 1)
+    source = path.read_text()
+
+    def edition(manifest):
+        path.write_text(manifest)
+        return configure(load_manifest(path), tmp_path / "agents.sock")[0]
+
+    project_db = tmp_path / "subject/project.sqlite3"
+    core_db = tmp_path / "core/core.sqlite3"
+    lookup = "agent_creation_get"
+    target = "/scheme/agent/default"
+
+    def counts():
+        with closing(sqlite3.connect(project_db)) as db, closing(sqlite3.connect(core_db)) as core:
+            return (
+                db.execute("SELECT count(*) FROM agent_creations").fetchone()[0],
+                core.execute("SELECT count(*) FROM agent_creations").fetchone()[0],
+                db.execute("SELECT count(*) FROM project_agents").fetchone()[0],
+            )
+
+    async with _running_provider(edition(source)) as (_, client, subject):
+        with pytest.raises(RemoteError) as denied:
+            await client.open(target, actions=[lookup])
+        assert denied.value.code == "ACCESS_DENIED"
+        reader = await subject.open(target, actions=[lookup])
+        await _reject(
+            subject,
+            reader,
+            lookup,
+            {"request_id": "test", "principal": "forged"},
+            "INVALID_ARGUMENT",
+        )
+        browser = await client.open(BROWSER, actions=["project_create", "template_create", CREATE])
+        project = await client.call(browser, "project_create", {"name": "项目", "request_id": "p"})
+        template = await client.call(
+            browser,
+            "template_create",
+            {"request_id": "t", "config": {"metadata": {"namespace": "test", "name": "writer"}}},
+        )
+        request = dict(
+            project_id=project["project_id"],
+            template_id=template["template_id"],
+            template_revision=1,
+            request_id="client",
+            name="writer",
+        )
+        with closing(sqlite3.connect(project_db)) as db:
+            db.execute("""CREATE TRIGGER interrupt BEFORE UPDATE OF agent_id ON agent_creations
+                BEGIN SELECT RAISE(ABORT,'interrupted'); END""")
+        with pytest.raises(RemoteError) as failed:
+            await client.call(browser, CREATE, request)
+        assert failed.value.code == "CREATION_PENDING"
+        assert failed.value.receipt.effect_evidence == "PROVIDER_REPORTED_EFFECT"
+        assert counts() == (1, 1, 0)
+        with closing(sqlite3.connect(project_db)) as db:
+            key = db.execute("SELECT core_request_id FROM agent_creations").fetchone()[0]
+        assert key != request["request_id"]
+        invocation = await subject.invoke(reader, lookup, {"request_id": key})
+        result = await subject.wait(invocation)
+        await subject.close(invocation)
+        assert result.effect_evidence == "PROVIDER_REPORTED_NO_EFFECT"
+        agent = result.value["agent_id"]
+        assert result.value == dict(
+            request_id=key, state="committed", agent_id=agent, retirement_state="live"
+        )
+
+    with closing(sqlite3.connect(project_db)) as db:
+        db.execute("DROP TRIGGER interrupt")
+    async with _running_provider(edition(source.replace('"agent_creation_get", ', ""))) as (
+        _,
+        client,
+        subject,
+    ):
+        with pytest.raises(RemoteError) as revoked:
+            await subject.open(target, actions=[lookup])
+        assert revoked.value.code == "ACCESS_DENIED"
+        browser = await client.open(BROWSER, actions=[CREATE, "project_archive"])
+        await _reject(client, browser, CREATE, request, "CREATION_PENDING")
+        assert counts() == (1, 1, 0)
+        await client.call(
+            browser, "project_archive", dict(project_id=project["project_id"], expected_revision=0)
+        )
+
+    async with _running_provider(edition(source.replace('"agent_create", ', ""))) as (
+        _,
+        client,
+        subject,
+    ):
+        with pytest.raises(RemoteError):
+            await subject.open(target, actions=["agent_create"])
+        async with asyncio.timeout(12):
+            while counts() != (1, 1, 1):
+                await asyncio.sleep(0.1)
+        browser = await client.open(BROWSER, actions=[CREATE])
+        invocation = await client.invoke(browser, CREATE, request)
+        result = await client.wait(invocation)
+        await client.close(invocation)
+        assert result.effect_evidence == "PROVIDER_REPORTED_NO_EFFECT"
+        assert result.value["agent_id"] == agent and not result.value["archived"]
+        assert counts() == (1, 1, 1)
+
+
+async def test_legacy_core_manual_retry_preserves_id_and_respects_archive(tmp_path: Path) -> None:
+    """旧发行版无查证入口时，只能由用户明确重试，归档后不再创建。"""
+    path = model_edition(tmp_path, 1)
+    path.write_text(
+        path.read_text()
+        .replace("agent_creation_recovery = true\n", "")
+        .replace('"agent_creation_get", ', "")
+    )
+    edition, _ = configure(load_manifest(path), tmp_path / "agents.sock")
+    async with _running_provider(edition) as (_, client, subject):
+        with pytest.raises(RemoteError):
+            await subject.open("/scheme/agent/default", actions=["agent_creation_get"])
+        browser = await client.open(
+            BROWSER, actions=["project_create", "template_create", CREATE, "project_archive"]
+        )
+        pid = (await client.call(browser, "project_create", {"name": "项目", "request_id": "p"}))[
+            "project_id"
+        ]
+        tid = (
+            await client.call(
+                browser,
+                "template_create",
+                {
+                    "request_id": "t",
+                    "config": {"metadata": {"namespace": "demo", "name": "writer"}},
+                },
+            )
+        )["template_id"]
+        request = dict(
+            project_id=pid, template_id=tid, template_revision=1, request_id="retry", name="助手"
+        )
+        with (
+            closing(sqlite3.connect(tmp_path / "subject/project.sqlite3")) as db,
+            closing(sqlite3.connect(tmp_path / "core/core.sqlite3")) as core,
+        ):
+            db.execute("""CREATE TRIGGER interrupt BEFORE UPDATE OF agent_id ON agent_creations
+                BEGIN SELECT RAISE(ABORT,'interrupted'); END""")
+            for key in ("retry", "blocked"):
+                with pytest.raises(RemoteError) as failure:
+                    await client.call(browser, CREATE, {**request, "request_id": key})
+                assert failure.value.code == "CREATION_PENDING"
+            db.execute("DROP TRIGGER interrupt")
+            frozen = dict(db.execute("SELECT request_id,core_request_id FROM agent_creations"))
+            receipts = dict(core.execute("SELECT request_id,agent_id FROM agent_creations"))
+            assert len(receipts) == len(frozen) == 2
+            result = await client.call(browser, CREATE, request)
+            assert result["agent_id"] == receipts[frozen["retry"]]
+            await client.call(browser, "project_archive", dict(project_id=pid, expected_revision=0))
+            await _reject(
+                client, browser, CREATE, {**request, "request_id": "blocked"}, "CREATION_PENDING"
+            )
+            assert db.execute("SELECT agent_id FROM project_agents").fetchall() == [
+                (result["agent_id"],)
+            ]
+            assert dict(core.execute("SELECT request_id,agent_id FROM agent_creations")) == receipts

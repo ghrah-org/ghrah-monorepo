@@ -53,6 +53,7 @@ export function agentCard(item: ProjectAgent, id: string, detailId: string, open
       h("span", { class: "project-agent-card-content" }, [
         h("strong", item.name),
         h("span", { id: `${id}-summary`, class: "project-agent-card-content" }, [
+          h("span", { class: "project-agent-card-description", title: item.agent_id }, "ID " + item.agent_id),
           item.description && h("span", { class: "project-agent-card-description" }, item.description),
           h("span", { class: "project-agent-status" }, [
             h("span", { class: "project-status-chip" }, agentPhaseLabel(item.runtime?.phase)),

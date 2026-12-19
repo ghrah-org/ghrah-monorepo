@@ -35,7 +35,8 @@ from .agent_access import project_scope
 from .agent_deletion import DELETE
 from .agent_manager_contract import manager_browser_grants
 from .agent_runtime.endpoint_options import endpoint_profile
-from .bootstrap.composition import compose_templates
+from .bootstrap.composition import compose_templates, project_agents
+from .bootstrap.lifecycle import recover_creations
 from .bootstrap.provider_host import invoke_template, template_context
 from .bootstrap.validation import (
     browser_templates,
@@ -233,6 +234,11 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
             return await asyncio.to_thread(endpoint_profile, name, subject_config.agentconf_db_path)
 
         with open_database(subject_config.database) as db, ExitStack() as lifetime:
+            agents, reconciler = (
+                project_agents(db, worker.caller, agent_catalog, config)
+                if agent_routes
+                else (None, None)
+            )
             dispatcher = compose_templates(
                 db,
                 worker.caller,
@@ -240,7 +246,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 agentconf=agentconf_catalog,
                 formats=agentconf_formats,
                 abilities=ability_catalog,
-                agent_target=agent_catalog if agent_routes else None,
+                agents=agents,
                 check_write=check_write_result,
             )
             protocol = ProjectProtocol(
@@ -575,7 +581,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                     },
                 },
             )
-            async with asyncio.TaskGroup() as tasks:
+            async with asyncio.TaskGroup() as tasks, recover_creations(tasks, reconciler):
                 recovery = tasks.create_task(protocol.recover())
                 manager = tasks.create_task(manage_hosts(tools)) if manage_hosts else None
                 try:

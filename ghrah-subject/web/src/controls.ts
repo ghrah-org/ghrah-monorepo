@@ -1,4 +1,5 @@
 import { h, onScopeDispose, onUnmounted, ref, shallowRef } from "vue";
+import { creationFailure, forgetRequest, rememberRequest, requestSlot } from "./creation-request.ts";
 import type { Arguments, ManagementApi, Page } from "./api.ts";
 
 const ERRORS: Record<string, string> = {
@@ -14,7 +15,8 @@ const ERRORS: Record<string, string> = {
   TOOL_NAME_CONFLICT: "此 Agent 已使用该工具名。",
   INVALID_TOOL_NAME: "工具名需要 1 至 64 个字母、数字、下划线或连字符。",
   INVALID_TOOL_SELECTION: "工具选择无效，请检查别名或刷新分支配置。",
-  CREATION_PENDING: "创建结果待确认。请保留当前输入，再次提交以继续对账。",
+  AGENT_NAME_CONFLICT: "Agent 名称已被使用。",
+  AGENT_RETIRED: "原 Agent 已进入退役流程。",
   AGENT_CONFIG_CONFLICT: "Agent 配置已变化，已尝试刷新。",
   AGENT_EXECUTION_CONFLICT: "Agent 并发配置已变化，已尝试刷新。",
   AGENT_CONTROL_FAILED: "受管启停失败。请刷新详情查看原因。",
@@ -90,6 +92,7 @@ export function useCommands(api: ManagementApi, refresh: () => Promise<void | bo
   const busy = ref(false);
   const lifetime = new AbortController();
   const requests = new Map<string, string>();
+  const retryCreation = shallowRef<(() => Promise<void>) | null>(null);
   onScopeDispose(() => { lifetime.abort(); });
 
   async function run(
@@ -98,11 +101,15 @@ export function useCommands(api: ManagementApi, refresh: () => Promise<void | bo
     if (busy.value) return;
     busy.value = true;
     error.value = "";
+    const creation = action === "project-agent-create";
     const key = JSON.stringify([action, args]);
+    let slot: string | undefined;
     try {
       let body = args;
       if (once) {
-        const request_id = requests.get(key) ?? crypto.randomUUID();
+        if (creation && typeof window !== "undefined") slot = await requestSlot(key);
+        if (lifetime.signal.aborted) return;
+        const request_id = rememberRequest(slot, requests.get(key));
         requests.set(key, request_id);
         body = { ...args, request_id };
       }
@@ -110,6 +117,10 @@ export function useCommands(api: ManagementApi, refresh: () => Promise<void | bo
       if (lifetime.signal.aborted) return;
       success?.(result);
       requests.delete(key);
+      if (creation) {
+        forgetRequest(slot);
+        retryCreation.value = null;
+      }
       let refreshed = false;
       try {
         refreshed = await refresh() !== false;
@@ -123,6 +134,12 @@ export function useCommands(api: ManagementApi, refresh: () => Promise<void | bo
       }
     } catch (failure) {
       if (lifetime.signal.aborted) return;
+      if (creation) {
+        const result = creationFailure(failure, errorText(failure, "请核对模板和当前权限。"));
+        error.value = result.message;
+        retryCreation.value = result.pending ? () => run(action, args, success, true) : null;
+        return;
+      }
       error.value = errorText(failure, "操作未确认，请刷新后核对结果。");
       if (failure instanceof Error && "code" in failure &&
           (failure.code === "REVISION_CONFLICT" || failure.code === "AGENT_CONFIG_CONFLICT"
@@ -136,7 +153,7 @@ export function useCommands(api: ManagementApi, refresh: () => Promise<void | bo
     }
   }
 
-  return { busy, error, run };
+  return { busy, error, run, retryCreation };
 }
 
 export function submit(

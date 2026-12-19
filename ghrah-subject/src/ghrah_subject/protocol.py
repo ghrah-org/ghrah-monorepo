@@ -32,7 +32,7 @@ from .agent_manager_contract import (
     TURN_ACTIONS,
 )
 from .agent_store import AgentStore
-from .bootstrap.composition import project_agent_facade
+from .bootstrap.composition import project_agents
 from .bootstrap.provider_host import invoke_creation
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import COLLECTION, MEMBER, USAGE, AgentControl, ProjectAgents
@@ -217,7 +217,7 @@ class ProjectProtocol:
         if agent_management:
             caller, target, control = agent_management
             self._creation = dispatcher or Dispatcher(
-                None, project_agents=project_agent_facade(db, caller, target)
+                None, project_agents=project_agents(db, caller, target, {})[0]
             )
             agents = ProjectAgents(
                 self._agents,

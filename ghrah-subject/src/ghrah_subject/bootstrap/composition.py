@@ -19,6 +19,7 @@ from ..routing.dispatch import Dispatcher
 from ..routing.facades.project_agents import ProjectAgentFacade
 from ..routing.facades.templates import TemplateFacade
 from ..service.project_agents.creation import AgentCreation
+from ..service.project_agents.recovery import CreationRecovery
 from ..service.templates.catalog import TemplateCatalog
 from ..service.templates.commands import TemplateCommands
 from ..service.templates.queries import TemplateQueries
@@ -35,13 +36,20 @@ def template_commands(
     )
 
 
-def project_agent_facade(
-    db: sqlite3.Connection, caller: KernelClient, target: str
-) -> ProjectAgentFacade:
-    """创建受理、派发与登记共享一个进程内的在途请求表。"""
-    return ProjectAgentFacade(
-        AgentCreation(SQLiteCreationStore(db), KernelCoreAgents(caller, target))
-    )
+def project_agents(
+    db: sqlite3.Connection, caller: KernelClient, target: str, config: dict
+) -> tuple[ProjectAgentFacade, CreationRecovery | None]:
+    """未声明开关的旧发行版只允许显式同号重试。已启用时拒绝降级探测。"""
+    store = SQLiteCreationStore(db)
+    core = KernelCoreAgents(caller, target)
+    recovery = None
+    if "agent_creation_recovery" in config:
+        enabled = config["agent_creation_recovery"]
+        if type(enabled) is not bool:
+            raise ValueError("agent_creation_recovery 必须是布尔值")
+        recovery = CreationRecovery(store, core if enabled else None)
+    service = AgentCreation(store, core, recovery)
+    return ProjectAgentFacade(service), recovery if config.get("agent_creation_recovery") else None
 
 
 def compose_templates(
@@ -52,7 +60,7 @@ def compose_templates(
     agentconf: str | None,
     formats: list[str] | None,
     abilities: str | None,
-    agent_target: str | None = None,
+    agents: ProjectAgentFacade | None = None,
     check_write: Callable[[dict], None] | None = None,
 ) -> Dispatcher:
     """远程目录一经选定，运行时不切换至本地。"""
@@ -67,5 +75,5 @@ def compose_templates(
         TemplateFacade(
             TemplateQueries(SQLiteTemplateReader(db)), catalog, template_commands(db, check_write)
         ),
-        project_agents=project_agent_facade(db, caller, agent_target) if agent_target else None,
+        project_agents=agents,
     )

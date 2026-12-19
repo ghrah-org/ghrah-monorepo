@@ -182,6 +182,10 @@ def test_project_agent_and_message_contracts_match_components_and_distributions(
         "agent_branch_create",
         "agent_execution_configure",
     }
+    lookup = "agent_creation_get"
+    assert lookup in agent["actions"] and lookup not in project["actions"]
+    minimal = load("examples/core-minimal/distribution.toml")
+    assert all(lookup not in rule["actions"] for rule in minimal["access"])
     old = {"project_" + name for name in shared}
     assert shared <= set(agent["actions"])
     assert old.isdisjoint(agent["actions"])
@@ -198,7 +202,13 @@ def test_project_agent_and_message_contracts_match_components_and_distributions(
                 if rule.get("subject") == "subject" and rule["resource"] == "core-abilities"
             )
         )
-        assert shared | directed <= grants and grants.isdisjoint(old)
+        assert shared | directed | {lookup} <= grants and grants.isdisjoint(old)
+        assert load(path)["settings"]["subject"]["agent_creation_recovery"] is True
+        assert [
+            (rule["subject"], rule["resource"])
+            for rule in load(path)["access"]
+            if lookup in rule["actions"]
+        ] == [("subject", "core-abilities")]
         assert {"message_send", "message_get"}.isdisjoint(grants)
         if "services" in load(path) and isinstance(load(path)["services"], dict):
             binding = load(path)["services"]["core-abilities"]["bindings"]["message"]

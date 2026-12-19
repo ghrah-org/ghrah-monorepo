@@ -40,6 +40,7 @@ TURN_CONTROLS = {
 }
 ACTIONS = (
     "agent_create",
+    "agent_creation_get",
     "agent_get",
     "agent_configure",
     "agent_execution_configure",
@@ -121,6 +122,14 @@ class AgentProvider:
         """严格校验参数和归属，禁止从请求体指定主体。"""
         if not isinstance(arguments, dict):
             raise CoreError("INVALID_ARGUMENT", "Agent 请求参数无效")
+        if action == "agent_creation_get":
+            if action not in permissions:
+                raise CoreError("ACCESS_DENIED", "缺少创建回执查询许可")
+            if arguments.keys() != {"request_id"}:
+                raise CoreError("INVALID_ARGUMENT", "查询仅接受创建编号")
+            return ProviderResult(
+                self._core.agents.creation_receipt(principal, arguments["request_id"]), "NO_EFFECT"
+            )
         if action == "agent_turn_completion":
             if not caller_domain_id or action not in permissions:
                 raise CoreError("ACCESS_DENIED", "缺少轮次完成动作许可或调用域")

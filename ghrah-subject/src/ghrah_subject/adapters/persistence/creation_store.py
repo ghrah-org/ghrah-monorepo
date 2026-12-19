@@ -53,7 +53,10 @@ def _load(row: sqlite3.Row) -> Intent:
     try:
         payload = decode(CorePayload, json.loads(row["payload"]))
         body = decode(CreationInput, json.loads(row["input"]))
-    except ValueError as exc:
+        resource_id(payload.request_id)
+        resource_id(body.project_id)
+        resource_id(body.template_id)
+    except (ValueError, TypeError, RecursionError) as exc:
         raise _pending() from exc
     if (
         payload.request_id != row["core_request_id"]
@@ -130,6 +133,31 @@ class SQLiteCreationStore:
                 ),
             )
             return Accepted(Intent(*key, body, payload), True)
+
+    def pending_keys(self, after: str | None, limit: int) -> tuple[str, ...]:
+        """按唯一内部请求号续读未登记键，避免在远端等待期间保留游标。"""
+        try:
+            rows = self._db.execute(
+                """SELECT core_request_id FROM agent_creations
+                    WHERE agent_id IS NULL AND core_request_id > ?
+                    ORDER BY core_request_id LIMIT ?""",
+                (after or "", limit),
+            )
+            return tuple(row[0] for row in rows)
+        except sqlite3.Error as exc:
+            raise SubjectError("STORAGE_UNAVAILABLE", "创建队列暂不可读") from exc
+
+    def load_pending(self, key: str) -> Intent | None:
+        """按键单独解码，略过已由前台完成的意图。"""
+        try:
+            row = self._db.execute(
+                """SELECT principal,request_id,input,core_request_id,payload
+                    FROM agent_creations WHERE core_request_id=? AND agent_id IS NULL""",
+                (key,),
+            ).fetchone()
+        except sqlite3.Error as exc:
+            raise SubjectError("STORAGE_UNAVAILABLE", "创建意图暂不可读") from exc
+        return _load(row) if row else None
 
     def _check(self, intent: Intent, *, dispatch: bool) -> str | None:
         body = intent.identity

@@ -121,7 +121,13 @@ async def invoke(
             if result.error is not None or result.delivery_status != "DELIVERED":
                 code = result.error.code if result.error else result.delivery_status
                 message = (
-                    result.error.message if result.error and code == "TOOL_NAME_CONFLICT" else None
+                    result.error.message
+                    if result.error
+                    and (
+                        code == "TOOL_NAME_CONFLICT"
+                        or (action == "project_agent_create" and code == "CREATION_PENDING")
+                    )
+                    else None
                 )
                 raise ForwardError(code, result.effect_evidence, message)
             return result.value

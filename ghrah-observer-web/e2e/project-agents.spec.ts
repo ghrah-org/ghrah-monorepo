@@ -106,9 +106,9 @@ test("按指定模板修订创建 Project Agent，受管启停保持 Workspace �
     const submit = page.getByRole("button", { name: "创建 Agent", exact: true });
     await submit.click();
     const original = await lost.promise;
-    await expect(page.getByText(/操作未确认/)).toBeVisible();
+    await expect(page.getByText(/创建结果待确认/)).toBeVisible();
     const replay = page.waitForResponse(createUrl);
-    await submit.click();
+    await page.getByRole("button", { name: "按原请求重试" }).click();
     const reply = await replay;
     expect(reply.request().postDataJSON().request_id).toBe(original.request_id);
     expect(await reply.json()).toMatchObject({ agent_id: original.agent_id, project_id, template_revision: 1 });
@@ -463,6 +463,72 @@ test("Observer 缺少完整授权时，AgentManager 隐藏 ActionChain 并保留
     await expect(sessions.getByText("ActionChain", { exact: true })).toHaveCount(0);
     await expect(sessions.getByRole("button", { name: "新建上下文" })).toHaveCount(0);
     await expect(sessions.getByRole("button", { name: "压缩上下文" })).toHaveCount(0);
+  } finally {
+    if (runtime) await runtime.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("登记中断后关闭页面，后台只读补登，重开后按原身份读取", async ({ page, context, request }) => {
+  const directory = await mkdtemp(join(tmpdir(), "ghrah-creation-recovery-"));
+  let runtime: Awaited<ReturnType<typeof start>> | undefined;
+  try {
+    const manifest = await writeAgentconfManifest(directory, join(directory, "agentconf.db"));
+    runtime = await start(manifest, join(directory, "control.sock"));
+    const url = runtime.url;
+    async function post(path: string, data: object) {
+      const response = await request.post(url + "/api/subject/" + path, { data });
+      expect(response.ok(), await response.text()).toBe(true);
+      return response.json();
+    }
+    const { project_id } = await post("project/project-create", { name: "恢复项目", request_id: "p" });
+    const { template_id } = await post("agent-templates/create", {
+      request_id: "t", config: { metadata: { namespace: "test", name: "recover" } },
+    });
+    async function openManager(view: typeof page) {
+      await view.goto(url);
+      await view.getByRole("button", { name: "恢复项目", exact: true }).click();
+      await view.getByRole("button", { name: "Agent 管理", exact: true }).click();
+    }
+    await openManager(page);
+    await page.getByRole("button", { name: "新建 Agent" }).click();
+    await page.getByLabel("Agent 模板").selectOption(template_id);
+    await page.getByLabel("Agent 名称").fill("恢复实例");
+    const subject = new DatabaseSync(join(directory, "subject", "project.sqlite3"));
+    const core = new DatabaseSync(join(directory, "core", "core.sqlite3"), { readOnly: true });
+    try {
+      subject.exec("CREATE TRIGGER interrupt BEFORE UPDATE OF agent_id ON agent_creations " +
+        "BEGIN SELECT RAISE(ABORT, 'interrupt'); END");
+      const response = page.waitForResponse("**/api/subject/project/project-agent-create");
+      await page.getByRole("button", { name: "创建 Agent", exact: true }).click();
+      expect(await (await response).json()).toMatchObject({
+        error: "CREATION_PENDING", effect: "PROVIDER_REPORTED_EFFECT",
+      });
+      await expect(page.getByText(/创建结果待确认.*登记结果待确认/)).toBeVisible();
+      const receipts = core.prepare("SELECT request_id,agent_id FROM agent_creations").all();
+      expect(receipts).toHaveLength(1);
+      const agent = String(receipts[0]!.agent_id);
+      const read = () => subject.prepare("SELECT core_request_id,agent_id FROM agent_creations").all();
+      expect(read()).toEqual([{ core_request_id: receipts[0]!.request_id, agent_id: null }]);
+      await page.close();
+      subject.exec("DROP TRIGGER interrupt");
+      await expect.poll(read, { timeout: 12_000 }).toEqual([
+        { core_request_id: receipts[0]!.request_id, agent_id: agent },
+      ]);
+      const reopened = await context.newPage();
+      await openManager(reopened);
+      const card = reopened.getByRole("button", { name: "恢复实例", exact: true });
+      await expect(card).toContainText(agent);
+      const details = reopened.waitForResponse("**/api/subject/project/project-agent-get");
+      await card.click();
+      expect(await (await details).json()).toMatchObject({
+        agent_id: agent, project_id, template_id, template_revision: 1, core: { instance_id: null },
+      });
+      expect(core.prepare("SELECT request_id,agent_id FROM agent_creations").all()).toEqual(receipts);
+    } finally {
+      subject.close();
+      core.close();
+    }
   } finally {
     if (runtime) await runtime.stop();
     await rm(directory, { recursive: true, force: true });

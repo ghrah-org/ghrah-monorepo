@@ -6,12 +6,16 @@ from ...entity.common import CallContext, SubjectError
 from ...entity.creation import CreationError, Effect, Intent
 from ...entity.project_agents import ProjectAgentCreateInputDTO, ProjectAgentCreateOutputDTO
 from .ports import CoreAgents, CreationStore
+from .recovery import CreationRecovery
 
 
 class AgentCreation:
-    def __init__(self, store: CreationStore, core: CoreAgents) -> None:
+    def __init__(
+        self, store: CreationStore, core: CoreAgents, recovery: CreationRecovery | None = None
+    ) -> None:
         self._store = store
         self._core = core
+        self._recovery = recovery
         self._pending: dict[str, asyncio.Future[ProjectAgentCreateOutputDTO]] = {}
 
     async def create(
@@ -28,6 +32,8 @@ class AgentCreation:
             result = await asyncio.shield(current)
             return ProjectAgentCreateOutputDTO(result.value, False)
         future = self._pending[key] = asyncio.get_running_loop().create_future()
+        if self._recovery:
+            self._recovery.begin(key)
         try:
             result = await self._dispatch(ctx, accepted.intent, accepted.created)
             future.set_result(result)
@@ -41,6 +47,8 @@ class AgentCreation:
             raise
         finally:
             del self._pending[key]
+            if self._recovery:
+                self._recovery.end(key)
 
     async def _dispatch(
         self, ctx: CallContext, intent: Intent, created: bool
@@ -51,6 +59,16 @@ class AgentCreation:
             self._store.check_dispatch(intent)
 
         try:
+            if not created and self._recovery:
+                try:
+                    confirmed = await self._recovery.confirm(intent)
+                except CreationError:
+                    raise
+                except SubjectError as exc:
+                    raise CreationError("CREATION_PENDING", str(exc), "NO_EFFECT") from exc
+                if confirmed is not None:
+                    return confirmed
+            # 仅用户明确重试且查无记录，或旧发行版没有查证动作时继续原号创建。
             check()
             receipt = await self._core.create(ctx, intent, check)
             effect = receipt.effect

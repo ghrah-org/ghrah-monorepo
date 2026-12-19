@@ -46,7 +46,7 @@ actions = ["publish"]
 [providers.core-abilities.schemes.agent]
 contract = "ghrah.core.agent/v1"
 actions = [
-    "agent_create", "agent_get", "agent_configure", "agent_execution_configure",
+    "agent_create", "agent_creation_get", "agent_get", "agent_configure", "agent_execution_configure",
     "agent_history_events", "agent_history_state", "agent_history_turn", "agent_history_iteration",
     "agent_branch_create", "agent_branch_configuration", "agent_branch_configure",
     "agent_start", "agent_stop", "agent_retire",

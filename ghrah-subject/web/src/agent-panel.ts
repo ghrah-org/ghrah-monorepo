@@ -179,6 +179,9 @@ export const AgentPanel = defineComponent({
         }, load.signal);
         if (load.signal.aborted) return;
         const next = value as Detail;
+        if (next.agent_id !== selected.value || next.project_id !== props.projectId) {
+          throw new TypeError("详情与选中身份不符");
+        }
         const previous = live.value;
         live.value = next;
         if (next.deletion_state === "deleted") {
@@ -447,6 +450,15 @@ export const AgentPanel = defineComponent({
         }, creating.value ? "关闭创建表单" : "新建 Agent"),
       ]),
       notice(command.error.value),
+      command.retryCreation.value && h("div", { class: "agent-builder-actions" }, [
+        h("button", {
+          type: "button", disabled: command.busy.value,
+          onClick: () => command.retryCreation.value?.(),
+        }, "按原请求重试"),
+        h("button", {
+          type: "button", disabled: command.busy.value, onClick: () => list.read(),
+        }, "核对项目目录"),
+      ]),
       creating.value && h(AgentCreation, {
         host: props.host, busy: command.busy.value,
         create: (input) => {

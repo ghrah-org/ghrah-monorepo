@@ -48,3 +48,12 @@ class CoreReceipt:
     request_id: str
     agent_id: str
     effect: Effect
+
+
+@dataclass(frozen=True, slots=True)
+class CommittedCreation:
+    """只读查证不携带本次创建的写入证据。"""
+
+    request_id: str
+    agent_id: str
+    retirement_state: Literal["live", "retiring", "retired"]
