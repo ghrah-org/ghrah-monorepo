@@ -14,7 +14,9 @@ from pathlib import Path
 import pytest
 
 from ghrah_kernel.endpoint import AsyncEndpoint, NonblockingEndpoint
+from ghrah_kernel.payloads import decode_payload, encode_payload
 from ghrah_kernel.protocol import decode_envelope, encode_envelope
+from ghrah_kernel.snapshot_contract import SNAPSHOT_PAGES, page
 from ghrah_kernel.wire import MessageConnection
 
 PRODUCT = Path(__file__).resolve().parents[2]
@@ -32,6 +34,21 @@ def fields(data):
     if message["opaque_payload"] is not None:
         message["opaque_payload"] = message["opaque_payload"].hex()
     return message
+
+
+def test_snapshot_vectors_match_the_negotiated_builtin_contract():
+    def message(name):
+        return decode_envelope(bytes.fromhex(VECTORS[name]["frame"])[4:])
+
+    assert message("snapshot hello").meta[SNAPSHOT_PAGES] is True
+    request = message("snapshot invoke")
+    assert request.meta["op"] == "invoke" and request.meta["action"] == "snapshot"
+    arguments = decode_payload(request.opaque_payload)
+    assert arguments["offset"] == 0
+    facts = encode_payload({"domains": [], "policy_requests": [], "revision": 7})
+    reply = message("snapshot wait")
+    assert reply.meta["delivery_status"] == "DELIVERED"
+    assert decode_payload(reply.opaque_payload) == page(arguments["view"], facts, 0, len(facts))
 
 
 @pytest.mark.parametrize("name", VECTORS)

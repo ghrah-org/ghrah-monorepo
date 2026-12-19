@@ -7,6 +7,7 @@
 import asyncio
 import os
 import secrets
+from collections import Counter
 from contextlib import ExitStack, suppress
 from multiprocessing import Pipe
 from multiprocessing.connection import Connection
@@ -174,14 +175,25 @@ class Processes:
         )
         await domain.peer.aclose()
 
+    def _inflight_domains(self):
+        kernel = self.kernel
+        return (
+            kernel.schemes[kernel.references.nodes[item.source].basis[0]].domain_id
+            for item in kernel.invocations.values()
+            if not item.task.done()
+        )
+
+    def statuses(self) -> list[dict]:
+        """按域汇总一次在途调用，整张服务图共用同一时点的计数。"""
+        inflight = Counter(self._inflight_domains())
+        return [
+            {**domain.snapshot(), "inflight": inflight[domain.domain_id]}
+            for domain in self.domains.values()
+        ]
+
     def status(self, reference):
         domain = self.get(reference)
-        inflight = sum(
-            not item.task.done()
-            and self.kernel.schemes[self.kernel.references.nodes[item.source].basis[0]].domain_id
-            == domain.domain_id
-            for item in self.kernel.invocations.values()
-        )
+        inflight = sum(target == domain.domain_id for target in self._inflight_domains())
         return {**domain.snapshot(), "inflight": inflight}
 
     async def wait(self, reference, timeout_ms=200):

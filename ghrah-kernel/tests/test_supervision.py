@@ -13,8 +13,10 @@ from test_service_chain import assert_clean
 
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.kernel_client import KernelClient
+from ghrah_kernel.payloads import encode_payload
 from ghrah_kernel.protocol import ErrorRecord
 from ghrah_kernel.supervisor import ServiceSpec
+from ghrah_kernel.wire import MAX_MESSAGE_BYTES
 
 
 def services(**changes):
@@ -327,9 +329,31 @@ def test_pending_old_timeout_is_acknowledged_stale_without_killing_replacement()
     asyncio.run(scenario())
 
 
+async def test_snapshot_counts_inflight_by_target_domain():
+    async with open_supervised_chain(monitor=False) as host:
+        handle = await host.observer.open("/scheme/ability/main")
+        invocation = await host.observer.invoke(handle, "delay", {"gate": "inflight"})
+        await until(lambda: active(host, "inflight"))
+        try:
+            domains = (await host.control.process_snapshot())["domains"]
+            counts = {domain["service_key"]: domain["inflight"] for domain in domains}
+            assert counts == {"tools": 1, "worker": 0, "names": 0}
+            for domain in domains:
+                assert await host.control.status(domain["domain_id"]) == domain
+        finally:
+            await release(host, "inflight")
+            await host.observer.wait(invocation)
+            await host.observer.close(invocation)
+            await host.observer.close(handle)
+    assert_supervised_clean(host)
+
+
 def test_notification_gap_rebuilds_all_pending_policy_facts_after_observation_close():
     async def scenario():
         async with open_supervised_chain(monitor=False) as host:
+            # 历史域与超时待办合计超过一帧，确认缺口后须从完整视图裁定。
+            retired = await host.control.spawn("retired", "ability", spawn_key="x" * 56_000)
+            await host.control.kill(retired["domain_id"])
             client = host.observer
             handle = await client.open("/scheme/ability/main")
             for _ in range(33):
@@ -339,7 +363,9 @@ def test_notification_gap_rebuilds_all_pending_policy_facts_after_observation_cl
                 result = await client.wait(invocation)
                 assert result.policy_action_required
                 await client.close(invocation)
-            assert len((await host.control.process_snapshot())["policy_requests"]) == 33
+            facts = await host.control.process_snapshot()
+            assert len(encode_payload(facts)) > MAX_MESSAGE_BYTES
+            assert len(facts["policy_requests"]) == 33
             assert (await host.control.wait_supervision())["type"] == "FACTS_GAP"
             await host.supervisor.reconcile()
             assert not (await host.control.process_snapshot())["policy_requests"]

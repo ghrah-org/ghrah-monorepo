@@ -3,11 +3,16 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import asyncio
+import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from ghrah_kernel.client import RemoteError
+from ghrah_kernel.payloads import encode_payload
 from ghrah_kernel.protocol import ErrorRecord
+from ghrah_kernel.wire import MAX_MESSAGE_BYTES
+from ghrah_service_manager.manifest import Service
 from ghrah_service_manager.services import ServiceManager
 
 
@@ -59,3 +64,49 @@ def test_watch_still_fails_on_other_control_faults():
         assert caught.value.code == "CALL_FAILED"
 
     asyncio.run(scenario())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="机制夹具使用 POSIX 文件描述符")
+async def test_watch_survives_history_larger_than_a_frame(monkeypatch):
+    """常驻域跨越多轮真实启停，最后的意外退出仍须由监督发现。"""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "ghrah-kernel/tests"))
+    from _mechanism.bootstrap import open_service_chain
+    from _mechanism.contracts import SERVICE_SCHEMES, mechanism_catalog
+
+    service = Service(
+        mechanism_catalog().select("ability", "ability"), (), SERVICE_SCHEMES["ability"], ()
+    )
+    # 用较长服务名减少实际派生次数。保留足够空间给关机摘要中的前 32 个域。
+    rotating = "worker-" + "x" * 1100
+    async with open_service_chain(assemble=False) as host:
+        client = host.control
+        manager = ServiceManager(client, {"stable": service, rotating: service})
+        await manager.boot(("stable",), agent_subject=None)
+        stable = manager._running["stable"].domain_id
+        watch = asyncio.create_task(manager.watch())
+        try:
+            for _ in range(50):
+                assert (await manager.start(rotating))["phase"] == "ready"
+                assert (await manager.stop(rotating))["phase"] == "stopped"
+            snapshot = await client.process_snapshot()
+            assert len(encode_payload(snapshot)) > MAX_MESSAGE_BYTES
+            assert [d["domain_id"] for d in snapshot["domains"] if not d["reaped"]] == [stable]
+            assert sum(d["reaped"] for d in snapshot["domains"]) == 50
+            await client.kill(stable)
+            async with asyncio.timeout(5):
+                while "stable" in manager._running:
+                    assert not watch.done()
+                    await asyncio.sleep(0.01)
+            assert "stable" in manager.failed
+            await manager.start("stable")
+            await manager.start(rotating)
+            assert await manager.shutdown() == [rotating, "stable"]
+            await asyncio.wait_for(watch, 2)
+        finally:
+            watch.cancel()
+            await asyncio.gather(watch, return_exceptions=True)
+    assert host.process.returncode == 0
+    assert host.control.shutdown_report["clean"]
+    assert host.control.shutdown_report["domain_count"] == 53
+    assert not host.final_report["errors"]
+    assert not host.final_report["unhandled_policy"]

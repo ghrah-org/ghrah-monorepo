@@ -120,7 +120,7 @@ class Shutdown:
                 unfinished.append({"task": "invocation", "error": "worker 未结束"})
         facts = [kernel.calls.facts(x)[0] for x in calls]
         for session in kernel.sessions.values():
-            session.active = False
+            session.deactivate()
             for reference in list(session.handles):
                 if reference in session.handles:
                     await kernel._close(session, reference)
@@ -156,6 +156,7 @@ class Shutdown:
             "io_waiters",
             "event_waiters",
             "supervision_waiters",
+            "snapshot_views",
             "pending_subscriptions",
         )
         logical = all(stats[key] == 0 for key in resource_keys)

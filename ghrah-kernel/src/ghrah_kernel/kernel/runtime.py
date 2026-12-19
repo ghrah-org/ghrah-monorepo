@@ -14,6 +14,7 @@ from ..endpoint import AsyncEndpoint, Endpoint, EndpointFactory
 from ..launch import LaunchCatalog
 from ..protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, encode_envelope
 from ..rpc_payload import MAX_SEQUENCE, REQUESTS, RESULTS, RPC_PAYLOAD
+from ..snapshot_contract import SNAPSHOT_PAGES
 from ..wire import MAX_MESSAGE_BYTES, MessageTooLarge, message_wire
 from .calls import Calls, encode_wait
 from .events import Events
@@ -152,24 +153,12 @@ class Kernel:
                 if message.meta.get("op") == "hello" and session is None:
                     if self.shutdown.active or self._closing:
                         await endpoint.send(
-                            encode_envelope(
-                                Envelope(
-                                    "response",
-                                    message.req_id,
-                                    error=ErrorRecord("SHUTTING_DOWN", "内核已关闭接纳"),
-                                )
-                            )
+                            encode_envelope(message.failure("SHUTTING_DOWN", "内核已关闭接纳"))
                         )
                         continue
                     if message.meta.get("credential") != credential:
                         await endpoint.send(
-                            encode_envelope(
-                                Envelope(
-                                    "response",
-                                    message.req_id,
-                                    error=ErrorRecord("ACCESS_DENIED", "会话凭证不匹配"),
-                                )
-                            )
+                            encode_envelope(message.failure("ACCESS_DENIED", "会话凭证不匹配"))
                         )
                         continue
                     if message.meta.get("requires_ns_root", True) and (
@@ -203,6 +192,7 @@ class Kernel:
                             payload_offer=message.meta.get(RPC_PAYLOAD, ...),
                             results=message.meta.get(RESULTS),
                             requests_enabled=message.meta.get(REQUESTS),
+                            snapshot_pages=message.meta.get(SNAPSHOT_PAGES),
                             frame_limit=endpoint.max_bytes,
                         )
                     except KernelFault as exc:
@@ -227,7 +217,7 @@ class Kernel:
             if role == "bootstrap":
                 self.stop.set()
             if session is not None:
-                session.active = False
+                session.deactivate()
             for task in requests:
                 task.cancel()
             await asyncio.gather(*requests, return_exceptions=True)
@@ -253,6 +243,7 @@ class Kernel:
         payload_offer=...,
         results=False,
         requests_enabled=False,
+        snapshot_pages=False,
         frame_limit=MAX_MESSAGE_BYTES,
     ) -> Session:
         CallerBinding(principal, resolution_scope, diagnostics)
@@ -299,6 +290,8 @@ class Kernel:
                     session, self.proc_id, self.schemes[self.proc_id].actions
                 )
                 session.hello["supervision_events"] = self.new_id("supervision_events")
+                if snapshot_pages is True:
+                    session.hello[SNAPSHOT_PAGES] = True
         except KernelFault:
             for handle in session.handles.values():
                 self.objects.pop(handle.object_id, None)
@@ -427,7 +420,9 @@ class Kernel:
 
     async def _dispatch(self, session, request):
         meta, op = request.meta, request.meta.get("op")
-        if RPC_PAYLOAD in session.hello and request.req_id > MAX_SEQUENCE:
+        if request.req_id > MAX_SEQUENCE and (
+            RPC_PAYLOAD in session.hello or SNAPSHOT_PAGES in session.hello
+        ):
             raise KernelFault("INVALID_ARGUMENT", "已协商的正文预算仅支持 uint64 请求编号")
         if op == "hello":
             return session.hello, None
@@ -564,6 +559,7 @@ class Kernel:
                 x.supervision.qsize() for x in self.sessions.values() if x.active
             ),
             "policy_requests": len(self.policy_requests),
+            "snapshot_views": sum(len(x.snapshot_views) for x in self.sessions.values()),
         }
 
     async def aclose(self):

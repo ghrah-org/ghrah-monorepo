@@ -10,6 +10,7 @@ import os
 from ..abi import ABI_ENTRIES
 from ..mapping_contract import MAX_MAPPING_BYTES
 from ..payloads import decode_payload, encode_payload
+from .snapshots import snapshot
 from .tables import KernelFault
 
 
@@ -49,13 +50,7 @@ async def invoke_builtin(kernel, session, scheme, action, payload, source):
         elif action == "status":
             result = kernel.processes.status(arguments["domain"])
         elif action == "snapshot":
-            result = {
-                "domains": [kernel.processes.status(x) for x in kernel.processes.domains],
-                "policy_requests": [
-                    x for x in kernel.policy_requests.values() if x["status"] == "pending"
-                ],
-                "revision": kernel.fact_revision,
-            }
+            result = snapshot(kernel, session, arguments)
         elif action == "wait":
             result = await kernel.processes.wait(
                 arguments["domain"], arguments.get("timeout_ms", 200)

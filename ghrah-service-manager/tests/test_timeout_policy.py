@@ -118,10 +118,17 @@ async def test_timeout_backlog_releases_quota_for_another_session(managed):
 async def test_shutdown_settles_pending_after_last_service_stops(managed):
     """即使监督任务已经取消、最后一个域已回收，停机仍确认遗留待办。"""
     host, manager, decisions = managed
+    await _retire_history(host.control)
     instance = manager._running["tools"]
     ref = await _expire(host.control, instance.handles["ability"])
     await manager.stop("tools")
     decisions[ref] = (instance.domain_id, "stale")
+
+
+async def _retire_history(client):
+    """在原域和超时待办之间插入跨页的历史，保留关机摘要所需空间。"""
+    record = await client.spawn("retired", "ability", spawn_key="x" * 52_000)
+    assert (await client.kill(record["domain_id"]))["reaped"]
 
 
 async def test_boot_timeout_does_not_wait_for_graph_lock_or_change_call_result(managed):
@@ -159,6 +166,7 @@ async def test_watch_settles_retired_domain_even_when_notification_is_lost(
     host, manager, decisions = managed
     admin = host.control
     original = manager._running["tools"]
+    await _retire_history(admin)
     ref = await _expire(admin, original.handles["ability"])
     await manager.stop("tools")
     if restart:

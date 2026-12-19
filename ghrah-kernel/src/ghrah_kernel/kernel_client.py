@@ -17,6 +17,7 @@ from .client import RemoteError, RpcClient
 from .mapping import MAX_MAPPING_BYTES, ReadOnlyMapping, receive_mapping
 from .mapping_contract import MAPPING_VERSION, SHARED_MAPPING, offer
 from .payloads import decode_payload, encode_payload
+from .process_snapshot import read_snapshot
 from .protocol import ErrorRecord
 from .rpc_payload import (
     REFERENCE,
@@ -31,6 +32,7 @@ from .rpc_payload import (
 )
 from .rpc_requests import mapped_limits, submit
 from .rpc_results import ResultReader
+from .snapshot_contract import SNAPSHOT_PAGES
 
 
 @dataclass(frozen=True)
@@ -141,8 +143,11 @@ class KernelClient:
         accept_channels: bool = False,
         accept_shared_mapping: bool = False,
         rpc_payload_directions: tuple[str, ...] = (),
+        accept_snapshot_pages: bool = True,
     ) -> dict:
         extension = {SHARED_MAPPING: offer("reader")} if accept_shared_mapping else {}
+        if accept_snapshot_pages:
+            extension[SNAPSHOT_PAGES] = True
         if accept_shared_mapping and "result" in rpc_payload_directions:
             extension[RESULTS] = True
         if accept_shared_mapping and "request" in rpc_payload_directions:
@@ -516,14 +521,8 @@ class KernelClient:
         return await self.call(self.session["proc_handle"], "status", {"domain": domain})
 
     async def process_snapshot(self) -> dict:
-        """读取进程域快照；内核被慢速启动阻塞时重试一次等待超时。"""
-        for attempt in range(2):
-            try:
-                return await self.call(self.session["proc_handle"], "snapshot", {})
-            except RemoteError as exc:
-                if exc.code != "WAIT_TIMEOUT" or attempt == 1:
-                    raise
-        raise RuntimeError("快照重试流程不可达")
+        """读取同一时点的全部进程域、待裁定请求和修订。"""
+        return await read_snapshot(self)
 
     async def wait_domain(self, domain, *, timeout_ms=200) -> dict:
         return await self.call(

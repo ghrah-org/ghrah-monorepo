@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from ..windows_process import WindowsProcess
     from .rpc_requests import Upload
     from .rpc_results import Frozen
+    from .snapshots import FrozenSnapshot
 
 
 class KernelFault(Exception):  # noqa: N818
@@ -123,6 +124,14 @@ class Session:
     resolution_scope: str | None = None
     invocation_records: int = 0
     frame_limit: int = MAX_MESSAGE_BYTES
+    snapshot_views: dict[str, FrozenSnapshot] = field(default_factory=dict)
+
+    def deactivate(self) -> None:
+        """断开与系统停机都立即释放本会话的监督视图及到期定时器。"""
+        self.active = False
+        for view in self.snapshot_views.values():
+            view.expiry.cancel()
+        self.snapshot_views.clear()
 
 
 @dataclass
