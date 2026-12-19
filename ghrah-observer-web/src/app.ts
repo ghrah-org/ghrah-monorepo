@@ -21,21 +21,21 @@ const Page = defineComponent({
     }
     function connect() {
       if (source) return;
-      report("connecting");
       const next = new EventSource(url);
       source = next;
       next.onmessage = (event) => {
         if (source !== next) return;
         const directory = decodeDirectory(event.data);
         if (directory.status !== "ready") return report("invalid");
-        report("connected");
         views.update(directory.nodes);
         roots.value = directory.nodes.filter((node) => !node.parent && node.slot === "main");
+        report("connected");
       };
       next.onerror = () => { if (source === next) report("reconnecting"); };
+      report("connecting");
     }
     connect();
-    onUnmounted(() => source?.close());
+    onUnmounted(() => { source?.close(); source = undefined; });
     return () => h("main", roots.value.map((node) => views.render(node)));
   },
 });
