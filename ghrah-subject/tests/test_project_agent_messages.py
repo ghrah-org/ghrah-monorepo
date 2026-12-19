@@ -3,7 +3,7 @@
 from contextlib import closing
 
 import pytest
-from creation_fixture import CreationFixture
+from creation_fixture import CreationFixture, creation_dispatcher
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.agents.management import AgentManagement
@@ -72,6 +72,7 @@ async def test_project_agent_message_uses_live_source_and_exact_recipient_branch
         protocol = ProjectProtocol(
             db,
             data_dir=tmp_path,
+            dispatcher=creation_dispatcher(db, caller, "/scheme/agent/default"),
             agent_management=(
                 caller,
                 "/scheme/agent/default",

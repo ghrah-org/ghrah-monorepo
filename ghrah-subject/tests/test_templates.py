@@ -8,6 +8,7 @@ import pytest
 from agentconf import AgentsConfig
 from ghrah_subject.adapters.persistence import template_reader
 from ghrah_subject.bootstrap.composition import compose_templates
+from ghrah_subject.bootstrap.provider_host import invoke_template
 from ghrah_subject.entity.common import CallContext
 from ghrah_subject.storage import APPLICATION_ID, SCHEMA_VERSION, SubjectError, open_database
 from ghrah_subject.validation import PAGE_BYTES, PAGE_SIZE
@@ -452,15 +453,19 @@ async def test_template_protocol_queries_members_of_latest_or_specified_revision
             db, None, database=None, agentconf=None, formats=None, abilities=None
         )
         ctx = CallContext("observer", "agent-templates", None, None)
-        assert await conn.invoke(
-            ctx, "template_members", {"template_id": template_id, "revision": 1}
-        ) == {
+        assert (
+            await invoke_template(
+                conn, ctx, "template_members", {"template_id": template_id, "revision": 1}
+            )
+        ).value == {
             "template_id": template_id,
             "revision": 1,
             "is_latest": False,
             "available_members": [MEMBER],
         }
-        assert await conn.invoke(ctx, "template_members", {"template_id": template_id}) == {
+        assert (
+            await invoke_template(conn, ctx, "template_members", {"template_id": template_id})
+        ).value == {
             "template_id": template_id,
             "revision": 2,
             "is_latest": True,
@@ -491,11 +496,13 @@ async def test_agentconf_port_only_returns_llm_endpoint_names(tmp_path):
             db, None, database=path, agentconf=None, formats=None, abilities=None
         )
         ctx = CallContext("observer", "agent-templates", None, None)
-        assert await conn.invoke(ctx, "template_endpoints", {}) == {
+        assert (await invoke_template(conn, ctx, "template_endpoints", {})).value == {
             "items": [alias, "default"],
             "next_cursor": None,
         }
-        assert await conn.invoke(ctx, "template_endpoints", {"cursor": alias}) == {
+        assert (
+            await invoke_template(conn, ctx, "template_endpoints", {"cursor": alias})
+        ).value == {
             "items": ["default"],
             "next_cursor": None,
         }
@@ -507,7 +514,7 @@ async def test_agentconf_port_only_returns_llm_endpoint_names(tmp_path):
             formats=["openai.chat_completions"],
             abilities=None,
         )
-        assert await filtered.invoke(ctx, "template_endpoints", {}) == {
+        assert (await invoke_template(filtered, ctx, "template_endpoints", {})).value == {
             "items": [alias],
             "next_cursor": None,
         }

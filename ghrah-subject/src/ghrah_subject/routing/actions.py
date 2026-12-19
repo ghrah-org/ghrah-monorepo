@@ -1,5 +1,6 @@
 """迁入显式分派的动作身份。"""
 
+from collections.abc import Callable
 from enum import StrEnum, unique
 
 
@@ -15,3 +16,13 @@ class Action(StrEnum):
     ARCHIVE = "template_archive"
     ENDPOINTS = "template_endpoints"
     MEMBER_OPTIONS = "template_member_options"
+
+
+def implements[F: Callable](action: Action) -> Callable[[F], F]:
+    """标记门面所属动作以独立核对显式路由，不注册或发现处理器。"""
+
+    def mark(method: F) -> F:
+        setattr(method, "__subject_action__", action)
+        return method
+
+    return mark

@@ -227,8 +227,12 @@ def test_template_member_options_contract_routes_and_grants_stay_aligned():
     import tomllib
 
     from ghrah_subject import room_chat
-    from ghrah_subject.__main__ import LARGE_WRITES, TEMPLATE_PAYLOADS, TEMPLATE_WRITES
     from ghrah_subject.__main__ import SCHEMES as SUBJECT_SCHEMES
+    from ghrah_subject.bootstrap.declarations import (
+        LARGE_WRITES,
+        TEMPLATE_PAYLOADS,
+        TEMPLATE_WRITES,
+    )
     from ghrah_subject.routing.actions import Action
     from ghrah_subject.template_protocol import ACTIONS as TEMPLATE_ACTIONS
     from ghrah_subject.template_protocol import template_route_path

@@ -22,6 +22,7 @@ from .agent_deletion import DELETE, AgentDeletions
 from .agent_manager import AgentManager
 from .agent_manager_contract import BRANCH_CREATE, MANAGER_ACTIONS
 from .agent_store import AgentStore
+from .legacy_handlers import unique_handlers
 from .rooms import Rooms
 from .storage import SubjectError
 from .validation import PAGE_SIZE, page, page_args, resource_id
@@ -127,17 +128,22 @@ class ProjectAgents:
 
     def handlers(self) -> dict:
         """返回 Project Scheme 的固定动作表。"""
-        return {
-            "project_agent_list": self.list,
-            "project_agent_get": self.get,
-            "project_agent_update": self._store.update,
-            "project_agent_archive": self._store.archive,
-            "project_agent_configure": self.configure,
-            "project_agent_start": self.start,
-            "project_agent_stop": self.stop,
-            USAGE: self.usage,
-            **self._manager.handlers(),
-        }
+        return unique_handlers(
+            (
+                "ProjectAgents",
+                (
+                    ("project_agent_list", self.list),
+                    ("project_agent_get", self.get),
+                    ("project_agent_update", self._store.update),
+                    ("project_agent_archive", self._store.archive),
+                    ("project_agent_configure", self.configure),
+                    ("project_agent_start", self.start),
+                    ("project_agent_stop", self.stop),
+                    (USAGE, self.usage),
+                ),
+            ),
+            ("AgentManager", self._manager.handlers().items()),
+        )
 
     def deletions(self, db: sqlite3.Connection, workspaces: Workspaces) -> AgentDeletions:
         """复用 Core 与 Init 控制通道协调删除。"""

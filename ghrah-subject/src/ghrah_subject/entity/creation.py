@@ -57,3 +57,22 @@ class CommittedCreation:
     request_id: str
     agent_id: str
     retirement_state: Literal["live", "retiring", "retired"]
+
+
+@dataclass(frozen=True, slots=True)
+class StoredIntent:
+    """保留历史请求的编码一致性，避免解码默认值改变同号比较。"""
+
+    intent: Intent
+    agent_id: str | None
+    canonical_input: bool
+
+
+@dataclass(frozen=True, slots=True)
+class CreationState:
+    """从同一份快照读取请求、归档及登记状态。"""
+
+    intent: Intent
+    agent_id: str | None
+    project_archived: bool
+    template_archived: bool

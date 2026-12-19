@@ -12,7 +12,9 @@ from ghrah_subject.entity.common import CallContext, SubjectError
 from ghrah_subject.entity.persistence import SummaryPage, TemplateFilter
 from ghrah_subject.entity.template_config import MemberSnapshot, TemplateDetail
 from ghrah_subject.routing.dispatch import Dispatcher
+from ghrah_subject.routing.facades.project_agents import ProjectAgentFacade
 from ghrah_subject.routing.facades.templates import TemplateFacade
+from ghrah_subject.serialization import encode
 from ghrah_subject.service.templates.queries import TemplateQueries
 from ghrah_subject.storage import open_database
 from jsonschema import Draft202012Validator
@@ -107,7 +109,9 @@ def queries(tmp_path, request):
 
 async def test_queries_preserve_exact_revision_and_public_contract(queries):
     ref, service = queries
-    dispatcher = Dispatcher(TemplateFacade(service, None, None))
+    dispatcher = Dispatcher(
+        {TemplateFacade: TemplateFacade(service, None, None), ProjectAgentFacade: None}
+    )
     old = {"template_id": ref, "revision": 1}
     results = {}
     for action, body in (
@@ -118,7 +122,7 @@ async def test_queries_preserve_exact_revision_and_public_contract(queries):
     ):
         first = await invoke_template(dispatcher, CTX, action, body)
         assert first.reported_effect == "NO_EFFECT"
-        assert await dispatcher.invoke(CTX, action, body) == first.value
+        assert encode(await dispatcher.invoke(CTX, action, body)) == first.value
         path = Path(__file__).resolve().parents[2] / "protocol/subject/project" / f"{action}.yaml"
         spec = yaml.safe_load(path.read_text())
         Draft202012Validator(spec["input"]).validate(body)
@@ -142,9 +146,10 @@ async def test_queries_preserve_exact_revision_and_public_contract(queries):
             await dispatcher.invoke(CTX, action, {**old, "revision": 99})
         assert exc.value.code == "NOT_FOUND"
     detail["model"]["model_overrides"]["nested"].clear()
-    assert (await dispatcher.invoke(CTX, "template_get", old))["model"][
-        "model_overrides"
-    ] == CONFIG["model"]["model_overrides"]
+    assert (
+        encode(await dispatcher.invoke(CTX, "template_get", old))["model"]["model_overrides"]
+        == CONFIG["model"]["model_overrides"]
+    )
     item = service.get(ref, 1)
     assert isinstance(item.available_members, tuple) and item.metadata.tags == ("one",)
     with pytest.raises(FrozenInstanceError):

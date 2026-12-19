@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from uuid import uuid4
 
 from .appearance_image import image_format
+from .legacy_handlers import unique_handlers
 from .storage import SubjectError, Write, transaction
 from .validation import resource_id, revision_number, text
 
@@ -67,19 +68,22 @@ class Appearance:
 
     def handlers(self) -> dict:
         """返回外观的浏览器动作表。"""
-        return dict(
-            zip(
-                ACTIONS,
-                (
-                    self.read,
-                    self.save,
-                    self.read_image,
-                    self.begin,
-                    self.append,
-                    self.finish,
-                    self.abort,
+        return unique_handlers(
+            (
+                "Appearance",
+                zip(
+                    ACTIONS,
+                    (
+                        self.read,
+                        self.save,
+                        self.read_image,
+                        self.begin,
+                        self.append,
+                        self.finish,
+                        self.abort,
+                    ),
+                    strict=True,
                 ),
-                strict=True,
             )
         )
 

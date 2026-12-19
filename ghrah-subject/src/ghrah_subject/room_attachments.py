@@ -11,6 +11,7 @@ from time import monotonic
 from typing import BinaryIO
 from uuid import uuid4
 
+from .legacy_handlers import unique_handlers
 from .projects import require_project
 from .rooms import Rooms
 from .storage import SubjectError, Write
@@ -84,11 +85,14 @@ class RoomAttachments:
 
     def handlers(self) -> dict:
         """返回受信附件动作表。"""
-        return dict(
-            zip(
-                ACTIONS,
-                (self.reserve, self.begin, self.append, self.finish, self.abort, self.read),
-                strict=True,
+        return unique_handlers(
+            (
+                "RoomAttachments",
+                zip(
+                    ACTIONS,
+                    (self.reserve, self.begin, self.append, self.finish, self.abort, self.read),
+                    strict=True,
+                ),
             )
         )
 

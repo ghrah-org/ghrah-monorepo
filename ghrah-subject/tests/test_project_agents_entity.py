@@ -10,6 +10,7 @@ from ghrah_subject.entity.project_agents import ProjectAgent
 from ghrah_subject.protocol import ProjectProtocol
 from ghrah_subject.routing.dispatch import Dispatcher
 from ghrah_subject.routing.facades.project_agents import ProjectAgentFacade
+from ghrah_subject.routing.facades.templates import TemplateFacade
 from ghrah_subject.storage import SubjectError, open_database
 
 ARGS = dict(
@@ -32,7 +33,7 @@ async def test_context_and_scoped_input_are_checked_before_call(tmp_path):
     service = AsyncMock()
     row = ProjectAgent("c" * 32, "a" * 32, "b" * 32, 2, "项目助手", "", 0, False)
     service.create.return_value = ProjectAgentCreateOutputDTO(row, True)
-    dispatcher = Dispatcher(None, project_agents=ProjectAgentFacade(service))
+    dispatcher = Dispatcher({TemplateFacade: None, ProjectAgentFacade: ProjectAgentFacade(service)})
     with open_database(tmp_path / "subject.db") as db:
         protocol = ProjectProtocol(
             db,

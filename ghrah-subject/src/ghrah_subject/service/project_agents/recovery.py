@@ -6,16 +6,17 @@ from collections.abc import Callable
 from ...entity.common import SubjectError
 from ...entity.creation import CoreReceipt, Intent
 from ...entity.project_agents import ProjectAgentCreateOutputDTO
-from .ports import CreationReader, CreationStore
+from .ports import CreationReader
+from .registry import CreationRegistry
 
 
 class CreationRecovery:
     """前台和后台共享同一查证和登记过程。未查到只代表此刻的快照。"""
 
     def __init__(
-        self, store: CreationStore, reader: CreationReader | None, *, batch_size: int = 8
+        self, registry: CreationRegistry, reader: CreationReader | None, *, batch_size: int = 8
     ) -> None:
-        self._store = store
+        self._registry = registry
         self._reader = reader
         self._batch_size = batch_size
         self._after: str | None = None
@@ -67,13 +68,13 @@ class CreationRecovery:
             raise SubjectError("LOOKUP_INVALID", "创建查证请求号不符")
         if committed.retirement_state != "live":
             raise SubjectError("AGENT_RETIRED", "原 Agent 已进入退役流程，停止登记")
-        return self._store.register(
+        return self._registry.register(
             intent, CoreReceipt(committed.request_id, committed.agent_id, "NO_EFFECT")
         )
 
     async def scan(self, report: Callable[[str, str], None]) -> None:
         """每轮只取一页键。逐条重读，失败按键退避，页尾回绕。"""
-        keys = self._store.pending_keys(self._after, self._batch_size)
+        keys = self._registry.store.pending_keys(self._after, self._batch_size)
         loop = asyncio.get_running_loop()
         for key in keys:
             self._after = key
@@ -81,7 +82,7 @@ class CreationRecovery:
             if key in self._foreground or loop.time() < due:
                 continue
             try:
-                intent = self._store.load_pending(key)
+                intent = self._registry.store.load_pending(key)
                 if intent is None or await self.confirm(intent) is not None:
                     self._retry.pop(key, None)
                     continue

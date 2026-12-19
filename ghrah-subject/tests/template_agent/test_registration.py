@@ -5,8 +5,8 @@ from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
-from ghrah_subject.adapters.persistence.creation_store import SQLiteCreationStore
 from ghrah_subject.agent_store import AgentStore
+from ghrah_subject.bootstrap.composition import creation_registry
 from ghrah_subject.entity.common import SubjectError
 from ghrah_subject.entity.creation import CoreReceipt
 from ghrah_subject.projects import Projects
@@ -17,30 +17,30 @@ from template_fixture import TemplateFixture
 
 def test_conditional_backfill_rolls_back_and_preserves_original(creation):
     db, request = creation
-    store = SQLiteCreationStore(db)
-    intent = store.accept("owner", request).intent
+    registry = creation_registry(db)
+    intent = registry.accept("owner", request).intent
     receipt = CoreReceipt(intent.payload.request_id, "a" * 32, "EFFECT_OCCURRED")
     for invalid in [
         replace(receipt, request_id=request.request_id),
         replace(receipt, agent_id="bad"),
     ]:
         with pytest.raises(SubjectError):
-            store.register(intent, invalid)
+            registry.register(intent, invalid)
     for forged in [
         replace(intent, principal="other"),
         replace(intent, identity=replace(intent.identity, template_revision=2)),
     ]:
         with pytest.raises(SubjectError):
-            store.register(forged, receipt)
+            registry.register(forged, receipt)
     db.execute("""CREATE TRIGGER ignore_backfill BEFORE UPDATE ON agent_creations
         BEGIN SELECT RAISE(IGNORE); END""")
     with pytest.raises(SubjectError, match="回执"):
-        store.register(intent, receipt)
+        registry.register(intent, receipt)
     assert not db.execute("SELECT 1 FROM project_agents").fetchall()
     db.execute("DROP TRIGGER ignore_backfill")
-    assert store.accept("owner", request).intent == intent
+    assert registry.accept("owner", request).intent == intent
     TemplateFixture(db).archive(template_id=request.template_id, expected_revision=2)
-    assert store.register(intent, receipt).changed
+    assert registry.register(intent, receipt).changed
     AgentStore(db).update(
         project_id=request.project_id,
         agent_id=receipt.agent_id,
@@ -48,17 +48,17 @@ def test_conditional_backfill_rolls_back_and_preserves_original(creation):
         name="改名",
         description="",
     )
-    assert store.register(intent, receipt).value.name == "改名"
+    assert registry.register(intent, receipt).value.name == "改名"
     with pytest.raises(SubjectError):
-        store.register(intent, replace(receipt, agent_id="b" * 32))
+        registry.register(intent, replace(receipt, agent_id="b" * 32))
     db.execute("UPDATE project_agents SET template_revision=2")
     with pytest.raises(SubjectError):
-        store.accept("owner", request)
+        registry.accept("owner", request)
 
 
 async def test_room_only_accepts_explicit_writable_registered_identity(creation):
     db, request = creation
-    store = SQLiteCreationStore(db)
+    registry = creation_registry(db)
     agents = AgentStore(db)
     project = request.project_id
     foreign = Projects(db).create("owner", request_id="other", name="异项目").value["project_id"]
@@ -68,16 +68,18 @@ async def test_room_only_accepts_explicit_writable_registered_identity(creation)
     members = RoomMembers(db, rooms, agents, read_branch)
     for key in "abcde":
         item = replace(request, request_id=key, project_id=foreign if key == "e" else project)
-        intent = store.accept("owner", item).intent
+        intent = registry.accept("owner", item).intent
         if key == "b":
             pending = intent
             continue
-        store.register(intent, CoreReceipt(intent.payload.request_id, key * 32, "EFFECT_OCCURRED"))
+        registry.register(
+            intent, CoreReceipt(intent.payload.request_id, key * 32, "EFFECT_OCCURRED")
+        )
     agents.archive(project_id=project, agent_id="c" * 32, expected_revision=0, archived=True)
     db.execute("INSERT INTO agent_deletions(agent_id) VALUES (?)", ("d" * 32,))
     for key in "ade":
         with pytest.raises(SubjectError):
-            store.register(
+            registry.register(
                 pending, CoreReceipt(pending.payload.request_id, key * 32, "EFFECT_OCCURRED")
             )
     assert (
@@ -100,11 +102,11 @@ async def test_room_only_accepts_explicit_writable_registered_identity(creation)
 
 def test_replay_uses_frozen_candidates_and_projects_only_public_columns(creation):
     db, request = creation
-    store = SQLiteCreationStore(db)
-    intent = store.accept("owner", request).intent
+    registry = creation_registry(db)
+    intent = registry.accept("owner", request).intent
     narrowed = replace(request, request_id="narrowed", abilities=intent.payload.abilities[:1])
-    store.accept("owner", narrowed)
-    other = store.accept("other", request).intent
+    registry.accept("owner", narrowed)
+    other = registry.accept("other", request).intent
     assert other.payload.request_id != intent.payload.request_id
     db.execute("ALTER TABLE project_agents ADD COLUMN internal_note TEXT DEFAULT 'private'")
 
@@ -119,14 +121,14 @@ def test_replay_uses_frozen_candidates_and_projects_only_public_columns(creation
 
     db.set_authorizer(guard)
     try:
-        assert store.accept("owner", request).intent == intent
+        assert registry.accept("owner", request).intent == intent
         with pytest.raises(SubjectError) as conflict:
-            store.accept("owner", replace(narrowed, abilities=None))
+            registry.accept("owner", replace(narrowed, abilities=None))
         assert conflict.value.code == "IDEMPOTENCY_CONFLICT"
-        registered = store.register(
+        registered = registry.register(
             intent, CoreReceipt(intent.payload.request_id, "a" * 32, "EFFECT_OCCURRED")
         )
-        assert store.accept("owner", request).relation == registered.value
+        assert registry.accept("owner", request).relation == registered.value
         agents = AgentStore(db)
         row = agents.get(project_id=request.project_id, agent_id="a" * 32)
         assert "internal_note" not in row

@@ -8,6 +8,7 @@ from ...entity.persistence import TemplateFilter
 from ...service.templates.catalog import TemplateCatalog
 from ...service.templates.commands import TemplateCommands
 from ...service.templates.queries import TemplateQueries
+from ..actions import Action, implements
 
 
 def _project[T](target: type[T], source: object) -> T:
@@ -21,6 +22,7 @@ class TemplateFacade:
     catalog: TemplateCatalog
     commands: TemplateCommands
 
+    @implements(Action.LIST)
     async def list(
         self, ctx: CallContext, request: dto.TemplateListInputDTO
     ) -> dto.TemplateListOutputDTO:
@@ -29,6 +31,7 @@ class TemplateFacade:
             dto.TemplateListOutputDTO, self.queries.list(_project(TemplateFilter, request))
         )
 
+    @implements(Action.GET)
     async def get(
         self, ctx: CallContext, request: dto.TemplateGetInputDTO
     ) -> dto.TemplateGetOutputDTO:
@@ -37,6 +40,7 @@ class TemplateFacade:
             dto.TemplateGetOutputDTO, self.queries.get(request.template_id, request.revision)
         )
 
+    @implements(Action.REVISIONS)
     async def revisions(
         self, ctx: CallContext, request: dto.TemplateRevisionsInputDTO
     ) -> dto.TemplateRevisionsOutputDTO:
@@ -46,6 +50,7 @@ class TemplateFacade:
             self.queries.revisions(request.template_id, request.cursor),
         )
 
+    @implements(Action.MEMBERS)
     async def members(
         self, ctx: CallContext, request: dto.TemplateMembersInputDTO
     ) -> dto.TemplateMembersOutputDTO:
@@ -55,6 +60,7 @@ class TemplateFacade:
             self.queries.members(request.template_id, request.revision),
         )
 
+    @implements(Action.ENDPOINTS)
     async def endpoints(
         self, ctx: CallContext, request: dto.TemplateEndpointsInputDTO
     ) -> dto.TemplateEndpointsOutputDTO:
@@ -63,6 +69,7 @@ class TemplateFacade:
             dto.TemplateEndpointsOutputDTO, await self.catalog.endpoints(ctx, request.cursor)
         )
 
+    @implements(Action.MEMBER_OPTIONS)
     async def member_options(
         self, ctx: CallContext, request: dto.TemplateMemberOptionsInputDTO
     ) -> dto.TemplateMemberOptionsOutputDTO:
@@ -72,6 +79,7 @@ class TemplateFacade:
             await self.catalog.member_options(ctx, request.cursor),
         )
 
+    @implements(Action.CREATE)
     async def create(
         self, ctx: CallContext, request: dto.TemplateCreateInputDTO
     ) -> dto.TemplateCreateOutputDTO:
@@ -81,6 +89,7 @@ class TemplateFacade:
             self.commands.create(ctx.principal, request.request_id, request.config),
         )
 
+    @implements(Action.UPDATE)
     async def update(
         self, ctx: CallContext, request: dto.TemplateUpdateInputDTO
     ) -> dto.TemplateUpdateOutputDTO:
@@ -90,6 +99,7 @@ class TemplateFacade:
             self.commands.update(request.template_id, request.expected_revision, request.config),
         )
 
+    @implements(Action.ARCHIVE)
     async def archive(
         self, ctx: CallContext, request: dto.TemplateArchiveInputDTO
     ) -> dto.TemplateArchiveOutputDTO:

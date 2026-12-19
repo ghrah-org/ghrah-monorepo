@@ -11,7 +11,7 @@ from ghrah_kernel.wire import MessageTooLarge
 
 from ...entity.common import CallContext, SubjectError
 from ...entity.creation import CommittedCreation, CoreReceipt, CreationError, Effect, Intent
-from ...routing.template_models import encode
+from ...serialization import encode
 
 _ACTION = "agent_create"
 _LOOKUP = "agent_creation_get"

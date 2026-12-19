@@ -8,13 +8,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
 
 import pytest
+from creation_fixture import creation_dispatcher
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import CallResult
 from ghrah_kernel.provider import ProviderFault
-from ghrah_subject.entity.common import SubjectError
+from ghrah_subject.entity.common import StorageError, SubjectError
 from ghrah_subject.projects import Projects
 from ghrah_subject.protocol import ProjectProtocol
-from ghrah_subject.routing.template_models import encode
+from ghrah_subject.serialization import encode
 from template_fixture import TemplateFixture
 
 AGENT = "c" * 32
@@ -28,7 +29,10 @@ def endpoint(creation, tmp_path):
     caller.open.return_value = "handle"
     caller.invoke.return_value = "invocation"
     protocol = ProjectProtocol(
-        db, data_dir=tmp_path, agent_management=(caller, "core", {"path": "", "token": ""})
+        db,
+        data_dir=tmp_path,
+        dispatcher=creation_dispatcher(db, caller),
+        agent_management=(caller, "core", {"path": "", "token": ""}),
     )
 
     async def create(**changes):
@@ -201,8 +205,9 @@ async def test_rollback_of_first_intent_never_reaches_core(creation, endpoint):
     caller, create = endpoint
     db.execute("""CREATE TRIGGER fail_accept AFTER INSERT ON agent_creations
         BEGIN SELECT RAISE(ABORT,'受理中断'); END""")
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(StorageError) as failure:
         await create()
+    assert isinstance(failure.value.__cause__, sqlite3.IntegrityError)
     assert not db.in_transaction
     assert not db.execute("SELECT 1 FROM agent_creations").fetchall()
     caller.open.assert_not_awaited()

@@ -10,8 +10,6 @@ from contextlib import ExitStack
 from ghrah.errors import CoreError
 from ghrah_core.project_runtime.manager_contract import (
     ABILITY_BIND,
-    ABILITY_LIST,
-    ABILITY_UPDATE_MEMBERS,
     BRANCH_CONFIGURATION,
     BRANCH_CONFIGURE,
 )
@@ -29,13 +27,19 @@ from .ability_hosts import PUBLISH as PUBLISH_TOOLS
 from .ability_hosts import SCHEME as HOST_SCHEME
 from .ability_hosts import SubjectHosts
 from .agent_access import ACTION as RESOLVE_AGENT
-from .agent_access import CONTRACT as AGENT_ACCESS_CONTRACT
 from .agent_access import SCHEME as AGENT_ACCESS_SCHEME
 from .agent_access import project_scope
 from .agent_deletion import DELETE
 from .agent_manager_contract import manager_browser_grants
 from .agent_runtime.endpoint_options import endpoint_profile
 from .bootstrap.composition import compose_templates, project_agents
+from .bootstrap.declarations import (
+    LARGE_PAYLOADS,
+    LARGE_WRITES,
+    SCHEMES,
+    TEMPLATE_PAYLOADS,
+    TEMPLATE_WRITES,
+)
 from .bootstrap.lifecycle import recover_creations
 from .bootstrap.provider_host import invoke_template, template_context
 from .bootstrap.validation import (
@@ -50,66 +54,17 @@ from .project_agents import BASE_BROWSER_ACTIONS, TURN_ADMISSION
 from .project_agents import USAGE as AGENT_USAGE
 from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, ProjectProtocol
 from .results import StorageError, SubjectError, Write
-from .room_chat import ACTIONS as ROOM_CHAT_ACTIONS
 from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
-from .routing.actions import Action
 from .storage import open_database
 from .template_protocol import ACTIONS as TEMPLATE_ACTIONS
-from .template_protocol import CONTRACT as TEMPLATE_CONTRACT
 from .template_protocol import RESOURCE as TEMPLATE_RESOURCE
 from .template_protocol import template_route_path
 from .workspace_effects import DEFAULT_TIMEOUT
 from .workspace_tools import workspace_hosts
 from .workspaces import WorkspacePathError
 
-SCHEMES = [
-    HOST_SCHEME,
-    {
-        "name": "project",
-        "contract": "ghrah.projects/v1",
-        "actions": [
-            *ACTIONS,
-            ABILITY_CHOICES,
-            *TEMPLATE_ACTIONS,
-            *WORKSPACE_CONFIG,
-            *PROJECT_AGENT_ACTIONS,
-            *ROOM_MEMBER_ACTIONS,
-            *ROOM_CHAT_ACTIONS,
-            *agent_messages.ACTIONS,
-            *room_attachments.ACTIONS,
-            storage_settings.ACTION,
-            *appearance.ACTIONS,
-        ],
-    },
-    {"name": "agent-templates", "contract": TEMPLATE_CONTRACT, "actions": list(TEMPLATE_ACTIONS)},
-    {
-        "name": AGENT_ACCESS_SCHEME,
-        "contract": AGENT_ACCESS_CONTRACT,
-        "actions": [RESOLVE_AGENT],
-    },
-    {
-        "name": "lifecycle",
-        "contract": "ghrah.service-lifecycle/v1",
-        "actions": ["publish", "admit", "withdraw", "check_agent_start", PUBLISH_TOOLS],
-    },
-]
 NODE = "project.management"
 HTTP_ROOT = "/api/subject/project"
-LARGE_WRITES = (
-    "project_agent_create",
-    "project_agent_configure",
-    BRANCH_CONFIGURE,
-    ABILITY_UPDATE_MEMBERS,
-)
-TEMPLATE_WRITES = ("template_create", "template_update")
-TEMPLATE_PAYLOADS = {
-    **{name: ["request", "result"] for name in TEMPLATE_WRITES},
-    "template_get": ["result"],
-    "template_archive": ["result"],
-    "template_members": ["result"],
-    Action.MEMBER_OPTIONS.value: ["result"],
-}
-LARGE_PAYLOADS = {name: ["request", "result"] for name in LARGE_WRITES}
 OBSERVER = Subject("ghrah", "observer", "service").ref
 
 
@@ -279,7 +234,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 if storage_enabled
                 else None
             )
-            validate_contract(
+            payloads = validate_contract(
                 load_contract(),
                 SCHEMES,
                 dispatcher.routes.keys(),
@@ -565,21 +520,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 ],
                 open_handler=open_resource,
                 invoke_handler=invoke,
-                rpc_payload_actions={
-                    "project": {
-                        **TEMPLATE_PAYLOADS,
-                        **LARGE_PAYLOADS,
-                        "project_agent_get": ["result"],
-                        BRANCH_CONFIGURATION: ["result"],
-                        ABILITY_LIST: ["result"],
-                        room_chat.SEND: ["request"],
-                        room_chat.RESPOND: ["request"],
-                    },
-                    "agent-templates": TEMPLATE_PAYLOADS,
-                    HOST_SCHEME["name"]: {
-                        name: ["request", "result"] for name in HOST_SCHEME["actions"]
-                    },
-                },
+                rpc_payload_actions=payloads,
             )
             async with asyncio.TaskGroup() as tasks, recover_creations(tasks, reconciler):
                 recovery = tasks.create_task(protocol.recover())

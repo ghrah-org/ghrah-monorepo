@@ -30,6 +30,7 @@ from .agent_manager_contract import (
     TURN_RESUME,
 )
 from .agent_store import AgentStore
+from .legacy_handlers import unique_handlers
 from .rooms import Rooms
 from .storage import SubjectError
 from .validation import resource_id
@@ -53,32 +54,41 @@ class AgentManager:
 
     def handlers(self) -> dict:
         """返回 AgentManager 专用的链读取和能力动作。"""
-        return {
-            **{
-                action: partial(self.branch_read, action)
-                for action in (*CHAIN_READS, BRANCH_CONFIGURATION, BRANCH_TRANSCRIPT)
-                if action not in (CHAIN_BRANCHES, CHAIN_TOPOLOGY)
-            },
-            CHAIN_BRANCHES: self.branches,
-            CHAIN_TOPOLOGY: self.topology,
-            BRANCH_DIRECTORY: self.directory,
-            BRANCH_CREATE: self.create_branch,
-            BRANCH_UPDATE: partial(self.branch_write, BRANCH_UPDATE),
-            EXECUTION_CONFIGURE: partial(self.agent_write, EXECUTION_CONFIGURE),
-            BRANCH_COMPACTION_STATUS: partial(self.branch_read, BRANCH_COMPACTION_STATUS),
-            TURN_ADMISSION: self.turn_admission,
-            **{
-                action: partial(self.branch_write, action)
-                for action in (
-                    BRANCH_COMPACT,
-                    CHAIN_FORK,
-                    BRANCH_CONFIGURE,
-                    *TURN_ACTIONS,
-                )
-            },
-            ABILITY_LIST: self.abilities,
-            **{action: partial(self.agent_write, action) for action in ABILITY_WRITES},
-        }
+        return unique_handlers(
+            (
+                "branch_read",
+                (
+                    (action, partial(self.branch_read, action))
+                    for action in (*CHAIN_READS, BRANCH_CONFIGURATION, BRANCH_TRANSCRIPT)
+                    if action not in (CHAIN_BRANCHES, CHAIN_TOPOLOGY)
+                ),
+            ),
+            (
+                "AgentManager",
+                (
+                    (CHAIN_BRANCHES, self.branches),
+                    (CHAIN_TOPOLOGY, self.topology),
+                    (BRANCH_DIRECTORY, self.directory),
+                    (BRANCH_CREATE, self.create_branch),
+                    (BRANCH_UPDATE, partial(self.branch_write, BRANCH_UPDATE)),
+                    (EXECUTION_CONFIGURE, partial(self.agent_write, EXECUTION_CONFIGURE)),
+                    (BRANCH_COMPACTION_STATUS, partial(self.branch_read, BRANCH_COMPACTION_STATUS)),
+                    (TURN_ADMISSION, self.turn_admission),
+                    (ABILITY_LIST, self.abilities),
+                ),
+            ),
+            (
+                "branch_write",
+                (
+                    (action, partial(self.branch_write, action))
+                    for action in (BRANCH_COMPACT, CHAIN_FORK, BRANCH_CONFIGURE, *TURN_ACTIONS)
+                ),
+            ),
+            (
+                "agent_write",
+                ((action, partial(self.agent_write, action)) for action in ABILITY_WRITES),
+            ),
+        )
 
     async def branches(
         self,

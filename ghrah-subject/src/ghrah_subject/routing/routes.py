@@ -16,60 +16,79 @@ class RouteSpec[Facade, Input, Output]:
     action: Action
     input: type[Input]
     output: type[Output]
+    facade: type[Facade]
     handler: Callable[[Facade, CallContext, Input], Awaitable[Output]]
 
 
 ROUTES = (
     RouteSpec(
-        Action.LIST, dto.TemplateListInputDTO, dto.TemplateListOutputDTO, TemplateFacade.list
+        Action.LIST,
+        dto.TemplateListInputDTO,
+        dto.TemplateListOutputDTO,
+        TemplateFacade,
+        TemplateFacade.list,
     ),
-    RouteSpec(Action.GET, dto.TemplateGetInputDTO, dto.TemplateGetOutputDTO, TemplateFacade.get),
+    RouteSpec(
+        Action.GET,
+        dto.TemplateGetInputDTO,
+        dto.TemplateGetOutputDTO,
+        TemplateFacade,
+        TemplateFacade.get,
+    ),
     RouteSpec(
         Action.REVISIONS,
         dto.TemplateRevisionsInputDTO,
         dto.TemplateRevisionsOutputDTO,
+        TemplateFacade,
         TemplateFacade.revisions,
     ),
     RouteSpec(
         Action.MEMBERS,
         dto.TemplateMembersInputDTO,
         dto.TemplateMembersOutputDTO,
+        TemplateFacade,
         TemplateFacade.members,
     ),
     RouteSpec(
         Action.ENDPOINTS,
         dto.TemplateEndpointsInputDTO,
         dto.TemplateEndpointsOutputDTO,
+        TemplateFacade,
         TemplateFacade.endpoints,
     ),
     RouteSpec(
         Action.MEMBER_OPTIONS,
         dto.TemplateMemberOptionsInputDTO,
         dto.TemplateMemberOptionsOutputDTO,
+        TemplateFacade,
         TemplateFacade.member_options,
     ),
     RouteSpec(
         Action.CREATE,
         dto.TemplateCreateInputDTO,
         dto.TemplateCreateOutputDTO,
+        TemplateFacade,
         TemplateFacade.create,
     ),
     RouteSpec(
         Action.UPDATE,
         dto.TemplateUpdateInputDTO,
         dto.TemplateUpdateOutputDTO,
+        TemplateFacade,
         TemplateFacade.update,
     ),
     RouteSpec(
         Action.ARCHIVE,
         dto.TemplateArchiveInputDTO,
         dto.TemplateArchiveOutputDTO,
+        TemplateFacade,
         TemplateFacade.archive,
     ),
     RouteSpec(
         Action.PROJECT_AGENT_CREATE,
         ProjectAgentCreateInputDTO,
         ProjectAgentCreateOutputDTO,
+        ProjectAgentFacade,
         ProjectAgentFacade.create,
     ),
 )

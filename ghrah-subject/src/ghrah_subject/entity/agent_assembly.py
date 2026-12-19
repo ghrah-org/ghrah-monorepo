@@ -1,6 +1,6 @@
 """模板快照与 Core 之间的不可变能力引用和创建载荷。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 type Kind = Literal["operation", "skill", "mcp"]
@@ -28,10 +28,10 @@ class SelectedMember:
 class CreationModelOptions:
     """仅包含创建时支持的模型参数，空值在跨组件编码时省略。"""
 
-    temperature: float | None = None
-    top_p: float | None = None
-    top_k: int | None = None
-    max_output_tokens: int | None = None
+    temperature: float | None = field(default=None, metadata={"omit_none": True})
+    top_p: float | None = field(default=None, metadata={"omit_none": True})
+    top_k: int | None = field(default=None, metadata={"omit_none": True})
+    max_output_tokens: int | None = field(default=None, metadata={"omit_none": True})
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,4 +44,4 @@ class CorePayload:
     communication_timeout: int | float
     abilities: tuple[AbilityRef, ...]
     visible_abilities: tuple[AbilityRef, ...]
-    model_options: CreationModelOptions | None = None
+    model_options: CreationModelOptions | None = field(default=None, metadata={"omit_none": True})

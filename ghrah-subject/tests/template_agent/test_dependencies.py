@@ -10,8 +10,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2] / "src/ghrah_subject"
 ALLOWED = {
     "entity": {"entity"},
-    "service": {"entity", "service", "asyncio"},
-    "routing": {"entity", "service", "routing", "pydantic"},
+    "service": {"entity", "service", "asyncio", "contextlib"},
+    "routing": {"entity", "service", "routing", "pydantic", "serialization"},
 }
 COMMON = {
     "dataclasses",
@@ -47,14 +47,27 @@ def _violations(source: str, package: str, layer: str) -> list[str]:
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
                 else node.annotation
             )
-            if annotation and re.search(
-                r"\b(ProviderContext|ProviderResult|KernelClient|sqlite3|agentconf|ghrah_kernel|ghrah_core|adapters|bootstrap|template_store)\b",
-                ast.unparse(annotation),
+            if (
+                layer == "adapters"
+                and annotation
+                and re.search(r"\b(routing|bootstrap)\b", ast.unparse(annotation))
+            ):
+                issues.append(ast.unparse(annotation))
+            elif (
+                layer != "adapters"
+                and annotation
+                and re.search(
+                    r"\b(ProviderContext|ProviderResult|KernelClient|sqlite3|agentconf|ghrah_kernel|ghrah_core|adapters|bootstrap|template_store)\b",
+                    ast.unparse(annotation),
+                )
             ):
                 issues.append(ast.unparse(annotation))
     for name in modules:
         key = name.removeprefix("ghrah_subject.").split(".")[0]
-        if key not in COMMON | ALLOWED[layer]:
+        if layer == "adapters":
+            if key in {"routing", "bootstrap"}:
+                issues.append(name)
+        elif key not in COMMON | ALLOWED[layer]:
             issues.append(name)
     return issues
 
@@ -82,3 +95,32 @@ def test_layers_are_independent_of_database_and_host(layer):
 )
 def test_guard_detects_forbidden_dependencies(source):
     assert _violations(source, "ghrah_subject.service.templates", "service")
+
+
+def test_adapters_do_not_import_dispatch_or_bootstrap():
+    files = [*(ROOT / "adapters").rglob("*.py"), ROOT / "agent_store.py"]
+    violations = {}
+    for path in files:
+        package = ".".join(("ghrah_subject", *path.parent.relative_to(ROOT).parts))
+        if errors := _violations(path.read_text(), package, "adapters"):
+            violations[str(path.relative_to(ROOT))] = errors
+    assert not violations, violations
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from ...routing.template_models import encode",
+        "if TYPE_CHECKING: from ...bootstrap import composition",
+        "def read(): import ghrah_subject.routing.dispatch",
+        "value: 'ghrah_subject.bootstrap.composition.Type'",
+    ],
+)
+def test_adapter_guard_rejects_host_and_routing_even_in_nested_imports(source):
+    assert _violations(source, "ghrah_subject.adapters.persistence", "adapters")
+
+
+def test_shared_codec_is_independent_of_entry_and_storage():
+    source = (ROOT / "serialization.py").read_text()
+    assert not _violations(source, "ghrah_subject", "routing")
+    assert not _violations(source, "ghrah_subject", "adapters")

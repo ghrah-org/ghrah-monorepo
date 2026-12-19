@@ -2,11 +2,8 @@
 
 from dataclasses import dataclass
 
+from .entity.common import StorageError as StorageError
 from .entity.common import SubjectError as SubjectError
-
-
-class StorageError(RuntimeError):
-    """存储操作失败，不能据此断定写入是否生效。"""
 
 
 @dataclass(frozen=True, slots=True)

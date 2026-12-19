@@ -16,14 +16,13 @@ from ghrah_kernel.client import RemoteError
 from ghrah_kernel.kernel_client import CallResult
 from ghrah_kernel.protocol import ErrorRecord
 from ghrah_subject.adapters.kernel.core_agents import KernelCoreAgents
-from ghrah_subject.adapters.persistence.creation_store import SQLiteCreationStore
-from ghrah_subject.bootstrap.composition import project_agents
+from ghrah_subject.bootstrap.composition import creation_registry, project_agents
 from ghrah_subject.bootstrap.lifecycle import recover_creations
 from ghrah_subject.entity import ProjectAgentCreateInputDTO
-from ghrah_subject.entity.common import CallContext
+from ghrah_subject.entity.common import CallContext, StorageError
 from ghrah_subject.entity.creation import CommittedCreation, CreationError
 from ghrah_subject.projects import Projects
-from ghrah_subject.routing.template_models import encode
+from ghrah_subject.serialization import encode
 from ghrah_subject.service.project_agents.creation import AgentCreation
 from ghrah_subject.service.project_agents.recovery import CreationRecovery
 from ghrah_subject.storage import open_database
@@ -68,19 +67,19 @@ def caller_for(value):
 )
 async def test_invalid_evidence_never_becomes_absence_or_dispatch(creation, bad):
     db, request = creation
-    store = SQLiteCreationStore(db)
-    intent = store.accept("owner", request).intent
+    registry = creation_registry(db)
+    intent = registry.accept("owner", request).intent
     key = intent.payload.request_id
     caller = caller_for({"request_id": key, **bad} if bad is not None else None)
     core = KernelCoreAgents(caller, "core")
-    recovery = CreationRecovery(store, core)
-    service = AgentCreation(store, core, recovery)
+    recovery = CreationRecovery(registry, core)
+    service = AgentCreation(registry, core, recovery)
     with pytest.raises(CreationError) as pending:
         await service.create(CTX, request)
     assert pending.value.code == "CREATION_PENDING" and pending.value.effect == "NO_EFFECT"
     caller.invoke.assert_awaited_once_with("handle", LOOKUP, {"request_id": key}, timeout_ms=2000)
     assert caller.close.await_args_list == [call("invocation"), call("handle")]
-    assert store.load_pending(key) == intent
+    assert registry.store.load_pending(key) == intent
 
 
 @pytest.mark.parametrize(
@@ -98,8 +97,8 @@ async def test_invalid_evidence_never_becomes_absence_or_dispatch(creation, bad)
 )
 async def test_lookup_failures_remain_distinct(creation, error, code):
     db, request = creation
-    store = SQLiteCreationStore(db)
-    key = store.accept("owner", request).intent.payload.request_id
+    registry = creation_registry(db)
+    key = registry.accept("owner", request).intent.payload.request_id
     caller = caller_for({"request_id": key, "state": "absent"})
     if error == "wrong_effect":
         caller.wait.return_value = replace(
@@ -111,19 +110,19 @@ async def test_lookup_failures_remain_distinct(creation, error, code):
         caller.wait.side_effect = (
             OSError() if error == "disconnect" else RemoteError(ErrorRecord(error, "private"))
         )
-    recovery = CreationRecovery(store, KernelCoreAgents(caller, "core"))
+    recovery = CreationRecovery(registry, KernelCoreAgents(caller, "core"))
     report = Mock()
     await recovery.scan(report)
     report.assert_called_once_with(key, code)
     assert caller.close.await_args_list == [call("invocation"), call("handle")]
     await recovery.scan(report)
-    assert caller.open.await_count == 1 and store.load_pending(key) is not None
+    assert caller.open.await_count == 1 and registry.store.load_pending(key) is not None
 
 
 async def test_cancellation_closes_both_references_before_database_close(creation):
     db, request = creation
-    store = SQLiteCreationStore(db)
-    intent = store.accept("owner", request).intent
+    registry = creation_registry(db)
+    intent = registry.accept("owner", request).intent
     waiting = asyncio.Event()
 
     async def hold(invocation):
@@ -132,21 +131,21 @@ async def test_cancellation_closes_both_references_before_database_close(creatio
 
     caller = caller_for(None)
     caller.wait.side_effect = hold
-    recovery = CreationRecovery(store, KernelCoreAgents(caller, "core"))
+    recovery = CreationRecovery(registry, KernelCoreAgents(caller, "core"))
     async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
         async with recover_creations(tasks, recovery):
             await waiting.wait()
         assert caller.close.await_args_list == [call("invocation"), call("handle")]
-        assert store.load_pending(intent.payload.request_id) == intent
+        assert registry.store.load_pending(intent.payload.request_id) == intent
     caller.invoke.assert_awaited_once()
 
 
 async def test_bad_head_backoff_and_late_commit_never_starve_next_page(creation):
     db, request = creation
-    store = SQLiteCreationStore(db)
+    registry = creation_registry(db)
     for i in range(4):
-        store.accept("owner", replace(request, request_id=str(i)))
-    keys = store.pending_keys(None, 10)
+        registry.accept("owner", replace(request, request_id=str(i)))
+    keys = registry.store.pending_keys(None, 10)
     db.execute("UPDATE agent_creations SET payload='{' WHERE core_request_id=?", (keys[0],))
     core = AsyncMock()
     available = {keys[2]: "b" * 32, keys[3]: "c" * 32}
@@ -155,27 +154,27 @@ async def test_bad_head_backoff_and_late_commit_never_starve_next_page(creation)
         return CommittedCreation(key, available[key], "live") if key in available else None
 
     core.lookup_creation.side_effect = lookup
-    recovery = CreationRecovery(store, core, batch_size=2)
+    recovery = CreationRecovery(registry, core, batch_size=2)
     report = Mock()
     await recovery.scan(report)
     report.assert_called_once_with(keys[0], "CREATION_PENDING")
     core.lookup_creation.assert_awaited_once_with(keys[1])
     await recovery.scan(report)
-    assert store.pending_keys(None, 10) == keys[:2]
+    assert registry.store.pending_keys(None, 10) == keys[:2]
     await recovery.scan(report)
     await recovery.scan(report)
     assert core.lookup_creation.await_count == 3
     available[keys[1]] = "d" * 32
-    await CreationRecovery(store, core).scan(report)
-    assert store.pending_keys(None, 10) == keys[:1]
+    await CreationRecovery(registry, core).scan(report)
+    assert registry.store.pending_keys(None, 10) == keys[:1]
     core.create.assert_not_awaited()
 
 
 @pytest.mark.parametrize("owner", ["foreground", "background"])
 async def test_front_and_back_share_one_lookup_and_one_registration(creation, owner):
     db, request = creation
-    store = SQLiteCreationStore(db)
-    key = store.accept("owner", request).intent.payload.request_id
+    registry = creation_registry(db)
+    key = registry.accept("owner", request).intent.payload.request_id
     core = AsyncMock()
     waiting, release = asyncio.Event(), asyncio.Event()
 
@@ -186,8 +185,8 @@ async def test_front_and_back_share_one_lookup_and_one_registration(creation, ow
         return CommittedCreation(key, "a" * 32, "live")
 
     core.lookup_creation.side_effect = lookup
-    recovery = CreationRecovery(store, core)
-    service = AgentCreation(store, core, recovery)
+    recovery = CreationRecovery(registry, core)
+    service = AgentCreation(registry, core, recovery)
     report = Mock()
     async with asyncio.timeout(3), asyncio.TaskGroup() as group:
         if owner == "foreground":
@@ -277,8 +276,8 @@ async def test_restart_two_databases_after_lost_receipt(tmp_path, state):
 @pytest.mark.parametrize("enabled", [True, False, None])
 async def test_only_explicit_eligible_retry_can_dispatch_after_absence(creation, enabled):
     db, request = creation
-    store = SQLiteCreationStore(db)
-    intent = store.accept("owner", request).intent
+    registry = creation_registry(db)
+    intent = registry.accept("owner", request).intent
     key = intent.payload.request_id
     caller = caller_for(None)
 
@@ -329,8 +328,8 @@ async def test_late_commit_isolated_from_other_principal_and_shared_after_faults
         .value["template_id"]
     )
     request = replace(request, template_id=tid)
-    store = SQLiteCreationStore(db)
-    intent = store.accept("owner", request).intent
+    registry = creation_registry(db)
+    intent = registry.accept("owner", request).intent
     key = intent.payload.request_id
     caller = caller_for(None)
     adapter = KernelCoreAgents(caller, "core")
@@ -357,7 +356,7 @@ async def test_late_commit_isolated_from_other_principal_and_shared_after_faults
         caller.wait.side_effect = query
         management = AgentManagement(core, lib)
         other, _ = management.create("outside", request_id=key, name="other")
-        await CreationRecovery(store, adapter).scan(report)
+        await CreationRecovery(registry, adapter).scan(report)
         report.assert_not_called()
         assert counts(db, core) == (1, 1, 0)
 
@@ -365,12 +364,12 @@ async def test_late_commit_isolated_from_other_principal_and_shared_after_faults
         receipt, created = management.create(SUBJECT_PRINCIPAL, **encode(intent.payload))
         assert created and receipt["agent_id"] != other["agent_id"]
         for code in ("LOOKUP_UNAVAILABLE", "LOOKUP_INVALID"):
-            await CreationRecovery(store, adapter).scan(report)
+            await CreationRecovery(registry, adapter).scan(report)
             report.assert_called_with(key, code)
             assert counts(db, core) == (1, 2, 0)
 
-        recovery = CreationRecovery(store, adapter)
-        service = AgentCreation(store, adapter, recovery)
+        recovery = CreationRecovery(registry, adapter)
+        service = AgentCreation(registry, adapter, recovery)
         async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
             tasks.create_task(recovery.scan(report))
             await waiting.wait()
@@ -402,12 +401,13 @@ async def test_restart_after_acceptance_before_any_dispatch(tmp_path, archive):
         facade, _ = project_agents(db, caller, "core", config)
         db.execute("""CREATE TRIGGER interrupt AFTER INSERT ON agent_creations
             BEGIN SELECT RAISE(ABORT,'受理中断'); END""")
-        with pytest.raises(sqlite3.IntegrityError):
+        with pytest.raises(StorageError) as failure:
             await facade.create(CTX, request)
+        assert isinstance(failure.value.__cause__, sqlite3.IntegrityError)
         assert counts(db, core) == (0, 0, 0)
         caller.open.assert_not_awaited()
         db.execute("DROP TRIGGER interrupt")
-        intent = SQLiteCreationStore(db).accept("owner", request).intent
+        intent = creation_registry(db).accept("owner", request).intent
         assert counts(db, core) == (1, 0, 0)
         if archive == "project":
             Projects(db).archive(project_id=pid, expected_revision=0)
@@ -456,8 +456,8 @@ async def test_restart_after_acceptance_before_any_dispatch(tmp_path, archive):
 @pytest.mark.parametrize("enabled", [True, None])
 async def test_paused_never_accepts_or_redispatches_even_when_writable(creation, enabled):
     db, request = creation
-    store = SQLiteCreationStore(db)
-    key = store.accept("owner", request).intent.payload.request_id
+    registry = creation_registry(db)
+    key = registry.accept("owner", request).intent.payload.request_id
     caller = caller_for({"request_id": key, "state": "absent"})
     config = {"agent_creation_paused": True}
     if enabled:
@@ -467,6 +467,6 @@ async def test_paused_never_accepts_or_redispatches_even_when_writable(creation,
         await service.create(CTX, request)
     assert pending.value.effect == "NO_EFFECT" and pending.value.code == "CREATION_PENDING"
     assert [c.args[1] for c in caller.invoke.await_args_list] == ([LOOKUP] if enabled else [])
-    assert store.load_pending(key) is not None
+    assert registry.store.load_pending(key) is not None
     with pytest.raises(ValueError, match="agent_creation_paused"):
         project_agents(db, caller, "core", {"agent_creation_paused": 1})

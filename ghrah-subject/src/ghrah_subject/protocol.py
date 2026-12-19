@@ -32,8 +32,8 @@ from .agent_manager_contract import (
     TURN_ACTIONS,
 )
 from .agent_store import AgentStore
-from .bootstrap.composition import project_agents
 from .bootstrap.provider_host import invoke_creation
+from .legacy_handlers import unique_handlers
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import COLLECTION, MEMBER, USAGE, AgentControl, ProjectAgents
 from .projects import Projects
@@ -182,6 +182,10 @@ class ProjectProtocol:
         dispatcher: Dispatcher | None = None,
         agent_management: tuple[KernelClient, str, dict] | None = None,
     ) -> None:
+        if agent_management and (
+            dispatcher is None or not dispatcher.enabled(Action.PROJECT_AGENT_CREATE)
+        ):
+            raise ValueError("project_agent_create 缺少受管创建服务")
         self._admission = asyncio.Lock()
         self._projects = Projects(db)
         self._rooms = Rooms(db)
@@ -194,31 +198,34 @@ class ProjectProtocol:
         self._agents = AgentStore(db)
         self.agent_deletions: AgentDeletions | None = None
         self.agent_access = ProjectAgentAccess(self._agents)
-        candidates = {
-            **self.attachments.handlers(),
-            **self.appearance.handlers(),
-            **self._projects.handlers(),
-            "room_list": self._rooms.list,
-            "room_create": self._rooms.create,
-            "room_get": self._rooms.get,
-            "room_update": self._rooms.update,
-            "room_archive": self._rooms.archive,
-            "room_restore": self._rooms.restore,
-            "workspace_list": self.workspaces.list,
-            "workspace_get": self.workspaces.get,
-            "workspace_attach": self.workspaces.attach,
-            "workspace_update": self.workspaces.update,
-            "workspace_set_default": self.workspaces.set_default,
-            "workspace_detach": self.workspaces.detach,
-            "workspace_agent_get": runs.get,
-            "workspace_agent_configure": runs.configure,
-        }
+        groups = [
+            ("RoomAttachments", self.attachments.handlers().items()),
+            ("Appearance", self.appearance.handlers().items()),
+            ("Projects", self._projects.handlers().items()),
+            (
+                "Rooms/Workspaces",
+                (
+                    ("room_list", self._rooms.list),
+                    ("room_create", self._rooms.create),
+                    ("room_get", self._rooms.get),
+                    ("room_update", self._rooms.update),
+                    ("room_archive", self._rooms.archive),
+                    ("room_restore", self._rooms.restore),
+                    ("workspace_list", self.workspaces.list),
+                    ("workspace_get", self.workspaces.get),
+                    ("workspace_attach", self.workspaces.attach),
+                    ("workspace_update", self.workspaces.update),
+                    ("workspace_set_default", self.workspaces.set_default),
+                    ("workspace_detach", self.workspaces.detach),
+                    ("workspace_agent_get", runs.get),
+                    ("workspace_agent_configure", runs.configure),
+                ),
+            ),
+        ]
         self._creation = None
         if agent_management:
             caller, target, control = agent_management
-            self._creation = dispatcher or Dispatcher(
-                None, project_agents=project_agents(db, caller, target, {})[0]
-            )
+            self._creation = dispatcher
             agents = ProjectAgents(
                 self._agents,
                 runs,
@@ -229,11 +236,11 @@ class ProjectProtocol:
                 human_input_enabled=human_input_enabled,
                 lookup_endpoint=lookup_endpoint,
             )
-            candidates.update(agents.handlers())
+            groups.append(("ProjectAgents", agents.handlers().items()))
             self.agent_deletions = agents.deletions(db, self.workspaces)
-            candidates[DELETE] = self.agent_deletions.delete
+            groups.append(("AgentDeletions", [(DELETE, self.agent_deletions.delete)]))
             members = RoomMembers(db, self._rooms, self._agents, agents.read_branch)
-            candidates.update(members.handlers())
+            groups.append(("RoomMembers", members.handlers().items()))
             chat = RoomChat(
                 caller,
                 self._projects.queries,
@@ -250,18 +257,22 @@ class ProjectProtocol:
                 self._agents,
                 self._rooms,
             )
-            candidates.update(
-                {
-                    SEND: chat.send,
-                    READ: chat.read,
-                    ARCHIVE: chat.archive,
-                    RESPOND: chat.respond,
-                    SET_DEFAULT: chat.set_default_branch,
-                    agent_messages.SEND: messages.send,
-                    agent_messages.GET: messages.get,
-                    agent_messages.MANAGED_SEND: messages.send_managed,
-                }
+            groups.append(
+                (
+                    "RoomChat/AgentMessages",
+                    (
+                        (SEND, chat.send),
+                        (READ, chat.read),
+                        (ARCHIVE, chat.archive),
+                        (RESPOND, chat.respond),
+                        (SET_DEFAULT, chat.set_default_branch),
+                        (agent_messages.SEND, messages.send),
+                        (agent_messages.GET, messages.get),
+                        (agent_messages.MANAGED_SEND, messages.send_managed),
+                    ),
+                )
             )
+        candidates = unique_handlers(*groups)
         self._handlers: dict[str, tuple[Callable, Signature]] = {}
         for action, handler in candidates.items():
             self._handlers[action] = (handler, signature(handler))

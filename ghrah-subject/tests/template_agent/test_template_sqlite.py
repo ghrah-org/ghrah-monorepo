@@ -6,7 +6,7 @@ from contextlib import closing
 from threading import Barrier
 
 import pytest
-from ghrah_subject.adapters.persistence.creation_store import SQLiteCreationStore
+from ghrah_subject.bootstrap.composition import creation_registry
 from ghrah_subject.entity import ProjectAgentCreateInputDTO
 from ghrah_subject.entity.creation import CoreReceipt
 from ghrah_subject.projects import Projects
@@ -155,7 +155,7 @@ def test_reference_counts_come_from_registered_exact_revision_and_finished_tombs
         first = store.create("owner", request_id="id", config=CONFIG).value
         ref = first["template_id"]
         store.update(template_id=ref, expected_revision=1, config={"title": "current"})
-        agents = SQLiteCreationStore(db)
+        agents = creation_registry(db)
         for index, revision in enumerate([1, 1, 1, 2, 2, 2], 1):
             request = ProjectAgentCreateInputDTO(
                 f"a{index}", project["project_id"], ref, revision, f"agent{index}"

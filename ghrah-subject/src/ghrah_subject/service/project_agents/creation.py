@@ -5,20 +5,21 @@ import asyncio
 from ...entity.common import CallContext, SubjectError
 from ...entity.creation import CreationError, Effect, Intent
 from ...entity.project_agents import ProjectAgentCreateInputDTO, ProjectAgentCreateOutputDTO
-from .ports import CoreAgents, CreationStore
+from .ports import CoreAgents
 from .recovery import CreationRecovery
+from .registry import CreationRegistry
 
 
 class AgentCreation:
     def __init__(
         self,
-        store: CreationStore,
+        registry: CreationRegistry,
         core: CoreAgents,
         recovery: CreationRecovery | None = None,
         *,
         paused: bool = False,
     ) -> None:
-        self._store = store
+        self._registry = registry
         self._core = core
         self._recovery = recovery
         self._paused = paused
@@ -30,7 +31,7 @@ class AgentCreation:
         """同号异参在等待前拒绝。等待者取消不撤销原调用。"""
         if not ctx.principal:
             raise SubjectError("ACCESS_DENIED", "缺少受信主体")
-        accepted = self._store.accept(ctx.principal, request, allow_new=not self._paused)
+        accepted = self._registry.accept(ctx.principal, request, allow_new=not self._paused)
         if accepted.relation is not None:
             return ProjectAgentCreateOutputDTO(accepted.relation, False)
         key = accepted.intent.payload.request_id
@@ -62,7 +63,7 @@ class AgentCreation:
         effect: Effect = "NO_EFFECT"
 
         def check() -> None:
-            self._store.check_dispatch(intent)
+            self._registry.check_dispatch(intent)
 
         try:
             if not created and self._recovery:
@@ -80,7 +81,7 @@ class AgentCreation:
             check()
             receipt = await self._core.create(ctx, intent, check)
             effect = receipt.effect
-            registered = self._store.register(intent, receipt)
+            registered = self._registry.register(intent, receipt)
             return ProjectAgentCreateOutputDTO(
                 registered.value, created or registered.changed or effect == "EFFECT_OCCURRED"
             )

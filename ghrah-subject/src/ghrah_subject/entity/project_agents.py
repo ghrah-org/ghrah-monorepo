@@ -1,6 +1,6 @@
 """项目 Agent 创建的公开字段。调用主体仅来自受信上下文。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from .agent_assembly import AbilityRef, SelectedMember
@@ -27,7 +27,9 @@ class ProjectAgent:
     description: str
     revision: int
     archived: bool
-    deletion_state: Literal["deleting", "deleted"] | None = None
+    deletion_state: Literal["deleting", "deleted"] | None = field(
+        default=None, metadata={"omit_none": True}
+    )
 
 
 @dataclass(frozen=True, slots=True)

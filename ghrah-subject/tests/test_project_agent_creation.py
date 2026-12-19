@@ -13,6 +13,7 @@ from ghrah.core import open_core
 from ghrah.errors import CoreError
 from ghrah_core.project_runtime.contracts import SUBJECT_PRINCIPAL
 from ghrah_core.project_runtime.project_agents import ProjectAgents
+from ghrah_subject.entity.common import StorageError
 from ghrah_subject.projects import Projects
 from ghrah_subject.storage import SubjectError, open_database
 from template_fixture import TemplateFixture
@@ -197,7 +198,8 @@ def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):
         """)
         with pytest.raises(SubjectError, match="登记结果待确认") as error:
             store.finish(payload["request_id"], receipt["agent_id"])
-        assert isinstance(error.value.__cause__, sqlite3.IntegrityError)
+        assert isinstance(error.value.__cause__, StorageError)
+        assert isinstance(error.value.__cause__.__cause__, sqlite3.IntegrityError)
         assert store.list(project_id=project_id)["items"] == []
         db.execute("DROP TRIGGER fail_relation")
 

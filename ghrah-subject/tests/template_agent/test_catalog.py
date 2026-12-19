@@ -12,6 +12,7 @@ from ghrah_subject.adapters.agentconf import LocalEndpoints
 from ghrah_subject.adapters.kernel import ability_catalog
 from ghrah_subject.bootstrap.composition import compose_templates
 from ghrah_subject.entity.common import CallContext, SubjectError
+from ghrah_subject.serialization import encode
 from jsonschema import Draft202012Validator
 
 CTX = CallContext("observer", "/browser", "call", None)
@@ -54,7 +55,7 @@ async def test_catalog_results_match_exported_wire_shapes():
         {"items": [member], "next_cursor": None},
     )
     for action in ("template_endpoints", "template_member_options"):
-        result = await dispatcher.invoke(CTX, action, {})
+        result = encode(await dispatcher.invoke(CTX, action, {}))
         assert result["items"]
         path = (
             Path(__file__).resolve().parents[2]
@@ -99,7 +100,7 @@ async def test_remote_projects_only_names_and_never_switches_source(monkeypatch)
         OSError(),
         {"items": [], "next_cursor": "alpha"},
     )
-    assert await dispatcher.invoke(CTX, "template_endpoints", {}) == {
+    assert encode(await dispatcher.invoke(CTX, "template_endpoints", {})) == {
         "items": ["alpha"],
         "next_cursor": "alpha",
     }

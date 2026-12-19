@@ -6,7 +6,8 @@ import pytest
 from ghrah_subject.adapters.persistence.template_reader import SQLiteTemplateReader
 from ghrah_subject.entity import ProjectAgentCreateInputDTO
 from ghrah_subject.entity.common import SubjectError
-from ghrah_subject.routing.template_models import decode, encode
+from ghrah_subject.routing.template_models import decode
+from ghrah_subject.serialization import encode
 from ghrah_subject.service.project_agents.assembly import assemble
 
 

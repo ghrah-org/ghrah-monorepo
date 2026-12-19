@@ -11,7 +11,8 @@ from ghrah_subject.entity.template_dto import (
     TemplateCreateInputDTO,
     TemplateUpdateInputDTO,
 )
-from ghrah_subject.routing.template_models import decode, encode
+from ghrah_subject.routing.template_models import decode
+from ghrah_subject.serialization import encode
 from ghrah_subject.service.templates.queries import TemplateQueries
 from ghrah_subject.storage import SubjectError, Write
 

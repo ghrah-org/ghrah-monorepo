@@ -3,12 +3,14 @@
 from ...entity.common import CallContext
 from ...entity.project_agents import ProjectAgentCreateInputDTO, ProjectAgentCreateOutputDTO
 from ...service.project_agents.creation import AgentCreation
+from ..actions import Action, implements
 
 
 class ProjectAgentFacade:
     def __init__(self, service: AgentCreation) -> None:
         self._service = service
 
+    @implements(Action.PROJECT_AGENT_CREATE)
     async def create(
         self, ctx: CallContext, request: ProjectAgentCreateInputDTO
     ) -> ProjectAgentCreateOutputDTO:

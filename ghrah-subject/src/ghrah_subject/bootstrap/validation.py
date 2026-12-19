@@ -4,6 +4,8 @@ import json
 from collections.abc import Collection
 from importlib.resources import files
 
+from ghrah_core.project_runtime.manager_contract import ABILITY_LIST, BRANCH_CONFIGURATION
+
 from .. import agent_messages, room_chat, room_members, storage_settings
 from ..ability_choices import ACTION as ABILITY_CHOICES
 from ..ability_hosts import PUBLISH as PUBLISH_TOOLS
@@ -109,8 +111,8 @@ def validate_contract(
     legacy: Collection[str],
     payloads: dict,
     project_payloads: dict,
-) -> None:
-    """核对发布定义、显式模板动作和旧实现集合，禁用能力由宿主单独过滤。"""
+) -> dict:
+    """检查发布与分派，返回已经按最终 Scheme 校验的大载荷配置。"""
     declared = contract["schemes"]
     _same("Scheme", [s["name"] for s in schemes], declared.keys())
     for spec in schemes:
@@ -157,8 +159,29 @@ def validate_contract(
             "path": template_route_path(action),
         }:
             raise ValueError(f"{action} 浏览器路由不一致")
-    if project_payloads.get(Action.PROJECT_AGENT_CREATE) != ["request", "result"]:
-        raise ValueError("project_agent_create 载荷方向不一致")
+    extra = {
+        "project_agent_get": ["result"],
+        BRANCH_CONFIGURATION: ["result"],
+        ABILITY_LIST: ["result"],
+        room_chat.SEND: ["request"],
+        room_chat.RESPOND: ["request"],
+    }
+    project = {}
+    for group in (payloads, project_payloads, extra):
+        if conflict := project.keys() & group.keys():
+            raise ValueError(f"project 载荷重复声明 {sorted(conflict)}")
+        project.update(group)
+    effective = {
+        "project": project,
+        "agent-templates": payloads,
+        HOST_SCHEME["name"]: {name: ["request", "result"] for name in HOST_SCHEME["actions"]},
+    }
+    validate_payloads(effective, declared)
+    return effective
+
+
+def validate_payloads(effective: dict, declared: dict) -> None:
+    """核对传给 Provider 的最终方向，包含本应走普通载荷的模板查询。"""
     directions = {
         "template_create": ["request", "result"],
         "template_update": ["request", "result"],
@@ -166,7 +189,12 @@ def validate_contract(
         "template_get": ["result"],
         "template_members": ["result"],
         "template_member_options": ["result"],
+        "project_agent_create": ["request", "result"],
     }
-    for action in directions.keys() | payloads.keys():
-        if payloads.get(action) != directions.get(action):
-            raise ValueError(f"{action} 载荷方向不一致")
+    for scheme in ("project", "agent-templates"):
+        actual = effective[scheme]
+        for action in actual.keys() | (set(declared[scheme]["actions"]) & set(Action)):
+            if action not in declared[scheme]["actions"] or (
+                action in Action and actual.get(action, []) != directions.get(action, [])
+            ):
+                raise ValueError(f"{scheme} {action} 载荷方向不一致")

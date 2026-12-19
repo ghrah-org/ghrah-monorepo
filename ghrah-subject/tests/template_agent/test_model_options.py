@@ -9,11 +9,11 @@ import pytest
 from agentconf import AgentsConfig
 from aiohttp import web
 from ghrah.agents.model_options import ModelOptions
-from ghrah_subject.adapters.persistence.creation_store import SQLiteCreationStore
 from ghrah_subject.agent_runtime.endpoint_options import CHAT, MESSAGES, RESPONSES, model_parameters
 from ghrah_subject.agent_runtime.settings import ConfigurationError
+from ghrah_subject.bootstrap.composition import creation_registry
 from ghrah_subject.entity.common import SubjectError
-from ghrah_subject.routing.template_models import encode
+from ghrah_subject.serialization import encode
 from project_execution_fixture import model_edition
 from template_fixture import TemplateFixture
 from test_project_execution import _edition, _wait_delivery
@@ -22,7 +22,7 @@ from test_project_execution import _edition, _wait_delivery
 def _accept(creation, **patch):
     db, request = creation
     TemplateFixture(db).update(template_id=request.template_id, expected_revision=2, config=patch)
-    return SQLiteCreationStore(db).accept("owner", replace(request, template_revision=3)).intent
+    return creation_registry(db).accept("owner", replace(request, template_revision=3)).intent
 
 
 @pytest.mark.parametrize(
@@ -57,7 +57,7 @@ def test_sparse_creation_payload_round_trips_without_changing_old_keys(creation,
     assert ("model_options" in payload) == bool(expected)
     assert payload.get("model_options", {}) == expected
     assert ModelOptions.validate_wire(expected).model_dump(exclude_none=True) == expected
-    assert SQLiteCreationStore(db).load_pending(intent.payload.request_id) == intent
+    assert creation_registry(db).store.load_pending(intent.payload.request_id) == intent
     assert json.loads(db.execute("SELECT payload FROM agent_creations").fetchone()[0]) == payload
 
 

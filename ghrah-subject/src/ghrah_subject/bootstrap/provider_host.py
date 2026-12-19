@@ -10,7 +10,7 @@ from ..entity.template_config import TemplateWrite
 from ..results import Write
 from ..routing.actions import Action
 from ..routing.dispatch import Dispatcher
-from ..routing.template_models import encode
+from ..serialization import encode
 from ..template_protocol import RESOURCE
 
 
@@ -45,7 +45,7 @@ async def invoke_template(
         return ProviderResult(
             encode(result.value), "EFFECT_OCCURRED" if result.changed else "NO_EFFECT"
         )
-    return ProviderResult(result, "NO_EFFECT")
+    return ProviderResult(encode(result), "NO_EFFECT")
 
 
 async def invoke_creation(

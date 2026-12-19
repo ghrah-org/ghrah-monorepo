@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from ...entity.common import SubjectError
 from ...entity.persistence import CreationKey
 from ...entity.template_config import TemplateDetail, TemplateWrite
-from ...routing.template_models import encode
+from ...serialization import encode
 from ...storage import once, transaction
 from .template_codec import decode_receipt, encode_columns
 from .template_reader import SQLiteTemplateReader

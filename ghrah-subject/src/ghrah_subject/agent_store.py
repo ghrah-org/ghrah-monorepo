@@ -4,7 +4,7 @@ import sqlite3
 
 from .adapters.persistence.creation_store import RELATIONS, relation
 from .projects import require_project
-from .routing.template_models import encode
+from .serialization import encode
 from .storage import SubjectError, Write, transaction
 from .validation import PAGE_SIZE, page, page_args, resource_id, revision, text
 

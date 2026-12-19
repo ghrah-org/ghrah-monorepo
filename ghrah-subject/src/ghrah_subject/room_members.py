@@ -4,6 +4,7 @@ import sqlite3
 from collections.abc import Awaitable, Callable
 
 from .agent_store import AgentStore
+from .legacy_handlers import unique_handlers
 from .projects import require_project
 from .rooms import Rooms
 from .storage import SubjectError, Write, transaction
@@ -29,7 +30,9 @@ class RoomMembers:
 
     def handlers(self) -> dict:
         """返回 Room 资源上的成员管理动作。"""
-        return dict(zip(ACTIONS, (self.list, self.add, self.remove), strict=True))
+        return unique_handlers(
+            ("RoomMembers", zip(ACTIONS, (self.list, self.add, self.remove), strict=True))
+        )
 
     def list(
         self,

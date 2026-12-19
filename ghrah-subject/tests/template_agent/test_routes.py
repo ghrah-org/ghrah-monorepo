@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 import yaml
-from ghrah_subject.__main__ import LARGE_PAYLOADS, SCHEMES, TEMPLATE_PAYLOADS
+from ghrah_subject.bootstrap.declarations import LARGE_PAYLOADS, SCHEMES, TEMPLATE_PAYLOADS
 from ghrah_subject.bootstrap.provider_host import template_context
 from ghrah_subject.bootstrap.validation import (
     browser_templates,
@@ -21,6 +21,7 @@ from ghrah_subject.entity.template_config import TemplateDetail, TemplateWrite
 from ghrah_subject.protocol import ProjectProtocol
 from ghrah_subject.routing.actions import Action
 from ghrah_subject.routing.dispatch import Dispatcher, index_routes
+from ghrah_subject.routing.facades.project_agents import ProjectAgentFacade
 from ghrah_subject.routing.facades.templates import TemplateFacade
 from ghrah_subject.routing.routes import ROUTES
 from ghrah_subject.storage import open_database
@@ -189,7 +190,9 @@ def test_reject_wrong_principal_resource_and_permissions(
 )
 async def test_invalid_input_never_reaches_business_service(action, body):
     queries, catalog = Mock(), Mock()
-    dispatcher = Dispatcher(TemplateFacade(queries, catalog, Mock()))
+    dispatcher = Dispatcher(
+        {TemplateFacade: TemplateFacade(queries, catalog, Mock()), ProjectAgentFacade: None}
+    )
     with pytest.raises(SubjectError) as exc:
         await dispatcher.invoke(CTX, action, body)
     assert exc.value.code == "INVALID_ARGUMENT"
@@ -238,3 +241,131 @@ def test_project_creation_export_matches_route_and_public_relation(monkeypatch):
     del response["request_id"]
     for extra in ({}, {"deletion_state": "deleting"}, {"deletion_state": "deleted"}):
         Draft202012Validator(spec["output"]).validate({**response, **extra})
+
+
+@pytest.mark.parametrize("swap", [False, True], ids=["reuse", "swap"])
+def test_canonical_table_cannot_redirect_detail_to_members(monkeypatch, swap):
+    """同时改错默认表的输入、输出和门面，不能靠与默认表自身对比通过。"""
+    from ghrah_subject.routing import routes
+
+    original = {r.action: r for r in ROUTES}
+    substitutions = {Action.GET: Action.MEMBERS}
+    if swap:
+        substitutions[Action.MEMBERS] = Action.GET
+    changed = tuple(
+        replace(original[substitutions[r.action]], action=r.action)
+        if r.action in substitutions
+        else r
+        for r in ROUTES
+    )
+    monkeypatch.setattr(routes, "ROUTES", changed)
+    with pytest.raises(ValueError, match="template_get"):
+        Dispatcher({TemplateFacade: None, ProjectAgentFacade: None})
+
+
+def test_project_payload_cannot_override_template_result(tmp_path):
+    with open_database(tmp_path / "subject.db") as db:
+        project = ProjectProtocol(db, data_dir=tmp_path)
+        try:
+            legacy = legacy_actions(project.actions, False)
+        finally:
+            project.appearance.close()
+            project.attachments.close()
+    with pytest.raises(ValueError, match="template_archive"):
+        validate_contract(
+            load_contract(),
+            SCHEMES,
+            index_routes(ROUTES).keys(),
+            legacy,
+            TEMPLATE_PAYLOADS,
+            {**LARGE_PAYLOADS, "template_archive": ["request"]},
+        )
+
+
+def test_agent_management_must_have_explicit_creation_binding(tmp_path):
+    with open_database(tmp_path / "subject.db") as db:
+        with pytest.raises(ValueError, match="project_agent_create"):
+            ProjectProtocol(
+                db, data_dir=tmp_path, agent_management=(None, "core", {"path": "", "token": ""})
+            )
+
+
+@pytest.mark.parametrize("scheme", ["project", "agent-templates"])
+def test_each_effective_scheme_has_the_right_direction(scheme):
+    from ghrah_subject.bootstrap.validation import validate_payloads
+
+    effective = {
+        "project": {**TEMPLATE_PAYLOADS, **LARGE_PAYLOADS},
+        "agent-templates": dict(TEMPLATE_PAYLOADS),
+    }
+    declared = load_contract()["schemes"]
+    validate_payloads(effective, declared)
+    effective[scheme]["template_archive"] = ["request"]
+    with pytest.raises(ValueError, match=scheme + " template_archive"):
+        validate_payloads(effective, declared)
+
+
+def test_duplicate_bindings_report_both_sources_before_merging():
+    from ghrah_subject.legacy_handlers import unique_handlers
+
+    entries = [("room_list", Mock())]
+    with pytest.raises(ValueError, match="room_list.*Rooms.*Projects"):
+        unique_handlers(("Rooms", entries), ("Projects", entries))
+    with pytest.raises(ValueError, match="room_list.*Rooms.*Rooms"):
+        unique_handlers(("Rooms", entries + entries))
+
+
+async def test_third_facade_needs_no_dispatcher_branch(monkeypatch):
+    from ghrah_subject.entity.template_dto import TemplateListInputDTO, TemplateListOutputDTO
+    from ghrah_subject.routing import routes
+    from ghrah_subject.routing.actions import implements
+
+    class Listing:
+        @implements(Action.LIST)
+        async def list(
+            self, ctx: CallContext, request: TemplateListInputDTO
+        ) -> TemplateListOutputDTO:
+            assert ctx is CTX and request.query == "one"
+            return TemplateListOutputDTO((), None)
+
+    rows = tuple(
+        replace(row, facade=Listing, handler=Listing.list) if row.action == Action.LIST else row
+        for row in ROUTES
+    )
+    monkeypatch.setattr(routes, "ROUTES", rows)
+    bindings = {TemplateFacade: None, ProjectAgentFacade: None}
+    with pytest.raises(ValueError, match="template_list"):
+        Dispatcher(bindings)
+    with pytest.raises(ValueError, match="template_list"):
+        Dispatcher({**bindings, Listing: object()})
+    dispatcher = Dispatcher({**bindings, Listing: Listing()})
+    assert await dispatcher.invoke(CTX, "template_list", {"query": "one"}) == TemplateListOutputDTO(
+        (), None
+    )
+    with pytest.raises(SubjectError) as denied:
+        await dispatcher.invoke(CTX, "template_get", REF)
+    assert denied.value.code == "ACCESS_DENIED"
+
+
+def test_legacy_member_entries_are_checked_before_zip_becomes_a_dict(monkeypatch):
+    from ghrah_subject import room_members
+
+    original = room_members.ACTIONS
+    monkeypatch.setattr(room_members, "ACTIONS", (original[0], original[0], original[2]))
+    members = room_members.RoomMembers(None, None, None, None)
+    with pytest.raises(ValueError, match=original[0] + ".*RoomMembers"):
+        members.handlers()
+
+
+def test_missing_or_explicitly_disabled_creation_cannot_enable_agent_management(tmp_path):
+    with pytest.raises(ValueError, match="project_agent_create"):
+        Dispatcher({TemplateFacade: None})
+    dispatcher = Dispatcher({TemplateFacade: None, ProjectAgentFacade: None})
+    with open_database(tmp_path / "subject.db") as db:
+        with pytest.raises(ValueError, match="project_agent_create"):
+            ProjectProtocol(
+                db,
+                data_dir=tmp_path,
+                dispatcher=dispatcher,
+                agent_management=(None, "core", {"path": "", "token": ""}),
+            )

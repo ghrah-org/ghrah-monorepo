@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from creation_fixture import CreationFixture
+from creation_fixture import CreationFixture, creation_dispatcher
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.agents.management import AgentManagement
@@ -22,7 +22,7 @@ from ghrah_subject.agent_deletion import AgentDeletions
 from ghrah_subject.entity.creation import CoreReceipt, CreationError
 from ghrah_subject.projects import Projects
 from ghrah_subject.protocol import ProjectProtocol
-from ghrah_subject.routing.template_models import encode
+from ghrah_subject.serialization import encode
 from ghrah_subject.storage import SubjectError, open_database
 from ghrah_subject.validation import PAGE_BYTES
 from ghrah_subject.workspaces import Workspaces
@@ -81,7 +81,10 @@ def _management(core: Core) -> AgentManagement:
 @contextmanager
 def _protocol(db: sqlite3.Connection, directory: Path) -> Iterator[ProjectProtocol]:
     protocol = ProjectProtocol(
-        db, data_dir=directory, agent_management=(None, "core", {"path": "", "token": ""})
+        db,
+        data_dir=directory,
+        dispatcher=creation_dispatcher(db, None),
+        agent_management=(None, "core", {"path": "", "token": ""}),
     )
     try:
         yield protocol

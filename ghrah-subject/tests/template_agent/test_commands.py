@@ -17,6 +17,7 @@ from ghrah_subject.entity.template_config import (
     UpdateConfig,
 )
 from ghrah_subject.routing.dispatch import Dispatcher
+from ghrah_subject.routing.facades.project_agents import ProjectAgentFacade
 from ghrah_subject.routing.facades.templates import TemplateFacade
 from ghrah_subject.service.templates.commands import TemplateCommands
 from ghrah_subject.storage import open_database
@@ -128,7 +129,9 @@ def test_replay_conflicts_and_archive_decide_on_current_revision(commands):
 )
 async def test_malformed_write_never_calls_commands(action, arguments):
     commands = Mock()
-    dispatcher = Dispatcher(TemplateFacade(None, None, commands))
+    dispatcher = Dispatcher(
+        {TemplateFacade: TemplateFacade(None, None, commands), ProjectAgentFacade: None}
+    )
     with pytest.raises(SubjectError) as exc:
         await dispatcher.invoke(CTX, action, arguments)
     assert exc.value.code == "INVALID_ARGUMENT" and not commands.mock_calls

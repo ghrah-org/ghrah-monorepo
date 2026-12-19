@@ -20,6 +20,7 @@ from ..routing.facades.project_agents import ProjectAgentFacade
 from ..routing.facades.templates import TemplateFacade
 from ..service.project_agents.creation import AgentCreation
 from ..service.project_agents.recovery import CreationRecovery
+from ..service.project_agents.registry import CreationRegistry
 from ..service.templates.catalog import TemplateCatalog
 from ..service.templates.commands import TemplateCommands
 from ..service.templates.queries import TemplateQueries
@@ -36,22 +37,27 @@ def template_commands(
     )
 
 
+def creation_registry(db: sqlite3.Connection) -> CreationRegistry:
+    """为受理和登记注入同一个本地持久化端口与编号源。"""
+    return CreationRegistry(SQLiteCreationStore(db), lambda: uuid4().hex)
+
+
 def project_agents(
     db: sqlite3.Connection, caller: KernelClient, target: str, config: dict
 ) -> tuple[ProjectAgentFacade, CreationRecovery | None]:
     """未声明开关的旧发行版只允许显式同号重试。已启用时拒绝降级探测。"""
-    store = SQLiteCreationStore(db)
+    registry = creation_registry(db)
     core = KernelCoreAgents(caller, target)
     recovery = None
     if "agent_creation_recovery" in config:
         enabled = config["agent_creation_recovery"]
         if type(enabled) is not bool:
             raise ValueError("agent_creation_recovery 必须是布尔值")
-        recovery = CreationRecovery(store, core if enabled else None)
+        recovery = CreationRecovery(registry, core if enabled else None)
     paused = config.get("agent_creation_paused", False)
     if type(paused) is not bool:
         raise ValueError("agent_creation_paused 必须是布尔值")
-    service = AgentCreation(store, core, recovery, paused=paused)
+    service = AgentCreation(registry, core, recovery, paused=paused)
     return ProjectAgentFacade(service), recovery if config.get("agent_creation_recovery") else None
 
 
@@ -75,8 +81,12 @@ def compose_templates(
     )
     catalog = TemplateCatalog(endpoints, KernelAbilities(caller, abilities) if abilities else None)
     return Dispatcher(
-        TemplateFacade(
-            TemplateQueries(SQLiteTemplateReader(db)), catalog, template_commands(db, check_write)
-        ),
-        project_agents=agents,
+        {
+            TemplateFacade: TemplateFacade(
+                TemplateQueries(SQLiteTemplateReader(db)),
+                catalog,
+                template_commands(db, check_write),
+            ),
+            ProjectAgentFacade: agents,
+        }
     )
