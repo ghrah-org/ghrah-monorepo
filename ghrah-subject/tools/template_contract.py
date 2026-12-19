@@ -9,6 +9,41 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "ghrah-subject/src/ghrah_subject/bootstrap/subject_contract.json"
 
 
+def room_profiles(root: Path, service: dict, bindings: dict) -> dict:
+    """提取两个 Observer 功能的原始路径和嵌套上传声明，并核对发行版的独立 RPC 配置。"""
+    profiles = {}
+    for edition, name in (
+        ("subject-project-v2", "project"),
+        ("subject-abilities-v2", "abilities"),
+        ("ghrah", "abilities"),
+    ):
+        with (root / "examples" / edition / "distribution.toml").open("rb") as file:
+            dist = tomllib.load(file)
+        integration = dist["integrations"]["observer"]["subject"]
+        binding = dist["services"]["subject"]["bindings"][integration["binding"]]
+        if integration["feature"] != name or binding != bindings["project"]:
+            raise ValueError(f"{edition} 的 Observer 功能或 Project 绑定不一致")
+        feature = service["observer"][name]
+        settings = dist.get("settings", {}).get(integration["target"], {})
+        requests = settings.get("rpc_request_actions", {}).get("subject", [])
+        profile = {
+            "scheme": feature["scheme"],
+            "resource": feature["resource"],
+            "rpc_request_actions": [a for a in requests if a.startswith("room_")],
+            "routes": [
+                route
+                for key, route in feature["routes"].items()
+                if key.startswith("room-")
+                or route["action"].startswith("room_")
+                or route["path"].startswith(("/api/project-room/", "/api/subject/project/room-"))
+                or any(str(v).startswith("room_") for v in route.get("upload", {}).values())
+            ],
+        }
+        if profiles.setdefault(name, profile) != profile:
+            raise ValueError(f"{edition} 的 Room 发布与 {name} 不一致")
+    return profiles
+
+
 def contract(root: Path = ROOT) -> dict:
     """构建时核对两种发布模式，仅生命周期发布动作不同。"""
     with (root / "ghrah-subject/component.toml").open("rb") as file:
@@ -31,6 +66,7 @@ def contract(root: Path = ROOT) -> dict:
     feature = service["observer"]["abilities"]
     return {
         "schemes": schemes,
+        "rooms": room_profiles(root, service, bindings),
         "bindings": {key: provider["bindings"][key] for key in ("project", "agent-templates")},
         "scheme": feature["scheme"],
         "resource": feature["resource"],

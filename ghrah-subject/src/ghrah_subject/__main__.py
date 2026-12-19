@@ -19,7 +19,7 @@ from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult, check_write_result
 from ghrah_kernel.worker import connect_worker
 
-from . import agent_messages, appearance, room_attachments, room_chat, storage_settings
+from . import agent_messages, storage_settings
 from .ability_choices import ACTION as ABILITY_CHOICES
 from .ability_choices import RESOURCE as ABILITY_RESOURCE
 from .ability_choices import read_choices
@@ -35,13 +35,12 @@ from .agent_runtime.endpoint_options import endpoint_profile
 from .bootstrap.composition import compose_templates, project_agents
 from .bootstrap.declarations import (
     LARGE_PAYLOADS,
-    LARGE_WRITES,
     SCHEMES,
     TEMPLATE_PAYLOADS,
-    TEMPLATE_WRITES,
 )
 from .bootstrap.lifecycle import recover_creations
 from .bootstrap.provider_host import invoke_template, template_context
+from .bootstrap.publication import browser_publication, room_browser
 from .bootstrap.validation import (
     browser_templates,
     legacy_actions,
@@ -49,7 +48,6 @@ from .bootstrap.validation import (
     validate_contract,
 )
 from .config import SubjectConfig
-from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import BASE_BROWSER_ACTIONS, TURN_ADMISSION
 from .project_agents import USAGE as AGENT_USAGE
 from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, ProjectProtocol
@@ -58,13 +56,11 @@ from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
 from .storage import open_database
 from .template_protocol import ACTIONS as TEMPLATE_ACTIONS
 from .template_protocol import RESOURCE as TEMPLATE_RESOURCE
-from .template_protocol import template_route_path
 from .workspace_effects import DEFAULT_TIMEOUT
 from .workspace_tools import workspace_hosts
 from .workspaces import WorkspacePathError
 
 NODE = "project.management"
-HTTP_ROOT = "/api/subject/project"
 OBSERVER = Subject("ghrah", "observer", "service").ref
 
 
@@ -140,37 +136,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
             if workspace_write in observer_actions:
                 browser_actions.append(workspace_write)
                 workspace_access = "write"
-        room_chat_enabled = config.get("room_chat", False)
-        if type(room_chat_enabled) is not bool:
-            raise ValueError("room_chat 必须是布尔值")
-        required_chat = {room_chat.SEND, room_chat.READ}
-        if room_chat_enabled and (not agent_routes or not required_chat <= set(observer_actions)):
-            raise ValueError("启用 room_chat 需要项目 Agent 控制通道和 Observer 聊天动作许可")
-        set_default = room_chat.SET_DEFAULT in observer_actions
-        archive_history = room_chat_enabled and room_chat.ARCHIVE in observer_actions
-        human_input_enabled = room_chat_enabled and room_chat.RESPOND in observer_actions
-        chat_routes = (
-            room_chat.browser_routes(
-                set_default=set_default, archive=archive_history, human_input=human_input_enabled
-            )
-            if room_chat_enabled
-            else []
-        )
-        chat_actions = [route["action"] for route in chat_routes]
-        attachments_enabled = set(room_attachments.ACTIONS) <= set(observer_actions)
-        attachment_actions = room_attachments.ACTIONS if attachments_enabled else ()
-        attachment_routes = room_attachments.browser_routes() if attachments_enabled else []
-        storage_enabled = storage_settings.ACTION in observer_actions
-        storage_actions = (storage_settings.ACTION,) if storage_enabled else ()
-        appearance_routes = appearance.browser_routes(observer_actions)
-        published_actions = (
-            *browser_actions,
-            *template_routes,
-            *attachment_actions,
-            *chat_actions,
-            *storage_actions,
-            *(appearance.ACTIONS if appearance_routes else ()),
-        )
+        rooms = room_browser(config, observer_actions)
         instance_storage = config.get("instance_storage", {})
 
         async def current_endpoint_profile(name: str) -> dict | None:
@@ -214,8 +180,8 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 shell_timeout=config.get("workspace_shell_timeout_seconds", DEFAULT_TIMEOUT),
                 data_dir=subject_config.database.parent,
                 project_data_root=subject_config.project_data_root,
-                attachments_enabled=attachments_enabled,
-                human_input_enabled=human_input_enabled,
+                attachments_enabled=rooms.attachments,
+                human_input_enabled=rooms.human_input,
                 lookup_endpoint=current_endpoint_profile,
                 agent_management=(worker.caller, agent_catalog, agent_routes)
                 if agent_routes
@@ -231,17 +197,30 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
             lifetime.callback(protocol.appearance.close)
             storage_report = (
                 storage_settings.report(subject_config, config, os.environ, protocol.workspaces)
-                if storage_enabled
+                if storage_settings.ACTION in observer_actions
                 else None
             )
+            contract = load_contract()
             payloads = validate_contract(
-                load_contract(),
+                contract,
                 SCHEMES,
                 dispatcher.routes.keys(),
-                legacy_actions(protocol.actions, bool(agent_routes)),
+                legacy_actions(protocol.legacy_actions, bool(agent_routes)),
                 TEMPLATE_PAYLOADS,
                 LARGE_PAYLOADS,
             )
+
+            traditional_routes, published_actions = browser_publication(
+                config,
+                contract["rooms"],
+                observer_actions,
+                protocol.actions,
+                browser_actions,
+                template_routes,
+                rooms,
+            )
+            if missing := set(template_routes) - dispatcher.enabled_actions:
+                raise ValueError(f"模板动作未装配 {sorted(missing)}")
 
             def open_resource(context: ProviderContext, path: str) -> dict:
                 scheme = provider.bound[context.scheme_id]["name"]
@@ -376,48 +355,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                                 "node": NODE,
                                 "module": "project.js",
                                 "slots": ["project", "navigation", "room", "agent-manager"],
-                                "routes": [
-                                    {
-                                        "method": "POST",
-                                        "path": f"{HTTP_ROOT}/{name.replace('_', '-')}",
-                                        "action": name,
-                                        **(
-                                            {"timeout_ms": 12000}
-                                            if name in PROJECT_AGENT_ACTIONS
-                                            else {}
-                                        ),
-                                        **(
-                                            {"request_body_bytes": "rpc"}
-                                            if name in LARGE_WRITES
-                                            else {}
-                                        ),
-                                    }
-                                    for name in browser_actions
-                                ]
-                                + [
-                                    {
-                                        "method": "POST",
-                                        "path": template_route_path(name),
-                                        "action": name,
-                                        **(
-                                            {"request_body_bytes": "rpc"}
-                                            if name in TEMPLATE_WRITES
-                                            else {}
-                                        ),
-                                    }
-                                    for name in template_routes
-                                ]
-                                + attachment_routes
-                                + appearance_routes
-                                + chat_routes
-                                + [
-                                    {
-                                        "method": "GET",
-                                        "path": storage_settings.ROUTE,
-                                        "action": storage_settings.ACTION,
-                                    }
-                                    for _ in storage_actions
-                                ],
+                                "routes": traditional_routes,
                             },
                         )
                     finally:
@@ -429,6 +367,27 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 ):
                     raise ProviderFault(
                         "ACCESS_DENIED", "浏览器入口仅供 Observer", effect="NO_EFFECT"
+                    )
+                try:
+                    allowed = identities.grant(context.principal, "system", service)[
+                        "allowed_actions"
+                    ]
+                except ValueError as exc:
+                    raise ProviderFault(
+                        "ACCESS_DENIED", "调用主体未获授权", effect="NO_EFFECT"
+                    ) from exc
+                scheme = provider.bound[context.scheme_id]["name"]
+                if (
+                    action not in allowed
+                    or (context.provider_object_id == BROWSER and action not in published_actions)
+                    or (
+                        action not in TEMPLATE_ACTIONS
+                        and scheme
+                        != (AGENT_ACCESS_SCHEME if action == RESOLVE_AGENT else "project")
+                    )
+                ):
+                    raise ProviderFault(
+                        "ACCESS_DENIED", "动作未获授权或入口不匹配", effect="NO_EFFECT"
                     )
                 if action == storage_settings.ACTION:
                     if context.provider_object_id != BROWSER or storage_report is None:
@@ -450,15 +409,9 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                             context.provider_object_id, arguments
                         )
                     elif action in TEMPLATE_ACTIONS:
-                        try:
-                            allowed = identities.grant(context.principal, "system", service)[
-                                "allowed_actions"
-                            ]
-                        except ValueError as exc:
-                            raise SubjectError("ACCESS_DENIED", "调用主体未获授权") from exc
                         ctx = template_context(
                             context,
-                            provider.bound[context.scheme_id]["name"],
+                            scheme,
                             action,
                             allowed,
                             observer_principal,
@@ -499,9 +452,9 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                         "agent_workspace": workspace_access,
                         "agent_usage": usage_enabled,
                         **manager_flags,
-                        "room_chat": room_chat_enabled,
-                        "room_default_branch_write": room_chat_enabled and set_default,
-                        "room_history_archive": archive_history,
+                        "room_chat": rooms.chat,
+                        "room_default_branch_write": rooms.set_default,
+                        "room_history_archive": rooms.archive_history,
                     }
                 return ProviderResult(result, "NO_EFFECT")
 

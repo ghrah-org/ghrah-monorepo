@@ -8,7 +8,12 @@ from unittest.mock import Mock
 
 import pytest
 import yaml
-from ghrah_subject.bootstrap.declarations import LARGE_PAYLOADS, SCHEMES, TEMPLATE_PAYLOADS
+from ghrah_subject.bootstrap.declarations import (
+    LARGE_PAYLOADS,
+    ROOM_PAYLOADS,
+    SCHEMES,
+    TEMPLATE_PAYLOADS,
+)
 from ghrah_subject.bootstrap.provider_host import template_context
 from ghrah_subject.bootstrap.validation import (
     browser_templates,
@@ -25,6 +30,7 @@ from ghrah_subject.routing.facades.project_agents import ProjectAgentFacade
 from ghrah_subject.routing.facades.templates import TemplateFacade
 from ghrah_subject.routing.routes import ROUTES
 from ghrah_subject.storage import open_database
+from ghrah_subject.template_protocol import ACTIONS as TEMPLATE_ACTIONS
 from jsonschema import Draft202012Validator
 
 PACKAGE = Path(__file__).resolve().parents[2]
@@ -35,6 +41,8 @@ REF = {"template_id": "a" * 32}
 def test_index_is_exhaustive_unique_and_read_only():
     index = index_routes(ROUTES)
     assert set(index) == set(Action) and len(index) == 10
+    assert len({route.handler for route in ROUTES}) == 10
+    assert len({dto for route in ROUTES for dto in (route.input, route.output)}) == 20
     with pytest.raises(TypeError):
         index["template_get"] = ROUTES[0]
     first, other = ROUTES[:2]
@@ -59,7 +67,7 @@ def test_packaged_contract_covers_old_and_new_handlers_without_overlap(tmp_path)
         try:
             with pytest.raises(SubjectError, match="许可"):
                 project.open("/browser", ["project_agent_create"])
-            legacy = legacy_actions(project.actions, agent_enabled=False)
+            legacy = legacy_actions(project.legacy_actions, agent_enabled=False)
         finally:
             project.appearance.close()
             project.attachments.close()
@@ -70,6 +78,16 @@ def test_packaged_contract_covers_old_and_new_handlers_without_overlap(tmp_path)
         validate_contract(contract, SCHEMES, actions, old, payloads, LARGE_PAYLOADS)
 
     check()
+    for name in ROOM_PAYLOADS:
+        with pytest.raises(ValueError, match="重复声明.*" + name):
+            validate_contract(
+                contract,
+                SCHEMES,
+                actions,
+                legacy,
+                TEMPLATE_PAYLOADS,
+                {**LARGE_PAYLOADS, name: ["result"]},
+            )
     ordered = contract["schemes"]["agent-templates"]["actions"]
     ordered.reverse()
     with pytest.raises(ValueError, match="agent-templates.*顺序"):
@@ -116,7 +134,7 @@ def test_managed_publication_checks_resource_grants_and_feature_switch():
 def test_protocol_exposes_flat_public_shapes_from_same_routes():
     handlers = runpy.run_path(str(PACKAGE / "tools/template_handlers.py"))["handlers"]()
     for name, route in index_routes(ROUTES).items():
-        if route.action == Action.PROJECT_AGENT_CREATE:
+        if name not in TEMPLATE_ACTIONS:
             assert name not in handlers
             continue
         spec = handlers[name]
@@ -267,7 +285,7 @@ def test_project_payload_cannot_override_template_result(tmp_path):
     with open_database(tmp_path / "subject.db") as db:
         project = ProjectProtocol(db, data_dir=tmp_path)
         try:
-            legacy = legacy_actions(project.actions, False)
+            legacy = legacy_actions(project.legacy_actions, False)
         finally:
             project.appearance.close()
             project.attachments.close()
@@ -295,7 +313,7 @@ def test_each_effective_scheme_has_the_right_direction(scheme):
     from ghrah_subject.bootstrap.validation import validate_payloads
 
     effective = {
-        "project": {**TEMPLATE_PAYLOADS, **LARGE_PAYLOADS},
+        "project": {**TEMPLATE_PAYLOADS, **LARGE_PAYLOADS, **ROOM_PAYLOADS},
         "agent-templates": dict(TEMPLATE_PAYLOADS),
     }
     declared = load_contract()["schemes"]
@@ -369,3 +387,37 @@ def test_missing_or_explicitly_disabled_creation_cannot_enable_agent_management(
                 dispatcher=dispatcher,
                 agent_management=(None, "core", {"path": "", "token": ""}),
             )
+
+
+def test_only_template_configuration_writes_use_compatibility_decoder():
+    from ghrah_subject.routing.template_models import decode
+    from ghrah_subject.serialization import strict_decode
+
+    assert len(TEMPLATE_ACTIONS) == 9
+    for route in ROUTES:
+        expected = decode if route.action in (Action.CREATE, Action.UPDATE) else strict_decode
+        assert route.decoder is expected
+
+
+@pytest.mark.parametrize("action", ["room_chat_send", "room_human_input_respond"])
+def test_room_payload_directions_cannot_disappear_or_leak_to_other_schemes(action):
+    from ghrah_subject.bootstrap.validation import validate_payloads
+
+    declared = load_contract()["schemes"]
+    for scheme, name, directions in (
+        ("project", action, None),
+        ("project", action, ["result"]),
+        ("project", "room_get", ["request"]),
+        ("agent-templates", action, ["request"]),
+        ("lifecycle", action, ["request"]),
+    ):
+        effective = {
+            "project": {**TEMPLATE_PAYLOADS, **LARGE_PAYLOADS, **ROOM_PAYLOADS},
+            "agent-templates": dict(TEMPLATE_PAYLOADS),
+        }
+        if directions is None:
+            effective[scheme].pop(name)
+        else:
+            effective.setdefault(scheme, {})[name] = directions
+        with pytest.raises(ValueError, match=f"{scheme} {name}"):
+            validate_payloads(effective, declared)

@@ -70,9 +70,10 @@ def compose_templates(
     formats: list[str] | None,
     abilities: str | None,
     agents: ProjectAgentFacade | None = None,
+    domains: dict[type, object | None] | None = None,
     check_write: Callable[[dict], None] | None = None,
 ) -> Dispatcher:
-    """远程目录一经选定，运行时不切换至本地。"""
+    """装配共用分派器。额外业务域按门面类型注入，显式传入 None 表示停用。"""
     allowed = tuple(formats or ())
     endpoints = (
         RemoteEndpoints(caller, agentconf, allowed)
@@ -80,13 +81,12 @@ def compose_templates(
         else LocalEndpoints(database, allowed)
     )
     catalog = TemplateCatalog(endpoints, KernelAbilities(caller, abilities) if abilities else None)
-    return Dispatcher(
-        {
-            TemplateFacade: TemplateFacade(
-                TemplateQueries(SQLiteTemplateReader(db)),
-                catalog,
-                template_commands(db, check_write),
-            ),
-            ProjectAgentFacade: agents,
-        }
+    templates = TemplateFacade(
+        TemplateQueries(SQLiteTemplateReader(db)), catalog, template_commands(db, check_write)
     )
+    bindings = {TemplateFacade: templates, ProjectAgentFacade: agents}
+    for facade, instance in (domains or {}).items():
+        if facade in bindings:
+            raise ValueError(f"重复装配门面 {facade.__name__}")
+        bindings[facade] = instance
+    return Dispatcher(bindings)

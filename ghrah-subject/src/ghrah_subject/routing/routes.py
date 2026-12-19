@@ -6,9 +6,11 @@ from dataclasses import dataclass
 from ..entity import template_dto as dto
 from ..entity.common import CallContext
 from ..entity.project_agents import ProjectAgentCreateInputDTO, ProjectAgentCreateOutputDTO
+from ..serialization import strict_decode
 from .actions import Action
 from .facades.project_agents import ProjectAgentFacade
 from .facades.templates import TemplateFacade
+from .template_models import decode as decode_template
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,6 +20,7 @@ class RouteSpec[Facade, Input, Output]:
     output: type[Output]
     facade: type[Facade]
     handler: Callable[[Facade, CallContext, Input], Awaitable[Output]]
+    decoder: Callable[[type[Input], dict], Input] = strict_decode
 
 
 ROUTES = (
@@ -69,6 +72,7 @@ ROUTES = (
         dto.TemplateCreateOutputDTO,
         TemplateFacade,
         TemplateFacade.create,
+        decode_template,
     ),
     RouteSpec(
         Action.UPDATE,
@@ -76,6 +80,7 @@ ROUTES = (
         dto.TemplateUpdateOutputDTO,
         TemplateFacade,
         TemplateFacade.update,
+        decode_template,
     ),
     RouteSpec(
         Action.ARCHIVE,

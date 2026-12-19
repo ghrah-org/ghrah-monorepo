@@ -91,6 +91,9 @@ def test_layers_are_independent_of_database_and_host(layer):
         "value: 'ghrah_subject.adapters.persistence.Reader'",
         "__import__('sqlite3')",
         "from ...routing import dispatch",
+        "from ...rooms import Rooms",
+        "from ...room_members import RoomMembers",
+        "from ...room_chat import RoomChat",
     ],
 )
 def test_guard_detects_forbidden_dependencies(source):
@@ -124,3 +127,17 @@ def test_shared_codec_is_independent_of_entry_and_storage():
     source = (ROOT / "serialization.py").read_text()
     assert not _violations(source, "ghrah_subject", "routing")
     assert not _violations(source, "ghrah_subject", "adapters")
+
+
+def test_generic_dispatch_has_no_domain_specific_decoding():
+    source = (ROOT / "routing/dispatch.py").read_text()
+    imports = {
+        node.module for node in ast.walk(ast.parse(source)) if isinstance(node, ast.ImportFrom)
+    }
+    assert not {"template_models", "entity.template_dto", "entity.template_config"} & imports
+    assert not _violations(
+        "from ..serialization import strict_decode", "ghrah_subject.routing", "routing"
+    )
+    assert _violations(
+        "from ..adapters.persistence import Reader", "ghrah_subject.routing", "routing"
+    )

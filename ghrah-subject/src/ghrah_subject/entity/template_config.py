@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from typing import Literal
 
+from .common import CommandResult
+
 TEMPLATE_FORMAT = "ghrah.agent-templates.v1"
 ENDPOINT_NAME_LIMIT = 256
 
@@ -171,8 +173,7 @@ class UpdateConfig:
 
 
 @dataclass(frozen=True, slots=True)
-class TemplateWrite:
+class TemplateWrite(CommandResult):
     """本次是否产生写入与返回的业务详情相互独立。"""
 
     value: TemplateDetail
-    changed: bool

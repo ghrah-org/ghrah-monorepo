@@ -181,7 +181,9 @@ class SubjectHarness:
             ready.set()
             await stop.wait()
 
-        provider = Mock(bound={"project": {"name": "project"}}, serve=serve)
+        provider = Mock(
+            bound={name: {"name": name} for name in ("project", "agent-templates")}, serve=serve
+        )
         factory = Mock(return_value=provider)
         with self.patch.context() as patch:
             for key in ENV_KEYS:

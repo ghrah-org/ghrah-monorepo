@@ -6,14 +6,16 @@ from importlib.resources import files
 
 from ghrah_core.project_runtime.manager_contract import ABILITY_LIST, BRANCH_CONFIGURATION
 
-from .. import agent_messages, room_chat, room_members, storage_settings
+from .. import storage_settings
 from ..ability_choices import ACTION as ABILITY_CHOICES
 from ..ability_hosts import PUBLISH as PUBLISH_TOOLS
 from ..ability_hosts import SCHEME as HOST_SCHEME
 from ..agent_access import ACTION as RESOLVE_AGENT
-from ..project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
+from ..protocol import AGENT_REQUIRED
 from ..routing.actions import Action
 from ..template_protocol import ACTIONS, HTTP_ROOT, template_route_path
+from .declarations import ROOM_ACTIONS, ROOM_PAYLOADS
+from .publication import check_profiles
 
 _CREATE_PATH = "/api/subject/project/project-agent-create"
 
@@ -63,16 +65,7 @@ def browser_templates(config: dict, allowed: Collection[str]) -> tuple[str, ...]
 
 def legacy_actions(project: Collection[str], agent_enabled: bool) -> tuple[str, ...]:
     """清点旧处理器。未装配 Agent 控制时仍核对条件注册的声明，不据此授权。"""
-    disabled = (
-        ()
-        if agent_enabled
-        else (
-            *(a for a in PROJECT_AGENT_ACTIONS if a != Action.PROJECT_AGENT_CREATE),
-            *room_members.ACTIONS,
-            *room_chat.ACTIONS,
-            *agent_messages.ACTIONS,
-        )
-    )
+    disabled = () if agent_enabled else tuple(a for a in AGENT_REQUIRED if a not in Action)
     return (
         *project,
         *disabled,
@@ -124,8 +117,13 @@ def validate_contract(
         if spec["actions"] != expected["actions"]:
             raise ValueError(f"{name} 动作顺序不一致 {spec['actions']}")
     templates = declared["agent-templates"]["actions"]
-    _same("模板分派", actions, Action)
-    _same("模板和项目创建", actions, [*templates, Action.PROJECT_AGENT_CREATE])
+    _same("显式分派", actions, Action)
+    _same("独立模板", templates, ACTIONS)
+    project_actions = declared["project"]["actions"]
+    if unknown := set(actions) - set(project_actions):
+        raise ValueError(f"Project 缺少显式动作 {sorted(unknown)}")
+    _same("Project Room", [a for a in project_actions if a.startswith("room_")], ROOM_ACTIONS)
+    check_profiles(contract["rooms"])
     _same(
         "Project 模板",
         [a for a in declared["project"]["actions"] if a.startswith("template_")],
@@ -143,7 +141,11 @@ def validate_contract(
         if binding["scheme"] != name or binding["path"] != path:
             raise ValueError(f"{name} 入口绑定不一致")
     routes = contract["routes"]
-    _same("管理 HTTP", [v["action"] for v in routes.values()], actions)
+    _same(
+        "管理 HTTP",
+        [v["action"] for v in routes.values()],
+        [*templates, Action.PROJECT_AGENT_CREATE],
+    )
     if routes.get("project-agent-create") != {
         "method": "POST",
         "action": Action.PROJECT_AGENT_CREATE,
@@ -163,11 +165,9 @@ def validate_contract(
         "project_agent_get": ["result"],
         BRANCH_CONFIGURATION: ["result"],
         ABILITY_LIST: ["result"],
-        room_chat.SEND: ["request"],
-        room_chat.RESPOND: ["request"],
     }
     project = {}
-    for group in (payloads, project_payloads, extra):
+    for group in (payloads, project_payloads, ROOM_PAYLOADS, extra):
         if conflict := project.keys() & group.keys():
             raise ValueError(f"project 载荷重复声明 {sorted(conflict)}")
         project.update(group)
@@ -190,11 +190,17 @@ def validate_payloads(effective: dict, declared: dict) -> None:
         "template_members": ["result"],
         "template_member_options": ["result"],
         "project_agent_create": ["request", "result"],
+        "room_chat_send": ["request"],
+        "room_human_input_respond": ["request"],
     }
-    for scheme in ("project", "agent-templates"):
-        actual = effective[scheme]
-        for action in actual.keys() | (set(declared[scheme]["actions"]) & set(Action)):
-            if action not in declared[scheme]["actions"] or (
-                action in Action and actual.get(action, []) != directions.get(action, [])
+    checked = set(Action) | set(ROOM_ACTIONS)
+    for scheme in effective.keys() | {"project", "agent-templates"}:
+        if scheme not in declared:
+            raise ValueError(f"未知载荷入口 {scheme}")
+        actual = effective.get(scheme, {})
+        actions = set(declared[scheme]["actions"])
+        for action in actual.keys() | (actions & checked):
+            if action not in actions or (
+                action in checked and actual.get(action) != directions.get(action)
             ):
                 raise ValueError(f"{scheme} {action} 载荷方向不一致")

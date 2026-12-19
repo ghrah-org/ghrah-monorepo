@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from .agent_assembly import AbilityRef, SelectedMember
+from .common import CommandResult
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +34,5 @@ class ProjectAgent:
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentCreateOutputDTO:
+class ProjectAgentCreateOutputDTO(CommandResult):
     value: ProjectAgent
-    changed: bool

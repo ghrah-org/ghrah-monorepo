@@ -11,7 +11,6 @@ from ..serialization import adapter
 from . import routes as declarations
 from .actions import Action
 from .routes import RouteSpec
-from .template_models import decode
 
 
 def index_routes(routes: tuple[RouteSpec, ...]) -> MappingProxyType:
@@ -67,6 +66,11 @@ class Dispatcher:
             handlers[action] = partial(route.handler, instance)
         self._handlers = MappingProxyType(handlers)
 
+    @property
+    def enabled_actions(self) -> frozenset[str]:
+        """只包含装配了实例的动作，不代表调用许可。"""
+        return frozenset(self._handlers)
+
     def enabled(self, action: str) -> bool:
         """区分已声明但明确停用的能力与实际已绑定动作。"""
         return action in self._handlers
@@ -79,7 +83,7 @@ class Dispatcher:
         handler = self._handlers.get(action)
         if handler is None:
             raise SubjectError("ACCESS_DENIED", "动作未启用")
-        result = await handler(ctx, decode(route.input, arguments))
+        result = await handler(ctx, route.decoder(route.input, arguments))
         if type(result) is not route.output:
             raise TypeError(f"{action} 门面返回类型不符")
         return result

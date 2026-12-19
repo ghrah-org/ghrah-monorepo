@@ -21,5 +21,13 @@ class CallContext:
     deadline: float | None
 
 
+@dataclass(frozen=True, slots=True)
+class CommandResult:
+    """本地命令的业务值与变更证据，具体动作以独立子类声明公开值类型。"""
+
+    value: object
+    changed: bool
+
+
 class StorageError(RuntimeError):
     """存储操作失败，不能据此断定写入是否生效。"""

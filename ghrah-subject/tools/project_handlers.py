@@ -11,6 +11,7 @@ from ghrah_subject.routing.dispatch import index_routes
 from ghrah_subject.routing.routes import ROUTES
 from ghrah_subject.validation import PAGE_SIZE
 from pydantic import BaseModel, Field
+from room_handlers import handlers as room_handlers
 from template_handlers import _schema
 from template_handlers import handlers as template_handlers
 
@@ -129,15 +130,20 @@ def handlers() -> dict[str, dict]:
         actions = Projects(db).handlers()
         if actions.keys() != outputs.keys():
             raise ValueError("项目处理器与公开回包映射不一致，请核对新增或移除的动作")
-        queries = template_handlers()
-        queries[Action.PROJECT_AGENT_CREATE.value] = creation_handler()
-        if duplicates := queries.keys() & actions.keys():
-            raise ValueError(f"项目查询重复注册 {sorted(duplicates)}")
-        return {
+        result = {
             name: {
                 "handler": handler,
                 "context": ["principal"] if name in REQUEST_ACTIONS else [],
                 "output": outputs[name],
             }
             for name, handler in actions.items()
-        } | queries
+        }
+        for group in (
+            template_handlers(),
+            {Action.PROJECT_AGENT_CREATE.value: creation_handler()},
+            room_handlers(),
+        ):
+            if duplicates := result.keys() & group.keys():
+                raise ValueError(f"项目动作重复注册 {sorted(duplicates)}")
+            result.update(group)
+        return result

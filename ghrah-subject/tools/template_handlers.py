@@ -6,6 +6,7 @@ from ghrah_subject.entity.template_config import TemplateWrite
 from ghrah_subject.routing.actions import Action
 from ghrah_subject.routing.dispatch import index_routes
 from ghrah_subject.routing.routes import ROUTES
+from ghrah_subject.template_protocol import ACTIONS
 from pydantic import TypeAdapter
 
 _NOTES = {
@@ -74,7 +75,7 @@ def handlers() -> dict[str, dict]:
     """显式展开请求类型，避免反射把整个请求包在 request 字段内。"""
     result = {}
     for name, route in index_routes(ROUTES).items():
-        if route.action == Action.PROJECT_AGENT_CREATE:
+        if name not in ACTIONS:
             continue
         inputs = _schema(route.input, "validation")
         example = {}

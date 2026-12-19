@@ -162,3 +162,36 @@ def test_registration_cannot_rebind_or_use_another_intent(registry_case):
         assert conflict.value.code == "CREATION_PENDING"
     assert service.accept("other", request).relation is None
     assert service.accept("owner", request).relation.agent_id == receipt.agent_id
+
+
+async def test_agent_facade_without_control_cannot_accept_creation(creation, tmp_path):
+    from contextlib import closing
+    from unittest.mock import AsyncMock
+
+    from ghrah_subject.bootstrap.composition import compose_templates
+    from ghrah_subject.protocol import ProjectProtocol
+    from ghrah_subject.routing.facades.project_agents import ProjectAgentFacade
+    from ghrah_subject.serialization import encode
+
+    db, request = creation
+    service = AsyncMock()
+    dispatcher = compose_templates(
+        db,
+        None,
+        database=None,
+        agentconf=None,
+        formats=None,
+        abilities=None,
+        agents=ProjectAgentFacade(service),
+    )
+    action = "project_agent_create"
+    assert dispatcher.enabled(action)
+    project = ProjectProtocol(db, data_dir=tmp_path, dispatcher=dispatcher)
+    with closing(project.appearance), closing(project.attachments):
+        assert action not in project.actions
+        assert project.open("/browser", ["room_list", action]) == ["room_list"]
+        with pytest.raises(SubjectError) as exc:
+            await project.invoke("/browser", None, action, encode(request))
+        assert exc.value.code == "ACCESS_DENIED"
+        service.create.assert_not_awaited()
+        assert not db.in_transaction

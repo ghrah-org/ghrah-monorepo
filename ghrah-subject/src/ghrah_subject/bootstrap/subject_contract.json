@@ -133,6 +133,147 @@
       ]
     }
   },
+  "rooms": {
+    "project": {
+      "scheme": "project",
+      "resource": "/browser",
+      "rpc_request_actions": [],
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/api/subject/project/room-list",
+          "action": "room_list"
+        },
+        {
+          "method": "POST",
+          "path": "/api/subject/project/room-create",
+          "action": "room_create"
+        },
+        {
+          "method": "POST",
+          "path": "/api/subject/project/room-get",
+          "action": "room_get"
+        },
+        {
+          "method": "POST",
+          "path": "/api/subject/project/room-update",
+          "action": "room_update"
+        },
+        {
+          "method": "POST",
+          "path": "/api/subject/project/room-archive",
+          "action": "room_archive"
+        },
+        {
+          "method": "POST",
+          "path": "/api/subject/project/room-restore",
+          "action": "room_restore"
+        }
+      ]
+    },
+    "abilities": {
+      "scheme": "project",
+      "resource": "/browser",
+      "rpc_request_actions": [
+        "room_human_input_respond"
+      ],
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/api/subject/project/room-list",
+          "action": "room_list"
+        },
+        {
+          "method": "POST",
+          "path": "/api/subject/project/room-create",
+          "action": "room_create"
+        },
+        {
+          "method": "POST",
+          "path": "/api/subject/project/room-get",
+          "action": "room_get"
+        },
+        {
+          "method": "POST",
+          "path": "/api/subject/project/room-update",
+          "action": "room_update"
+        },
+        {
+          "method": "POST",
+          "path": "/api/subject/project/room-archive",
+          "action": "room_archive"
+        },
+        {
+          "method": "POST",
+          "path": "/api/subject/project/room-restore",
+          "action": "room_restore"
+        },
+        {
+          "method": "POST",
+          "path": "/api/subject/project/room-member-list",
+          "action": "room_member_list"
+        },
+        {
+          "method": "POST",
+          "path": "/api/subject/project/room-member-add",
+          "action": "room_member_add"
+        },
+        {
+          "method": "POST",
+          "path": "/api/subject/project/room-member-remove",
+          "action": "room_member_remove"
+        },
+        {
+          "method": "POST",
+          "path": "/api/project-room/attachment-reserve",
+          "action": "room_attachment_reserve"
+        },
+        {
+          "method": "POST",
+          "path": "/api/project-room/attachment-read",
+          "action": "room_attachment_read"
+        },
+        {
+          "method": "POST",
+          "path": "/api/project-room/attachment-upload",
+          "action": "room_attachment_begin",
+          "upload": {
+            "append": "room_attachment_append",
+            "finish": "room_attachment_finish",
+            "abort": "room_attachment_abort",
+            "max_bytes": 8388608,
+            "requires_upload_token": true
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/project-room/transcript",
+          "action": "room_chat_read"
+        },
+        {
+          "method": "POST",
+          "path": "/api/project-room/messages",
+          "action": "room_chat_send",
+          "request_body_bytes": 393216
+        },
+        {
+          "method": "POST",
+          "path": "/api/project-room/default-branch",
+          "action": "room_member_set_default_branch"
+        },
+        {
+          "method": "POST",
+          "path": "/api/project-room/transcript/archive",
+          "action": "room_chat_archive_history"
+        },
+        {
+          "method": "POST",
+          "path": "/api/project-room/respond",
+          "action": "room_human_input_respond"
+        }
+      ]
+    }
+  },
   "bindings": {
     "project": {
       "path": "/scheme/project/default",
