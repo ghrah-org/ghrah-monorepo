@@ -15,6 +15,7 @@ import pytest
 
 from ghrah_kernel.endpoint import AsyncEndpoint, NonblockingEndpoint
 from ghrah_kernel.payloads import decode_payload, encode_payload
+from ghrah_kernel.process_reconciliation import EXIT_ACK
 from ghrah_kernel.protocol import decode_envelope, encode_envelope
 from ghrah_kernel.snapshot_contract import SNAPSHOT_PAGES, page
 from ghrah_kernel.wire import MessageConnection
@@ -34,6 +35,20 @@ def fields(data):
     if message["opaque_payload"] is not None:
         message["opaque_payload"] = message["opaque_payload"].hex()
     return message
+
+
+def test_exit_ack_vectors_match_the_negotiated_builtin_contract():
+    def message(name):
+        return decode_envelope(bytes.fromhex(VECTORS[name]["frame"])[4:])
+
+    assert message("exit ack hello").meta[EXIT_ACK] is True
+    request = message("exit ack invoke")
+    assert request.meta["op"] == "invoke" and request.meta["action"] == "ack_exit"
+    fields = decode_payload(request.opaque_payload)
+    assert fields.keys() == {"domain_id", "service_key", "spawn_key"}
+    reply = message("exit ack wait")
+    assert reply.meta["effect_evidence"] == "PROVIDER_REPORTED_EFFECT"
+    assert decode_payload(reply.opaque_payload) == {**fields, "confirmed": True}
 
 
 def test_snapshot_vectors_match_the_negotiated_builtin_contract():

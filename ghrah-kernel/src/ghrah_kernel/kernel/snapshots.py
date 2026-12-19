@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ..payloads import encode_payload
+from ..process_reconciliation import EXIT_ACK
 from ..rpc_payload import MAX_SEQUENCE
 from ..snapshot_contract import MAX_SNAPSHOT_BYTES, SNAPSHOT_PAGES, page, page_capacity
 from .rpc_payload import result_budget
@@ -29,9 +30,11 @@ class FrozenSnapshot:
     expiry: asyncio.TimerHandle
 
 
-def _facts(kernel: Kernel) -> dict:
+def _facts(kernel: Kernel, session: Session) -> dict:
     return {
-        "domains": kernel.processes.statuses(),
+        "domains": kernel.processes.statuses(
+            include_confirmed=session.hello.get(EXIT_ACK) is not True
+        ),
         "policy_requests": [
             item for item in kernel.policy_requests.values() if item["status"] == "pending"
         ],
@@ -43,7 +46,7 @@ def _freeze(kernel: Kernel, session: Session, view: str) -> FrozenSnapshot:
     views = session.snapshot_views
     if len(views) >= MAX_VIEWS:
         raise KernelFault("QUOTA_EXCEEDED", "并发监督视图已满")
-    data = encode_payload(_facts(kernel))
+    data = encode_payload(_facts(kernel, session))
     if len(data) + sum(len(item.data) for item in views.values()) > MAX_SNAPSHOT_BYTES:
         raise KernelFault("QUOTA_EXCEEDED", "会话冻结的监督快照超过字节配额")
     budget = result_budget(f"invocation:{MAX_SEQUENCE}", session.frame_limit)
@@ -58,7 +61,7 @@ def _freeze(kernel: Kernel, session: Session, view: str) -> FrozenSnapshot:
 def snapshot(kernel: Kernel, session: Session, arguments: dict) -> dict:
     """处理旧请求、幂等分片读取和释放。过期后的续读不能切到新视图。"""
     if arguments == {}:
-        return _facts(kernel)
+        return _facts(kernel, session)
     if session.hello.get(SNAPSHOT_PAGES) is not True:
         raise KernelFault("NOT_SUPPORTED", "未协商监督快照分片")
     if not isinstance(arguments, dict) or arguments.keys() not in ({"view", "offset"}, {"release"}):

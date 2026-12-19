@@ -62,6 +62,61 @@ class Domain:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class ExitedDomain:
+    """保留本次开机的去重与退出证据，不引用进程、端点、任务或登记回执。"""
+
+    domain_id: str
+    service_key: str
+    spawn_key: str
+    kind: str
+    fixture: str
+    entry_key: str
+    pid: int
+    state: str
+    exit_code: int
+    expected_stop: bool
+    forced: bool
+    reaped = True
+
+    @classmethod
+    def from_domain(cls, domain: Domain) -> ExitedDomain:
+        """仅压缩已取得进程等待结果的域。"""
+        if not domain.reaped or type(domain.exit_code) is not int:
+            raise KernelFault("EXIT_BUSY", "尚未确认进程退出")
+        return cls(
+            domain.domain_id,
+            domain.service_key,
+            domain.spawn_key,
+            domain.kind,
+            domain.fixture,
+            domain.entry_key,
+            domain.process.pid,
+            domain.state,
+            domain.exit_code,
+            domain.expected_stop,
+            domain.forced,
+        )
+
+    def snapshot(self) -> dict:
+        """旧查询仍能核对终态，已退役实例不再提供方案。"""
+        return {
+            "domain_id": self.domain_id,
+            "service_key": self.service_key,
+            "spawn_key": self.spawn_key,
+            "kind": self.kind,
+            "fixture": self.fixture,
+            "entry_key": self.entry_key,
+            "pid": self.pid,
+            "state": self.state,
+            "exit_code": self.exit_code,
+            "expected_stop": self.expected_stop,
+            "forced": self.forced,
+            "reaped": True,
+            "schemes": {},
+        }
+
+
 @dataclass
 class Scheme:
     scheme_id: str

@@ -70,6 +70,7 @@ class Calls:
         if invocation is not None:
             self.results.drop(invocation)
             invocation.owner.invocation_records -= 1
+            self.kernel.processes.schedule_collection()
 
     def invoke(self, session, request, *, upload=None):
         meta = request.meta
@@ -243,6 +244,8 @@ class Calls:
         if scheme.domain_id is None:
             return
         domain = self.kernel.processes.get(scheme.domain_id)
+        if domain.reaped:
+            return
         try:
             # 取消回执不作为效果证据；只有原调用答复能够报告效果。
             await domain.peer.exchange(
@@ -319,6 +322,7 @@ class Calls:
             await self.kernel._release(obj)
             if not invocation.observed or not invocation.owner.active:
                 self.remove_record(invocation.invocation_id)
+            self.kernel.processes.schedule_collection()
             self.kernel.changed.set()
 
     async def wait(self, session, meta):

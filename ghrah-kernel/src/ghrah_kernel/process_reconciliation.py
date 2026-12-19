@@ -118,6 +118,7 @@ class ExitConfirmations:
                     raise RuntimeError(f"退出结果不匹配：{domain}")
             identity = {"service_key": launch.service, "spawn_key": launch.key, "domain_id": domain}
             evidence.submitted = True
+            receipt = None
             for attempt in range(2):
                 try:
                     receipt = await self.client.call(
@@ -125,8 +126,14 @@ class ExitConfirmations:
                     )
                     break
                 except (RemoteError, TimeoutError) as exc:
+                    if isinstance(exc, RemoteError) and exc.code == "EXIT_BUSY":
+                        # 快照冻结后仍可能产生超时待办，留到下一轮重新核对。
+                        evidence.submitted = False
+                        break
                     if attempt or not (isinstance(exc, TimeoutError) or exc.code == "WAIT_TIMEOUT"):
                         raise
+            if not evidence.submitted:
+                continue
             if receipt != {**identity, "confirmed": True} or receipt["confirmed"] is not True:
                 raise RuntimeError(f"退出确认回执不匹配：{domain}")
             del self.pending[domain]

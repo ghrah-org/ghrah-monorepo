@@ -78,7 +78,7 @@ class ExperimentHost:
 
 @asynccontextmanager
 async def open_service_chain(
-    *, observer_accepts=False, peer_accepts=False, assemble=True, kernel_env=None
+    *, observer_accepts=False, peer_accepts=False, assemble=True, kernel_env=None, exit_ack=False
 ):
     control, kernel_control = Pipe(duplex=True)
     observer, kernel_observer = Pipe(duplex=True)
@@ -144,7 +144,12 @@ async def open_service_chain(
                 process,
                 KernelClient(RpcClient(AsyncEndpoint(MessageConnection(peer)))),
             )
-            await host.control.hello(control_token, requires_ns_root=False, accept_transfers=True)
+            await host.control.hello(
+                control_token,
+                requires_ns_root=False,
+                accept_transfers=True,
+                accept_exit_ack=exit_ack,
+            )
             host.observer_token, host.peer_token = observer_token, peer_token
             if assemble:
                 await host.assemble(observer_token, observer_accepts)
@@ -183,10 +188,10 @@ async def open_service_chain(
 
 
 @asynccontextmanager
-async def open_supervised_chain(services=None, *, monitor=True):
+async def open_supervised_chain(services=None, *, monitor=True, exit_ack=False):
     from ghrah_kernel.supervisor import Supervisor
 
-    async with open_service_chain(assemble=False) as host:
+    async with open_service_chain(assemble=False, exit_ack=exit_ack) as host:
         host.supervisor = Supervisor(
             host.control, services if services is not None else DEFAULT_SERVICES, SERVICE_SCHEMES
         )

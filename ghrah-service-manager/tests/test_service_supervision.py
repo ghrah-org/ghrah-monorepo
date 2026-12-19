@@ -110,3 +110,53 @@ async def test_watch_survives_history_larger_than_a_frame(monkeypatch):
     assert host.control.shutdown_report["domain_count"] == 53
     assert not host.final_report["errors"]
     assert not host.final_report["unhandled_policy"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="机制夹具使用 POSIX 文件描述符")
+async def test_manager_confirms_only_cleaned_domains_even_without_notifications(monkeypatch):
+    """监督快照仅留下未确认的外部域和当前实例，关闭仍计入历次启动。"""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "ghrah-kernel/tests"))
+    from _mechanism.bootstrap import open_service_chain
+    from _mechanism.contracts import SERVICE_SCHEMES, mechanism_catalog
+
+    service = Service(
+        mechanism_catalog().select("ability", "ability"), (), SERVICE_SCHEMES["ability"], ()
+    )
+    async with open_service_chain(assemble=False, exit_ack=True) as host:
+        client = host.control
+        assert client.exit_ack_enabled
+        foreign = await client.spawn("other", "ability", spawn_key="unconfirmed")
+        await client.kill(foreign["domain_id"])
+        manager = ServiceManager(client, {"worker": service})
+        await manager.boot(("worker",), agent_subject=None)
+
+        async def missing_event(**kwargs):
+            await asyncio.sleep(0.01)
+            raise RemoteError(ErrorRecord("WAIT_TIMEOUT", "无通知"))
+
+        monkeypatch.setattr(client, "wait_supervision", missing_event)
+        watch = asyncio.create_task(manager.watch())
+        try:
+            for _ in range(4):
+                await manager.stop("worker")
+                await manager.start("worker")
+            async with asyncio.timeout(5):
+                while (await client.stats())["domains_confirmed"] < 4:
+                    assert not watch.done()
+                    await asyncio.sleep(0.01)
+            expected = {foreign["domain_id"], manager._running["worker"].domain_id}
+            assert {
+                d["domain_id"] for d in (await client.process_snapshot())["domains"]
+            } == expected
+            assert await manager.shutdown() == ["worker"]
+            await asyncio.wait_for(watch, 2)
+            assert [d["domain_id"] for d in (await client.process_snapshot())["domains"]] == [
+                foreign["domain_id"]
+            ]
+        finally:
+            watch.cancel()
+            await asyncio.gather(watch, return_exceptions=True)
+    report = host.control.shutdown_report
+    assert report["clean"] and report["domain_count"] == 6
+    assert report["stats"]["domains_confirmed"] == 5
+    assert report["stats"]["domains_unconfirmed"] == 1

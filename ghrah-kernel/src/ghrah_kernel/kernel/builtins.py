@@ -61,9 +61,12 @@ async def invoke_builtin(kernel, session, scheme, action, payload, source):
             )
         elif action == "ack_policy":
             result = kernel.calls.acknowledge_policy(arguments)
+        elif action == "ack_exit":
+            result = kernel.processes.acknowledge_exit(session, arguments)
         elif action == "retire":
             domain = kernel.processes.get(arguments["domain"])
-            domain.state = "stopped"
+            if not domain.reaped:
+                domain.state = "stopped"
             kernel.events.domain_closed(domain.domain_id)
             kernel.streams.domain_closed(domain.domain_id)
             kernel.mappings.invalidate()

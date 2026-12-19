@@ -26,7 +26,14 @@ from ghrah_kernel.wire import MAX_MESSAGE_BYTES, MessageConnection
 
 @asynccontextmanager
 async def connected(
-    kernel, *, legacy=False, limit=MAX_MESSAGE_BYTES, role="bootstrap", frames=None, paging=True
+    kernel,
+    *,
+    legacy=False,
+    limit=MAX_MESSAGE_BYTES,
+    role="bootstrap",
+    frames=None,
+    paging=True,
+    exit_ack=False,
 ):
     own, peer = Pipe()
 
@@ -43,7 +50,12 @@ async def connected(
             reply = await client._request("hello", credential="test", requires_ns_root=False)
             client.session = reply.meta
         else:
-            await client.hello("test", requires_ns_root=False, accept_snapshot_pages=paging)
+            await client.hello(
+                "test",
+                requires_ns_root=False,
+                accept_snapshot_pages=paging,
+                accept_exit_ack=exit_ack,
+            )
         yield client
     finally:
         await client.aclose()

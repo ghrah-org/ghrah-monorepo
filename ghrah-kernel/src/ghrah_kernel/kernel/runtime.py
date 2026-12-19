@@ -12,11 +12,13 @@ from collections import deque
 from ..context import CallerBinding
 from ..endpoint import AsyncEndpoint, Endpoint, EndpointFactory
 from ..launch import LaunchCatalog
+from ..process_reconciliation import EXIT_ACK
 from ..protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, encode_envelope
 from ..rpc_payload import MAX_SEQUENCE, REQUESTS, RESULTS, RPC_PAYLOAD
 from ..snapshot_contract import SNAPSHOT_PAGES
 from ..wire import MAX_MESSAGE_BYTES, MessageTooLarge, message_wire
 from .calls import Calls, encode_wait
+from .diagnostics import stats
 from .events import Events
 from .mappings import Mappings
 from .processes import Processes
@@ -75,7 +77,17 @@ class Kernel:
             "kernel.proc",
             "kernel.proc/e1",
             frozenset(
-                {"spawn", "kill", "status", "wait", "drain", "retire", "snapshot", "ack_policy"}
+                {
+                    "spawn",
+                    "kill",
+                    "status",
+                    "wait",
+                    "drain",
+                    "retire",
+                    "snapshot",
+                    "ack_policy",
+                    "ack_exit",
+                }
             ),
         )
         self.schemes[self.sys_id] = Scheme(
@@ -127,7 +139,15 @@ class Kernel:
         binding = CallerBinding(principal, resolution_scope, diagnostics)
         endpoint = self.endpoint_factory(message_wire(connection))
         task = asyncio.create_task(self._serve_caller(endpoint, credential, role, domain, binding))
-        self._connections.append((endpoint, task))
+        entry = (endpoint, task)
+        self._connections.append(entry)
+
+        def finished(task: asyncio.Task) -> None:
+            self._connections.remove(entry)
+            if not task.cancelled() and task.exception():
+                self.errors.append(repr(task.exception()))
+
+        task.add_done_callback(finished)
 
     async def _serve_caller(self, endpoint, credential, role, domain, binding) -> None:
         session = None
@@ -193,6 +213,7 @@ class Kernel:
                             results=message.meta.get(RESULTS),
                             requests_enabled=message.meta.get(REQUESTS),
                             snapshot_pages=message.meta.get(SNAPSHOT_PAGES),
+                            exit_ack=message.meta.get(EXIT_ACK),
                             frame_limit=endpoint.max_bytes,
                         )
                     except KernelFault as exc:
@@ -227,6 +248,9 @@ class Kernel:
                 for invocation in list(self.invocations.values()):
                     if invocation.owner is session:
                         self.calls.unobserve(invocation)
+                self.sessions.pop(session.session_id, None)
+                self.mappings.invalidate()
+                self.processes.collect()
             await endpoint.aclose()
 
     def _new_session(
@@ -244,6 +268,7 @@ class Kernel:
         results=False,
         requests_enabled=False,
         snapshot_pages=False,
+        exit_ack=False,
         frame_limit=MAX_MESSAGE_BYTES,
     ) -> Session:
         CallerBinding(principal, resolution_scope, diagnostics)
@@ -286,9 +311,12 @@ class Kernel:
                 ),
             }
             if role == "bootstrap":
-                session.hello["proc_handle"] = self._root_handle(
-                    session, self.proc_id, self.schemes[self.proc_id].actions
-                )
+                actions = self.schemes[self.proc_id].actions
+                if exit_ack is True:
+                    session.hello[EXIT_ACK] = True
+                else:
+                    actions = actions - {"ack_exit"}
+                session.hello["proc_handle"] = self._root_handle(session, self.proc_id, actions)
                 session.hello["supervision_events"] = self.new_id("supervision_events")
                 if snapshot_pages is True:
                     session.hello[SNAPSHOT_PAGES] = True
@@ -504,6 +532,7 @@ class Kernel:
         if not obj.root and scheme.domain_id is not None:
             domain = self.processes.get(scheme.domain_id)
             await self.close_provider(domain, scheme.scheme_id, obj.provider_object_id)
+        self.processes.schedule_collection()
 
     async def _close(self, session, reference):
         handle = session.handles.pop(reference, None)
@@ -516,6 +545,7 @@ class Kernel:
                 obj = self.objects[handle.object_id]
                 obj.refs -= 1
                 await self._release(obj)
+            self.processes.schedule_collection()
             self.changed.set()
             return {"closed": True}
         invocation = self.invocations.get(reference)
@@ -524,43 +554,9 @@ class Kernel:
             return {"closed": True}
         raise KernelFault("INVALID_HANDLE", "引用不属于当前会话或已经关闭")
 
-    def stats(self):
-        return {
-            "kernel_pid": os.getpid(),
-            "version": self.version,
-            "domains_live": sum(not x.reaped for x in self.processes.domains.values()),
-            "domains_reaped": sum(x.reaped for x in self.processes.domains.values()),
-            "sessions_active": sum(x.active for x in self.sessions.values()),
-            "handles": sum(len(x.handles) for x in self.sessions.values()),
-            "objects": len(self.objects),
-            "invocations": len(self.invocations),
-            "inflight": sum(not x.task.done() for x in self.invocations.values()),
-            "reference_records": len(self.references.nodes),
-            "revocation_tombstones": len(self.references.bases) + len(self.references.domains),
-            "revocation_revision": self.references.revision,
-            "late_replies": self.calls.late_replies,
-            "pending_install_events": sum(
-                x.events.qsize() for x in self.sessions.values() if x.active
-            ),
-            "event_records": len(self.events.records),
-            "pending_subscriptions": len(self.events.pending),
-            "queued_events": sum(len(x.queue) for x in self.events.records.values()),
-            "channels": len(self.streams.records),
-            **self.mappings.stats(),
-            "pipe_fds": sum(
-                (x.read_fd >= 0) + (x.write_fd >= 0) for x in self.streams.records.values()
-            ),
-            "io_waiters": sum(len(x.watchers) for x in self.streams.records.values()),
-            "event_waiters": sum(x.waiting for x in self.events.records.values())
-            + sum(x.waiting_events for x in self.sessions.values()),
-            "event_record_waiters": sum(x.waiting for x in self.events.records.values()),
-            "supervision_waiters": sum(x.waiting_supervision for x in self.sessions.values()),
-            "pending_supervision_events": sum(
-                x.supervision.qsize() for x in self.sessions.values() if x.active
-            ),
-            "policy_requests": len(self.policy_requests),
-            "snapshot_views": sum(len(x.snapshot_views) for x in self.sessions.values()),
-        }
+    def stats(self) -> dict:
+        """读取当前资源及本次开机的累计进程计数。"""
+        return stats(self)
 
     async def aclose(self):
         if self.shutdown.task is not None:
@@ -570,9 +566,10 @@ class Kernel:
         self.mappings.aclose()
         self.streams.aclose()
         await self.processes.aclose()
-        for endpoint, _ in self._connections:
+        connections = tuple(self._connections)
+        for endpoint, _ in connections:
             await endpoint.aclose()
-        await asyncio.gather(*(task for _, task in self._connections))
+        await asyncio.gather(*(task for _, task in connections))
         if self.shutdown.response_task:
             await self.shutdown.response_task
         await asyncio.gather(*(x.task for x in list(self.invocations.values())))
@@ -585,7 +582,12 @@ class Kernel:
     def report(self):
         return {
             "stats": self.stats(),
-            "domains": [d.snapshot() for d in self.processes.domains.values()],
+            "domains": [
+                d.snapshot()
+                for d in itertools.chain(
+                    self.processes.domains.values(), self.processes.history.values()
+                )
+            ],
             "errors": list(self.errors),
             "policy_decisions": list(self.policy_decisions),
             "unhandled_policy": self.unhandled_policy,
