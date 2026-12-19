@@ -5,11 +5,13 @@
 import asyncio
 from dataclasses import replace
 from hashlib import sha256
+from unittest.mock import AsyncMock
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import Subject
+from ghrah_kernel.kernel_client import CallResult
 from ghrah_kernel.provider import ProviderFault
 from ghrah_kernel.rpc_requests import request_capacity
 from ghrah_observer_backend.registration import MAX_REQUEST_BODY_BYTES, parse_route
@@ -117,6 +119,26 @@ async def test_module_urls_change_with_content_at_the_same_node(setup, tmp_path)
                     assert stale.status == 404
             previous = url
             assert await registry.withdraw(context.caller_domain_id)
+
+
+async def test_delivered_value_survives_cleanup_failure(setup, tmp_path) -> None:
+    """清理观察引用失联时，HTTP 仍返回原值并归还发布的在途计数。"""
+    caller, registry, context, payload = setup
+    await registry.publish(context, payload)
+    caller.invoke = AsyncMock(return_value="one")
+    caller.wait = AsyncMock(
+        return_value=CallResult(
+            "one", "COMPLETED", "DISPATCHED", "PROVIDER_REPORTED_EFFECT", {"count": 1}, None
+        )
+    )
+    caller.close = AsyncMock(side_effect=OSError())
+    async with TestClient(TestServer(application(registry, tmp_path))) as client:
+        async with client.get("/api/counter") as response:
+            assert response.status == 200
+            assert await response.json() == {"count": 1}
+    assert registry.visible("first").inflight == 0
+    caller.invoke.assert_awaited_once()
+    caller.close.assert_awaited_once_with("one")
 
 
 async def test_withdraw_fences_registration_waiting_for_open(setup, monkeypatch):
