@@ -36,11 +36,14 @@ async def run() -> None:
             theme_css = Path(config["style_root"]).resolve() / "theme.css"
             if not theme_css.is_file():
                 raise ValueError(f"缺少样式组件构建产物：{theme_css}")
+        service_id = config["service_id"]
+        if not isinstance(service_id, str) or not service_id.strip():
+            raise ValueError("Observer 服务标识无效")
         assets = {
             key: Path(value).resolve(strict=True) for key, value in config["asset_roots"].items()
         }
-        if any(not path.is_dir() for path in assets.values()):
-            raise ValueError("构件产物目录无效")
+        if any(not isinstance(key, str) or not key.strip() for key in assets):
+            raise ValueError("构件标识无效")
         registry = Registry(
             worker.caller,
             assets,
@@ -49,7 +52,7 @@ async def run() -> None:
             rpc_request_actions=config.get("rpc_request_actions", {}),
         )
         for component in config.get("observer_publications", {}):
-            grant = identities.grant(publisher_id(component), "system", config["service_id"])
+            grant = identities.grant(publisher_id(component), "system", service_id)
             if "register" not in grant["allowed_actions"]:
                 raise ValueError(f"受管构件没有登记许可 {component}")
         administrator = config["administrator"]
@@ -77,7 +80,7 @@ async def run() -> None:
             host_adapter = ProviderHost(
                 RegistryFacade(registry.registrations, url),
                 identities,
-                config["service_id"],
+                service_id,
                 administrator,
                 frozenset(assets),
                 lambda key: provider.bound[key]["name"],

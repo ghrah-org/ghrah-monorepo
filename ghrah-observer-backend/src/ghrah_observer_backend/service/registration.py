@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """准入、发布和撤回共用一个提交点。外部等待只发生在提交之前或之后。"""
 
+import logging
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 
@@ -103,7 +104,14 @@ class Registrations:
             ]
             if len(keys) > 1:
                 raise RegistryError("CONFLICT", "域对应多个兼容组件")
-            return await self._change(keys[0], None) if keys else False
+            if keys:
+                return await self._change(keys[0], None)
+            if any(
+                isinstance(entry, Managed) and entry.domain_id == domain
+                for entry in entries.values()
+            ):
+                logging.getLogger(__name__).info("忽略未携带代次的受管域撤回")
+            return False
         if component is None or component not in self._approved:
             raise RegistryError("INVALID_ARGUMENT", "未核定的受管组件")
         existing = entries.get(component)

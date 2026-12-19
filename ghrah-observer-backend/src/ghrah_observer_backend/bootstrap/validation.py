@@ -13,14 +13,19 @@ def _schemes(data: dict, source: Path) -> list[dict]:
     schemes = data.get("schemes")
     if not isinstance(schemes, dict) or schemes.keys() != _CONTRACTS.keys():
         raise ValueError(f"{source} 的 Observer 方案集合不符")
+    if {spec.scheme for spec in ROUTES.values()} != schemes.keys():
+        raise ValueError(f"{source} 的动作归属不符")
     result = []
     for name, contract in _CONTRACTS.items():
         spec = schemes[name]
+        if not isinstance(spec, dict):
+            raise ValueError(f"{source} 的 {name} 声明无效")
         actions = spec.get("actions")
         expected = {r.action.value for r in ROUTES.values() if r.scheme == name}
         if (
             spec.get("contract") != contract
             or not isinstance(actions, list)
+            or not all(isinstance(a, str) for a in actions)
             or len(actions) != len(expected)
             or set(actions) != expected
         ):

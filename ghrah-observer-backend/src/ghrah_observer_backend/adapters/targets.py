@@ -16,6 +16,7 @@ from ..forward import invoke
 
 _LOG = logging.getLogger(__name__)
 DRAIN_SECONDS = 1.0
+RPC_SECONDS = 4.0
 type Invoke = Callable[..., Awaitable[CallOutcome]]
 
 
@@ -35,9 +36,14 @@ class KernelTargets:
         self._opening: dict[str, asyncio.Task] = {}
         self._closing: set[asyncio.Task] = set()
 
+    async def _open(self, target: str, actions: tuple[str, ...]) -> dict:
+        # 同时约束等待 SDK 请求槽的时间。外层取消时仍由此任务接收迟到回执。
+        async with asyncio.timeout(RPC_SECONDS):
+            return await self._caller.open_receipt(target, actions=list(actions))
+
     async def prepare(self, publication: str, target: str, actions: tuple[str, ...]) -> str:
         """打开时保留任务，确保外层取消后仍能处理迟到的句柄。"""
-        task = asyncio.create_task(self._caller.open_receipt(target, actions=list(actions)))
+        task = asyncio.create_task(self._open(target, actions))
         self._opening[publication] = task
         try:
             receipt = await asyncio.shield(task)
@@ -48,7 +54,9 @@ class KernelTargets:
         finally:
             if task.done() and (task.cancelled() or task.exception() is not None):
                 self._opening.pop(publication, None)
-        del self._opening[publication]
+        if self._opening.pop(publication, None) is None:
+            # 停机先认领了本次打开，迟到回执由回收任务处理。
+            raise RegistryError("PROVIDER_UNAVAILABLE", "目标已停止接纳")
         self._active[publication] = _Target(receipt["handle_id"])
         return receipt["domain_id"]
 
@@ -78,7 +86,7 @@ class KernelTargets:
                     _LOG.warning("目标未排空 publication=%s inflight=%s", key, target.inflight)
         finally:
             try:
-                async with asyncio.timeout(4):
+                async with asyncio.timeout(RPC_SECONDS):
                     await self._caller.close(target.handle)
             except (OSError, RemoteError) as exc:
                 _LOG.warning("关闭目标失败 publication=%s reason=%s", key, type(exc).__name__)

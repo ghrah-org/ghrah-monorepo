@@ -53,7 +53,9 @@ class Registry(RuntimeRegistry):
         trusted = ProviderContext(
             context.principal, "session", context.caller_domain_id, None, "observer", "registry"
         )
-        return (await self.host.invoke(trusted, "register", data)).reported_effect == "EFFECT_OCCURRED"
+        return (
+            await self.host.invoke(trusted, "register", data)
+        ).reported_effect == "EFFECT_OCCURRED"
 
 
 async def published(caller, root, route):

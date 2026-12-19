@@ -57,7 +57,6 @@ class Registry:
         *,
         rpc_request_actions: dict | None = None,
     ) -> None:
-
         raw = {} if descriptions is None else descriptions
         if not isinstance(raw, dict) or not raw.keys() <= assets.keys():
             raise ValueError("受管发布必须引用已配置构件")
