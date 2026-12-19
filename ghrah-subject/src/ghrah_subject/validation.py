@@ -1,14 +1,13 @@
 """Project 管理资源的输入、修订和分页约束。"""
 
-import json
-
 from .entity.identifiers import request_key as request_key
 from .entity.identifiers import resource_id as resource_id
 from .entity.identifiers import text as text
+from .entity.paging import PAGE_BYTES as PAGE_BYTES
+from .entity.paging import PAGE_SIZE as PAGE_SIZE
+from .entity.paging import page_args as page_args
+from .entity.paging import page_length
 from .results import SubjectError
-
-PAGE_SIZE = 20
-PAGE_BYTES = 38000
 
 
 def revision_number(expected: int) -> None:
@@ -24,23 +23,8 @@ def revision(expected: int, current: int) -> None:
         raise SubjectError("REVISION_CONFLICT", "记录已变化，请刷新后重试")
 
 
-def page_args(cursor: str | None, limit: int, include_archived: bool = False) -> tuple[str, int]:
-    """校验有界分页和归档筛选。"""
-    if type(limit) is not int or not 1 <= limit <= PAGE_SIZE or type(include_archived) is not bool:
-        raise SubjectError("INVALID_ARGUMENT", "分页或筛选参数无效")
-    return resource_id(cursor) if cursor is not None else "", limit + 1
-
-
 def page(items: list[dict], limit: int, key: str) -> dict:
     """返回本页和可用于继续读取的不透明游标。"""
-    batch = []
-    remaining = PAGE_BYTES
-    for item in items:
-        size = len(json.dumps(item, ensure_ascii=False).encode("utf-8"))
-        if len(batch) == limit or size > remaining:
-            if not batch:
-                raise SubjectError("RECORD_TOO_LARGE", "单条管理记录超过读取限制")
-            return {"items": batch, "next_cursor": batch[-1][key]}
-        batch.append(item)
-        remaining -= size
-    return {"items": batch, "next_cursor": None}
+    count = page_length(items, limit)
+    cursor = items[count - 1][key] if count < len(items) else None
+    return {"items": items[:count], "next_cursor": cursor}

@@ -41,6 +41,7 @@ from .bootstrap.declarations import (
 from .bootstrap.lifecycle import recover_creations
 from .bootstrap.provider_host import invoke_template, template_context
 from .bootstrap.publication import browser_publication, room_browser
+from .bootstrap.room_queries import room_queries
 from .bootstrap.validation import (
     browser_templates,
     legacy_actions,
@@ -160,6 +161,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 if agent_routes
                 else (None, None)
             )
+            queries = room_queries(db)
             dispatcher = compose_templates(
                 db,
                 worker.caller,
@@ -168,6 +170,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 formats=agentconf_formats,
                 abilities=ability_catalog,
                 agents=agents,
+                domains=queries.bindings(bool(agent_routes)),
                 check_write=check_write_result,
             )
             protocol = ProjectProtocol(
@@ -177,6 +180,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                     *instance_storage.get("init_protected", []),
                 ],
                 dispatcher=dispatcher,
+                directory=queries.directory,
                 shell_timeout=config.get("workspace_shell_timeout_seconds", DEFAULT_TIMEOUT),
                 data_dir=subject_config.database.parent,
                 project_data_root=subject_config.project_data_root,

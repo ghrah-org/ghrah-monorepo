@@ -27,6 +27,8 @@ from ghrah_subject.protocol import ProjectProtocol
 from ghrah_subject.routing.actions import Action
 from ghrah_subject.routing.dispatch import Dispatcher, index_routes
 from ghrah_subject.routing.facades.project_agents import ProjectAgentFacade
+from ghrah_subject.routing.facades.room_directory import RoomDirectoryFacade
+from ghrah_subject.routing.facades.room_members import RoomMemberFacade
 from ghrah_subject.routing.facades.templates import TemplateFacade
 from ghrah_subject.routing.routes import ROUTES
 from ghrah_subject.storage import open_database
@@ -40,9 +42,9 @@ REF = {"template_id": "a" * 32}
 
 def test_index_is_exhaustive_unique_and_read_only():
     index = index_routes(ROUTES)
-    assert set(index) == set(Action) and len(index) == 10
-    assert len({route.handler for route in ROUTES}) == 10
-    assert len({dto for route in ROUTES for dto in (route.input, route.output)}) == 20
+    assert set(index) == set(Action) and len(index) == 13
+    assert len({route.handler for route in ROUTES}) == 13
+    assert len({dto for route in ROUTES for dto in (route.input, route.output)}) == 26
     with pytest.raises(TypeError):
         index["template_get"] = ROUTES[0]
     first, other = ROUTES[:2]
@@ -72,7 +74,7 @@ def test_packaged_contract_covers_old_and_new_handlers_without_overlap(tmp_path)
             project.appearance.close()
             project.attachments.close()
     actions = index_routes(ROUTES).keys()
-    assert len(legacy) == 88
+    assert len(legacy) == 85
 
     def check(old=legacy, payloads=TEMPLATE_PAYLOADS):
         validate_contract(contract, SCHEMES, actions, old, payloads, LARGE_PAYLOADS)
@@ -209,7 +211,12 @@ def test_reject_wrong_principal_resource_and_permissions(
 async def test_invalid_input_never_reaches_business_service(action, body):
     queries, catalog = Mock(), Mock()
     dispatcher = Dispatcher(
-        {TemplateFacade: TemplateFacade(queries, catalog, Mock()), ProjectAgentFacade: None}
+        {
+            TemplateFacade: TemplateFacade(queries, catalog, Mock()),
+            ProjectAgentFacade: None,
+            RoomDirectoryFacade: None,
+            RoomMemberFacade: None,
+        }
     )
     with pytest.raises(SubjectError) as exc:
         await dispatcher.invoke(CTX, action, body)
@@ -278,7 +285,14 @@ def test_canonical_table_cannot_redirect_detail_to_members(monkeypatch, swap):
     )
     monkeypatch.setattr(routes, "ROUTES", changed)
     with pytest.raises(ValueError, match="template_get"):
-        Dispatcher({TemplateFacade: None, ProjectAgentFacade: None})
+        Dispatcher(
+            {
+                TemplateFacade: None,
+                ProjectAgentFacade: None,
+                RoomDirectoryFacade: None,
+                RoomMemberFacade: None,
+            }
+        )
 
 
 def test_project_payload_cannot_override_template_result(tmp_path):
@@ -351,7 +365,12 @@ async def test_third_facade_needs_no_dispatcher_branch(monkeypatch):
         for row in ROUTES
     )
     monkeypatch.setattr(routes, "ROUTES", rows)
-    bindings = {TemplateFacade: None, ProjectAgentFacade: None}
+    bindings = {
+        TemplateFacade: None,
+        ProjectAgentFacade: None,
+        RoomDirectoryFacade: None,
+        RoomMemberFacade: None,
+    }
     with pytest.raises(ValueError, match="template_list"):
         Dispatcher(bindings)
     with pytest.raises(ValueError, match="template_list"):
@@ -368,8 +387,8 @@ async def test_third_facade_needs_no_dispatcher_branch(monkeypatch):
 def test_legacy_member_entries_are_checked_before_zip_becomes_a_dict(monkeypatch):
     from ghrah_subject import room_members
 
-    original = room_members.ACTIONS
-    monkeypatch.setattr(room_members, "ACTIONS", (original[0], original[0], original[2]))
+    original = room_members.WRITES
+    monkeypatch.setattr(room_members, "WRITES", (original[0], original[0]))
     members = room_members.RoomMembers(None, None, None, None)
     with pytest.raises(ValueError, match=original[0] + ".*RoomMembers"):
         members.handlers()
@@ -378,7 +397,14 @@ def test_legacy_member_entries_are_checked_before_zip_becomes_a_dict(monkeypatch
 def test_missing_or_explicitly_disabled_creation_cannot_enable_agent_management(tmp_path):
     with pytest.raises(ValueError, match="project_agent_create"):
         Dispatcher({TemplateFacade: None})
-    dispatcher = Dispatcher({TemplateFacade: None, ProjectAgentFacade: None})
+    dispatcher = Dispatcher(
+        {
+            TemplateFacade: None,
+            ProjectAgentFacade: None,
+            RoomDirectoryFacade: None,
+            RoomMemberFacade: None,
+        }
+    )
     with open_database(tmp_path / "subject.db") as db:
         with pytest.raises(ValueError, match="project_agent_create"):
             ProjectProtocol(

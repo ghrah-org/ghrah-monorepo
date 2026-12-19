@@ -8,9 +8,10 @@ from .legacy_handlers import unique_handlers
 from .projects import require_project
 from .rooms import Rooms
 from .storage import SubjectError, Write, transaction
-from .validation import PAGE_SIZE, page, page_args, resource_id, revision
+from .validation import resource_id, revision
 
-ACTIONS = ("room_member_list", "room_member_add", "room_member_remove")
+WRITES = ("room_member_add", "room_member_remove")
+ACTIONS = ("room_member_list", *WRITES)
 
 
 class RoomMembers:
@@ -30,43 +31,7 @@ class RoomMembers:
 
     def handlers(self) -> dict:
         """返回 Room 资源上的成员管理动作。"""
-        return unique_handlers(
-            ("RoomMembers", zip(ACTIONS, (self.list, self.add, self.remove), strict=True))
-        )
-
-    def list(
-        self,
-        *,
-        project_id: str,
-        room_id: str,
-        cursor: str | None = None,
-        limit: int = PAGE_SIZE,
-        include_removed: bool = False,
-    ) -> dict:
-        """分页读取 Room 的成员，默认只含当前关系。"""
-        self._rooms.get(project_id=project_id, room_id=room_id)
-        after, count = page_args(cursor, limit, include_removed)
-        rows = self._db.execute(
-            """
-            SELECT m.agent_id, m.default_branch_id, m.active, a.name, a.archived
-            FROM room_members m JOIN project_agents a ON m.agent_id = a.agent_id
-            WHERE m.room_id = ? AND a.project_id = ? AND m.agent_id > ? AND (? OR m.active)
-              AND m.agent_id NOT IN (SELECT agent_id FROM agent_deletions)
-            ORDER BY m.agent_id LIMIT ?
-            """,
-            (room_id, project_id, after, include_removed, count),
-        )
-        members = []
-        for row in rows:
-            member = {
-                "agent_id": row["agent_id"],
-                "default_branch_id": row["default_branch_id"],
-                "name": row["name"],
-                "active": bool(row["active"]),
-                "archived": bool(row["archived"]),
-            }
-            members.append(member)
-        return page(members, limit, "agent_id")
+        return unique_handlers(("RoomMembers", zip(WRITES, (self.add, self.remove), strict=True)))
 
     def chat_target(self, project_id: str, room_id: str, agent_id: str) -> tuple[str, bool]:
         """定位成员的默认分支和当前投递许可。"""

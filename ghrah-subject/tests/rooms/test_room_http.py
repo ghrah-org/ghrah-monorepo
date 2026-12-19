@@ -27,7 +27,38 @@ async def test_offline_room_delivery_reopens_through_observer(tmp_path: Path) ->
         assert db.execute(
             "SELECT room_id,message_id,delivery_id,turn_id FROM room_turns"
         ).fetchall() == [(room.room_id, receipt["message_id"], delivery["delivery_id"], None)]
+    with closing(sqlite3.connect(tmp_path / "subject/project.sqlite3")) as db:
+        for table in ("rooms", "room_members", "project_agents"):
+            db.execute(f"ALTER TABLE {table} ADD COLUMN private_probe TEXT DEFAULT 'hidden'")
+        db.execute("""UPDATE requests SET result=json_set(result, '$.private_probe', 'hidden',
+                    '$.member_summary', json_object('private_probe','hidden'))
+                    WHERE action='room_create' AND request_id='a'""")
+        db.commit()
     async with _edition(manifest, {}) as call:
+        detail = await call("project/room-get", {**scope, "include_member_summary": True})
+        assert set(detail) == {*scope, "name", "archived", "revision", "member_summary"}
+        assert detail["member_summary"] == {
+            "count": 1,
+            "preview": [{"agent_id": agent["agent_id"], "name": "受管 Agent"}],
+        }
+        page = await call(
+            "project/room-list", {"project_id": room.project_id, "include_member_summary": True}
+        )
+        assert detail in page["items"] and all(
+            item.keys() == detail.keys() for item in page["items"]
+        )
+        (member,) = (await call("project/room-member-list", scope))["items"]
+        assert member == {
+            **detail["member_summary"]["preview"][0],
+            "active": True,
+            "archived": False,
+            "default_branch_id": target.branch_id,
+        }
+        for _ in range(2):
+            assert await call(
+                "project/room-create",
+                {"request_id": "a", "name": "甲室", "project_id": room.project_id},
+            ) == {**scope, "name": "甲室", "archived": False, "revision": 0}
         assert await call(send, body) == {**receipt, "created": False}
         (item,) = (await call(read, scope))["turns"]
         assert (item["text"], item["delivery_id"], item["turn_id"]) == (

@@ -13,6 +13,8 @@ from ghrah_subject.entity.persistence import SummaryPage, TemplateFilter
 from ghrah_subject.entity.template_config import MemberSnapshot, TemplateDetail
 from ghrah_subject.routing.dispatch import Dispatcher
 from ghrah_subject.routing.facades.project_agents import ProjectAgentFacade
+from ghrah_subject.routing.facades.room_directory import RoomDirectoryFacade
+from ghrah_subject.routing.facades.room_members import RoomMemberFacade
 from ghrah_subject.routing.facades.templates import TemplateFacade
 from ghrah_subject.serialization import encode
 from ghrah_subject.service.templates.queries import TemplateQueries
@@ -110,7 +112,12 @@ def queries(tmp_path, request):
 async def test_queries_preserve_exact_revision_and_public_contract(queries):
     ref, service = queries
     dispatcher = Dispatcher(
-        {TemplateFacade: TemplateFacade(service, None, None), ProjectAgentFacade: None}
+        {
+            TemplateFacade: TemplateFacade(service, None, None),
+            ProjectAgentFacade: None,
+            RoomDirectoryFacade: None,
+            RoomMemberFacade: None,
+        }
     )
     old = {"template_id": ref, "revision": 1}
     results = {}

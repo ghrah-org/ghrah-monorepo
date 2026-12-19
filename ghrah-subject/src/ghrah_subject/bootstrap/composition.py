@@ -24,6 +24,7 @@ from ..service.project_agents.registry import CreationRegistry
 from ..service.templates.catalog import TemplateCatalog
 from ..service.templates.commands import TemplateCommands
 from ..service.templates.queries import TemplateQueries
+from .room_queries import room_queries
 
 
 def template_commands(
@@ -85,7 +86,9 @@ def compose_templates(
         TemplateQueries(SQLiteTemplateReader(db)), catalog, template_commands(db, check_write)
     )
     bindings = {TemplateFacade: templates, ProjectAgentFacade: agents}
-    for facade, instance in (domains or {}).items():
+    if domains is None:
+        domains = room_queries(db).bindings(agents is not None)
+    for facade, instance in domains.items():
         if facade in bindings:
             raise ValueError(f"重复装配门面 {facade.__name__}")
         bindings[facade] = instance

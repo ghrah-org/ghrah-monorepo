@@ -125,7 +125,7 @@ async def test_conflicting_and_disabled_routes_never_fall_back(monkeypatch, simu
         with pytest.raises(ValueError, match=error):
             compose(domains)
     for instance in (None, Probe()):
-        with pytest.raises(ValueError, match="新旧分派.*room_archive.*room_list"):
+        with pytest.raises(ValueError, match="新旧分派.*room_archive"):
             protocol.ProjectProtocol(db, data_dir=tmp_path, dispatcher=compose({Probe: instance}))
     _remove_old(monkeypatch)
     dispatcher = compose({Probe: None})
@@ -194,30 +194,18 @@ def test_project_export_includes_only_migrated_room_dtos(monkeypatch):
     import template_handlers
 
     project = runpy.run_path(str(TOOLS / "project_handlers.py"))["handlers"]
-    assert not room_handlers.handlers()
-    assert len(project()) == 16
-    original = dispatch.index_routes(routes.ROUTES)
-    with monkeypatch.context() as patch:
-        patch.setattr(dispatch, "Action", ProbeAction)
-        extra = dispatch.index_routes(PROBES)
-    combined = {**original, **extra}
-    for module in (room_handlers, template_handlers):
-        monkeypatch.setattr(module, "index_routes", lambda _: combined)
+    names = {"room_list", "room_get", "room_member_list"}
+    assert room_handlers.handlers().keys() == names
     exported = project()
-    assert len(exported) == 18
+    assert len(exported) == 19
     assert len(template_handlers.handlers()) == 9
-    assert not set(ProbeAction).intersection(template_handlers.handlers())
-    for action, kind, fields in (
-        ("room_list", "query", {"project_id"}),
-        ("room_archive", "command", {"revision"}),
-    ):
-        spec = exported[action]
-        assert spec["kind"] == kind and spec["handler"] is combined[action].handler
-        assert spec["output"]["properties"].keys() == fields
+    assert not names.intersection(template_handlers.handlers())
+    index = dispatch.index_routes(routes.ROUTES)
+    for name in names:
+        spec = exported[name]
+        assert spec["kind"] == "query" and spec["handler"] is index[name].handler
         assert spec["input"]["additionalProperties"] is False
-        assert (
-            spec["input"]["properties"].keys() == combined[action].input.__dataclass_fields__.keys()
-        )
+        assert spec["input"]["properties"].keys() == index[name].input.__dataclass_fields__.keys()
     monkeypatch.setitem(project.__globals__, "room_handlers", lambda: {"project_agent_create": {}})
     with pytest.raises(ValueError, match="project_agent_create"):
         project()
@@ -336,33 +324,23 @@ async def test_unpublished_service_keeps_resource_grants(host, sample, monkeypat
         assert (await host.request("room_get", {}, path=path))["room_id"] == sample.room
 
 
-def test_partial_migration_still_checks_legacy_coverage(monkeypatch, tmp_path):
+def test_partial_migration_still_checks_legacy_coverage(tmp_path):
     from ghrah_subject.bootstrap import validation
     from ghrah_subject.bootstrap.declarations import LARGE_PAYLOADS, SCHEMES, TEMPLATE_PAYLOADS
     from ghrah_subject.routing.actions import Action
 
     with open_database(tmp_path / "rooms.db") as db:
-        _remove_old(monkeypatch)
         project = protocol.ProjectProtocol(db, data_dir=tmp_path)
         with closing(project.attachments), closing(project.appearance):
             old = project.legacy_actions
-    expanded = StrEnum(
-        "Expanded",
-        {a.name: a.value for a in Action}
-        | {
-            "ROOM_LIST": "room_list",
-            "ROOM_ARCHIVE": "room_archive",
-            "ROOM_MEMBER_LIST": "room_member_list",
-        },
-    )
-    monkeypatch.setattr(validation, "Action", expanded)
+            assert project.actions - old == {"room_list", "room_get"}
     legacy = validation.legacy_actions(old, agent_enabled=False)
     assert len(legacy) == 85
-    assert "room_member_list" not in legacy
+    assert not set(Action).intersection(legacy)
 
     def check(old):
         validation.validate_contract(
-            load_contract(), SCHEMES, expanded, old, TEMPLATE_PAYLOADS, LARGE_PAYLOADS
+            load_contract(), SCHEMES, Action, old, TEMPLATE_PAYLOADS, LARGE_PAYLOADS
         )
 
     check(legacy)

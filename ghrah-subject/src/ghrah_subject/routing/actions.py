@@ -16,6 +16,9 @@ class Action(StrEnum):
     ARCHIVE = "template_archive"
     ENDPOINTS = "template_endpoints"
     MEMBER_OPTIONS = "template_member_options"
+    ROOM_LIST = "room_list"
+    ROOM_GET = "room_get"
+    ROOM_MEMBER_LIST = "room_member_list"
 
 
 def implements[F: Callable](action: Action) -> Callable[[F], F]:

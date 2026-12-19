@@ -6,9 +6,18 @@ from dataclasses import dataclass
 from ..entity import template_dto as dto
 from ..entity.common import CallContext
 from ..entity.project_agents import ProjectAgentCreateInputDTO, ProjectAgentCreateOutputDTO
+from ..entity.room_directory import (
+    RoomGetInputDTO,
+    RoomGetOutputDTO,
+    RoomListInputDTO,
+    RoomListOutputDTO,
+)
+from ..entity.room_members import RoomMemberListInputDTO, RoomMemberListOutputDTO
 from ..serialization import strict_decode
 from .actions import Action
 from .facades.project_agents import ProjectAgentFacade
+from .facades.room_directory import RoomDirectoryFacade
+from .facades.room_members import RoomMemberFacade
 from .facades.templates import TemplateFacade
 from .template_models import decode as decode_template
 
@@ -23,7 +32,7 @@ class RouteSpec[Facade, Input, Output]:
     decoder: Callable[[type[Input], dict], Input] = strict_decode
 
 
-ROUTES = (
+_TEMPLATES = (
     RouteSpec(
         Action.LIST,
         dto.TemplateListInputDTO,
@@ -89,6 +98,9 @@ ROUTES = (
         TemplateFacade,
         TemplateFacade.archive,
     ),
+)
+
+_PROJECT_AGENTS = (
     RouteSpec(
         Action.PROJECT_AGENT_CREATE,
         ProjectAgentCreateInputDTO,
@@ -97,3 +109,33 @@ ROUTES = (
         ProjectAgentFacade.create,
     ),
 )
+
+
+_ROOM_DIRECTORY = (
+    RouteSpec(
+        Action.ROOM_LIST,
+        RoomListInputDTO,
+        RoomListOutputDTO,
+        RoomDirectoryFacade,
+        RoomDirectoryFacade.list,
+    ),
+    RouteSpec(
+        Action.ROOM_GET,
+        RoomGetInputDTO,
+        RoomGetOutputDTO,
+        RoomDirectoryFacade,
+        RoomDirectoryFacade.get,
+    ),
+)
+
+_ROOM_MEMBERS = (
+    RouteSpec(
+        Action.ROOM_MEMBER_LIST,
+        RoomMemberListInputDTO,
+        RoomMemberListOutputDTO,
+        RoomMemberFacade,
+        RoomMemberFacade.list,
+    ),
+)
+
+ROUTES = (*_TEMPLATES, *_PROJECT_AGENTS, *_ROOM_DIRECTORY, *_ROOM_MEMBERS)

@@ -33,7 +33,9 @@ from .agent_manager_contract import (
 )
 from .agent_store import AgentStore
 from .bootstrap.provider_host import invoke_project
+from .bootstrap.room_queries import directory_dispatcher
 from .entity.common import CallContext
+from .entity.room_directory import RoomGetInputDTO
 from .legacy_handlers import unique_handlers
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import COLLECTION, MEMBER, USAGE, AgentControl, ProjectAgents
@@ -45,6 +47,7 @@ from .room_members import RoomMembers
 from .rooms import Rooms
 from .routing.actions import Action
 from .routing.dispatch import Dispatcher
+from .service.room_directory.queries import RoomDirectoryQueries
 from .storage import SubjectError, Write
 from .workspace_effects import DEFAULT_TIMEOUT, WorkspaceEffects
 from .workspace_runs import WorkspaceRuns
@@ -173,9 +176,7 @@ def _resource(path: str) -> tuple[dict[str, str], tuple[str, ...]]:
 
 def _directory_handlers(rooms: Rooms) -> tuple[tuple[str, Callable], ...]:
     return (
-        ("room_list", rooms.list),
         ("room_create", rooms.create),
-        ("room_get", rooms.get),
         ("room_update", rooms.update),
         ("room_archive", rooms.archive),
         ("room_restore", rooms.restore),
@@ -197,6 +198,7 @@ class ProjectProtocol:
         human_input_enabled: bool = False,
         lookup_endpoint: Callable[[str], Awaitable[dict | None]] | None = None,
         dispatcher: Dispatcher | None = None,
+        directory: RoomDirectoryQueries | None = None,
         agent_management: tuple[KernelClient, str, dict] | None = None,
     ) -> None:
         if agent_management and (
@@ -205,8 +207,8 @@ class ProjectProtocol:
             raise ValueError("project_agent_create 缺少受管创建服务")
         self._admission = asyncio.Lock()
         self._projects = Projects(db)
-        self._rooms = Rooms(db)
-        self.attachments = room_attachments.RoomAttachments(db, data_dir)
+        self._rooms = Rooms(db, directory)
+        self.attachments = room_attachments.RoomAttachments(db, data_dir, self._rooms.directory)
         self.appearance = appearance.Appearance(db)
         self.workspaces = Workspaces(db, protected, project_data_root=project_data_root)
         runs = WorkspaceRuns(self.workspaces)
@@ -234,7 +236,7 @@ class ProjectProtocol:
                 ),
             ),
         ]
-        self._dispatcher = dispatcher
+        self._dispatcher = dispatcher or directory_dispatcher(self._rooms.directory)
         self._agent_enabled = agent_management is not None
         if agent_management:
             caller, target, control = agent_management
@@ -285,14 +287,14 @@ class ProjectProtocol:
                 )
             )
         candidates = unique_handlers(*groups)
-        if dispatcher is not None and (duplicates := dispatcher.routes.keys() & candidates.keys()):
+        if duplicates := self._dispatcher.routes.keys() & candidates.keys():
             raise ValueError(f"新旧分派重复动作 {sorted(duplicates)}")
         self._handlers: dict[str, tuple[Callable, Signature]] = {}
         for action, handler in candidates.items():
             self._handlers[action] = (handler, signature(handler))
 
     def _enabled(self, action: str) -> bool:
-        if self._dispatcher is not None and action in self._dispatcher.routes:
+        if action in self._dispatcher.routes:
             return self._dispatcher.enabled(action) and (
                 self._agent_enabled or action not in AGENT_REQUIRED
             )
@@ -321,7 +323,7 @@ class ProjectProtocol:
 
     def _require_resource(self, scope: dict[str, str], path: str) -> None:
         if "room_id" in scope:
-            self._rooms.get(**scope)
+            self._rooms.directory.get(RoomGetInputDTO(**scope))
         elif "workspace_id" in scope:
             self.workspaces.get(**scope)
         elif "agent_id" in scope and path.endswith(scope["agent_id"]):
@@ -351,7 +353,7 @@ class ProjectProtocol:
     async def _dispatch(
         self, path: str, context: ProviderContext, action: str, parameters: dict
     ) -> dict | Write | ProviderResult:
-        if self._dispatcher is not None and action in self._dispatcher.routes:
+        if action in self._dispatcher.routes:
             ctx = CallContext(context.principal, path, context.invocation_id, context.deadline)
             return await invoke_project(self._dispatcher, ctx, action, parameters)
         if action == TURN_ADMISSION:

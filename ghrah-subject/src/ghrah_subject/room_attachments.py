@@ -11,9 +11,11 @@ from time import monotonic
 from typing import BinaryIO
 from uuid import uuid4
 
+from .bootstrap.room_queries import room_queries
+from .entity.room_directory import RoomGetInputDTO
 from .legacy_handlers import unique_handlers
 from .projects import require_project
-from .rooms import Rooms
+from .service.room_directory.queries import RoomDirectoryQueries
 from .storage import SubjectError, Write
 from .validation import resource_id, text
 
@@ -77,9 +79,11 @@ def _mime(data: bytes) -> str:
 class RoomAttachments:
     """以房间为边界读写附件，上传缓冲只在本次 Subject 实例内存在。"""
 
-    def __init__(self, db: sqlite3.Connection, directory: Path) -> None:
+    def __init__(
+        self, db: sqlite3.Connection, directory: Path, queries: RoomDirectoryQueries | None = None
+    ) -> None:
         self._db = db
-        self._rooms = Rooms(db)
+        self._rooms = queries or room_queries(db).directory
         self._directory = directory
         self._uploads: dict[str, Upload] = {}
 
@@ -103,7 +107,7 @@ class RoomAttachments:
 
     def _writable(self, project_id: str, room_id: str) -> None:
         require_project(self._db, project_id, writable=True)
-        if self._rooms.get(project_id=project_id, room_id=room_id)["archived"]:
+        if self._rooms.get(RoomGetInputDTO(project_id, room_id)).archived:
             raise SubjectError("ROOM_READ_ONLY", "已归档 Room 无法上传附件")
 
     def _find(self, key: str) -> Upload:

@@ -3,29 +3,23 @@
 import sqlite3
 from uuid import uuid4
 
+from .bootstrap.room_queries import room_queries
+from .entity.room_directory import RoomGetInputDTO, RoomItem, RoomListInputDTO
 from .projects import require_project
+from .serialization import encode
+from .service.room_directory.queries import RoomDirectoryQueries
 from .storage import SubjectError, Write, once, transaction
-from .validation import PAGE_SIZE, page, page_args, request_key, resource_id, revision, text
-
-
-def _room(row: sqlite3.Row) -> dict:
-    return {**dict(row), "archived": bool(row["archived"])}
+from .validation import PAGE_SIZE, request_key, resource_id, revision, text
 
 
 class Rooms:
-    """按项目归属管理 Room 记录。"""
+    """保留目录写入和投递记录，原有内部读调用委托给只读服务。"""
 
-    def __init__(self, db: sqlite3.Connection) -> None:
+    def __init__(
+        self, db: sqlite3.Connection, directory: RoomDirectoryQueries | None = None
+    ) -> None:
         self._db = db
-
-    def _require(self, project_id: str, room_id: str) -> sqlite3.Row:
-        row = self._db.execute(
-            "SELECT * FROM rooms WHERE project_id = ? AND room_id = ?",
-            (resource_id(project_id), resource_id(room_id)),
-        ).fetchone()
-        if row is None:
-            raise SubjectError("NOT_FOUND", "项目下没有该 Room")
-        return row
+        self.directory = directory or room_queries(db).directory
 
     def list(
         self,
@@ -37,54 +31,19 @@ class Rooms:
         include_member_summary: bool = False,
     ) -> dict:
         """按项目分页列出 Room。"""
-        require_project(self._db, project_id)
-        after, count = page_args(cursor, limit, include_archived)
-        if type(include_member_summary) is not bool:
-            raise SubjectError("INVALID_ARGUMENT", "成员摘要选项无效")
-        rows = self._db.execute(
-            """
-            SELECT * FROM rooms WHERE project_id = ? AND room_id > ? AND (? OR NOT archived)
-            ORDER BY room_id LIMIT ?
-        """,
-            (project_id, after, include_archived, count),
-        )
-        items = [_room(row) for row in rows]
-        if include_member_summary and items:
-            self._add_member_summaries(project_id, items)
-        return page(items, limit, "room_id")
-
-    def _add_member_summaries(self, project_id: str, rooms: list[dict]) -> None:
-        room_ids = [room["room_id"] for room in rooms]
-        placeholders = ",".join("?" for _ in room_ids)
-        summaries = {room_id: {"count": 0, "preview": []} for room_id in room_ids}
-        rows = self._db.execute(
-            f"""
-            WITH members AS (
-                SELECT m.room_id, m.agent_id, a.name,
-                       COUNT(*) OVER (PARTITION BY m.room_id) AS member_count,
-                       ROW_NUMBER() OVER (PARTITION BY m.room_id ORDER BY m.agent_id) AS position
-                FROM room_members m JOIN project_agents a USING (agent_id)
-                WHERE m.active AND a.project_id = ? AND m.room_id IN ({placeholders})
+        return encode(
+            self.directory.list(
+                RoomListInputDTO(
+                    project_id, cursor, limit, include_archived, include_member_summary
+                )
             )
-            SELECT * FROM members WHERE position <= 4 ORDER BY room_id, position
-            """,
-            (project_id, *room_ids),
         )
-        for row in rows:
-            summary = summaries[row["room_id"]]
-            summary["count"] = row["member_count"]
-            summary["preview"].append({"agent_id": row["agent_id"], "name": row["name"]})
-        for room in rooms:
-            room["member_summary"] = summaries[room["room_id"]]
 
     def get(self, *, project_id: str, room_id: str, include_member_summary: bool = False) -> dict:
-        """通过项目与 Room 的组合身份读取记录。"""
-        if type(include_member_summary) is not bool:
-            raise SubjectError("INVALID_ARGUMENT", "成员摘要选项无效")
-        room = _room(self._require(project_id, room_id))
-        if include_member_summary:
-            self._add_member_summaries(project_id, [room])
-        return room
+        """将类型化详情转换为旧内部调用需要的字段。"""
+        return encode(
+            self.directory.get(RoomGetInputDTO(project_id, room_id, include_member_summary))
+        )
 
     def prepare_turn(
         self,
@@ -187,37 +146,12 @@ class Rooms:
 
     def agent_room_delivery(self, project_id: str, agent_id: str, room_id: str) -> dict | None:
         """按 Room 成员关系读取投递状态和默认分支。"""
-        row = self._db.execute(
-            """SELECT r.room_id, r.name, r.archived, r.revision, m.active, m.default_branch_id
-               FROM room_members m JOIN rooms r USING (room_id)
-               WHERE r.project_id = ? AND m.agent_id = ? AND m.room_id = ?""",
-            (project_id, agent_id, room_id),
-        ).fetchone()
-        return self._member_room(row, True)
+        rows = self.directory.deliveries(project_id, agent_id, room_id)
+        return encode(rows[0]) if rows else None
 
     def agent_room_deliveries(self, project_id: str, agent_id: str) -> list[dict]:
         """返回当前 Agent 在各 Room 的成员关系及默认投递引用。"""
-        rows = self._db.execute(
-            """SELECT r.room_id, r.name, r.archived, r.revision, m.active, m.default_branch_id
-               FROM room_members m JOIN rooms r USING (room_id)
-               WHERE r.project_id = ? AND m.agent_id = ? AND m.active = 1
-               ORDER BY r.name, r.room_id""",
-            (project_id, agent_id),
-        )
-        return [self._member_room(row, True) for row in rows]
-
-    @staticmethod
-    def _member_room(row: sqlite3.Row | None, include_delivery: bool) -> dict | None:
-        if row is None:
-            return None
-        room = {"room_id": row["room_id"], "name": row["name"], "archived": bool(row["archived"])}
-        if include_delivery:
-            room.update(
-                revision=row["revision"],
-                active=bool(row["active"]),
-                default_branch_id=row["default_branch_id"],
-            )
-        return room
+        return [encode(row) for row in self.directory.deliveries(project_id, agent_id)]
 
     def create(self, principal: str, /, *, request_id: str, project_id: str, name: str) -> Write:
         """在有效项目下幂等创建 Room。"""
@@ -232,7 +166,7 @@ class Rooms:
             )
             return self.get(project_id=project_id, room_id=room_id)
 
-        return once(
+        result = once(
             self._db,
             principal,
             "room_create",
@@ -240,18 +174,26 @@ class Rooms:
             {"project_id": resource_id(project_id), "name": name},
             insert,
         )
+        if result.changed:
+            return result
+        # 旧回执可能保存过整行，仍按首次快照投影，不能改查当前状态。
+        row = result.value
+        item = RoomItem(
+            row["room_id"], row["project_id"], row["name"], bool(row["archived"]), row["revision"]
+        )
+        return Write(encode(item), False)
 
     def update(self, *, project_id: str, room_id: str, expected_revision: int, name: str) -> Write:
         """按修订修改活动 Room 的标题。"""
         name = text(name, 160)
         with transaction(self._db):
             require_project(self._db, project_id, writable=True)
-            old = self._require(project_id, room_id)
+            old = self.get(project_id=project_id, room_id=room_id)
             revision(expected_revision, old["revision"])
             if old["archived"]:
                 raise SubjectError("ROOM_ARCHIVED", "请先恢复已归档的 Room")
             if old["name"] == name:
-                return Write(_room(old), False)
+                return Write(old, False)
             self._db.execute(
                 "UPDATE rooms SET name = ?, revision = revision + 1 WHERE room_id = ?",
                 (name, room_id),
@@ -269,10 +211,10 @@ class Rooms:
     def _set_archived(self, project_id: str, room_id: str, expected: int, archived: bool) -> Write:
         with transaction(self._db):
             require_project(self._db, project_id, writable=True)
-            old = self._require(project_id, room_id)
+            old = self.get(project_id=project_id, room_id=room_id)
             revision(expected, old["revision"])
             if bool(old["archived"]) == archived:
-                return Write(_room(old), False)
+                return Write(old, False)
             self._db.execute(
                 "UPDATE rooms SET archived = ?, revision = revision + 1 WHERE room_id = ?",
                 (archived, room_id),

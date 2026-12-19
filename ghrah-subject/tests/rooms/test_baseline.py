@@ -1,4 +1,4 @@
-"""固定旧主库样本和三处已知偏差。故障以精确的现状断言单独标记。"""
+"""固定旧主库样本、目录回归与首次轮次定位的现状。"""
 
 import sqlite3
 
@@ -72,27 +72,29 @@ async def test_shared_branch_exit_reentry_and_first_receipt_survive_restart(host
         ] == [(sample.other, sample.branch, 0, 2), (sample.room, sample.branch, 1, 4)]
 
 
-async def test_known_private_column_visible_in_directory(sample, host):
+async def test_directory_excludes_private_columns(sample, host):
     with open_database(sample.path) as db:
         db.execute("ALTER TABLE rooms ADD COLUMN private_probe TEXT DEFAULT 'hidden'")
     async with host.running():
         detail = await host.request("room_get", sample.scope)
         page = await host.request("room_list", {"project_id": sample.project})
-        assert detail["private_probe"] == "hidden"
-        assert [item["private_probe"] for item in page["items"]] == ["hidden", "hidden"]
+        assert detail == {**sample.scope, "name": "甲室", "archived": False, "revision": 0}
+        assert len(page["items"]) == 2
+        assert all(item.keys() == detail.keys() for item in page["items"])
 
 
-async def test_known_deleting_member_count_disagrees_with_list(host, sample):
+async def test_deleting_member_excluded_from_both_summary_and_list(host, sample):
     async with host.running():
         await host.join()
     with open_database(sample.path) as db:
         db.execute("INSERT INTO agent_deletions(agent_id) VALUES (?)", (sample.agent,))
     async with host.running():
         item = await host.request("room_get", {**sample.scope, "include_member_summary": True})
-        assert item["member_summary"] == {
-            "count": 1,
-            "preview": [{"agent_id": sample.agent, "name": "registered"}],
-        }
+        page = await host.request(
+            "room_list", {"project_id": sample.project, "include_member_summary": True}
+        )
+        assert item in page["items"]
+        assert item["member_summary"] == {"count": 0, "preview": []}
         assert await host.request("room_member_list", sample.scope) == {
             "items": [],
             "next_cursor": None,
