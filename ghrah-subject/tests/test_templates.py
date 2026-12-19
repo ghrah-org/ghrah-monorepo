@@ -6,9 +6,10 @@ from sqlite3 import connect
 
 import pytest
 from agentconf import AgentsConfig
-from ghrah_subject import template_store
+from ghrah_subject.adapters.persistence import template_reader
+from ghrah_subject.bootstrap.composition import compose_queries
+from ghrah_subject.entity.common import CallContext
 from ghrah_subject.storage import APPLICATION_ID, SCHEMA_VERSION, SubjectError, open_database
-from ghrah_subject.template_protocol import TemplateProtocol
 from ghrah_subject.template_store import Templates
 from ghrah_subject.validation import PAGE_BYTES, PAGE_SIZE
 
@@ -411,9 +412,9 @@ def test_page_budget_includes_utf8_envelope_and_last_cursor(
         rows = store.revisions(**ref)["items"]
         two = {"items": rows[:2], "next_cursor": {**ref, "revision": 2}}
         exact = len(json.dumps(two, ensure_ascii=False).encode())
-        monkeypatch.setattr(template_store, "PAGE_BYTES", exact)
+        monkeypatch.setattr(template_reader, "PAGE_BYTES", exact)
         assert store.revisions(**ref) == two
-        monkeypatch.setattr(template_store, "PAGE_BYTES", exact - 1)
+        monkeypatch.setattr(template_reader, "PAGE_BYTES", exact - 1)
         first_page = store.revisions(**ref)
         assert first_page == {"items": rows[:1], "next_cursor": {**ref, "revision": 3}}
         assert store.revisions(**ref, cursor=first_page["next_cursor"]) == {
@@ -439,7 +440,7 @@ def test_templates_paginates_multiple_revisions_of_same_identity(tmp_path):
         assert second["next_cursor"] is None
 
 
-def test_template_protocol_queries_members_of_latest_or_specified_revision(tmp_path):
+async def test_template_protocol_queries_members_of_latest_or_specified_revision(tmp_path):
     with open_database(tmp_path / "project.sqlite3") as db:
         store = Templates(db)
         created = store.create(
@@ -447,30 +448,33 @@ def test_template_protocol_queries_members_of_latest_or_specified_revision(tmp_p
         ).value
         template_id = created["template_id"]
         store.update(template_id=template_id, expected_revision=1, config={"available_members": []})
-        conn = TemplateProtocol(store, None)
-        assert conn.invoke(
-            "observer", "template_members", {"template_id": template_id, "revision": 1}
+        conn = compose_queries(
+            store.queries, None, database=None, agentconf=None, formats=None, abilities=None
+        )
+        ctx = CallContext("observer", "agent-templates", None, None)
+        assert await conn.invoke(
+            ctx, "template_members", {"template_id": template_id, "revision": 1}
         ) == {
             "template_id": template_id,
             "revision": 1,
             "is_latest": False,
             "available_members": [MEMBER],
         }
-        assert conn.invoke("observer", "template_members", {"template_id": template_id}) == {
+        assert await conn.invoke(ctx, "template_members", {"template_id": template_id}) == {
             "template_id": template_id,
             "revision": 2,
             "is_latest": True,
             "available_members": [],
         }
         with pytest.raises(SubjectError) as missing:
-            conn.invoke("observer", "template_members", {"template_id": template_id, "revision": 3})
+            await conn.invoke(ctx, "template_members", {"template_id": template_id, "revision": 3})
         assert missing.value.code == "NOT_FOUND"
         with pytest.raises(SubjectError) as invalid:
-            conn.invoke("observer", "template_members", {"template_id": template_id, "extra": True})
+            await conn.invoke(ctx, "template_members", {"template_id": template_id, "extra": True})
         assert invalid.value.code == "INVALID_ARGUMENT"
 
 
-def test_agentconf_port_only_returns_llm_endpoint_names(tmp_path):
+async def test_agentconf_port_only_returns_llm_endpoint_names(tmp_path):
     path = tmp_path / "agentconf.sqlite3"
     alias = " " + "用" * 254 + " "
     with AgentsConfig(path) as config:
@@ -483,14 +487,30 @@ def test_agentconf_port_only_returns_llm_endpoint_names(tmp_path):
         )
     with open_database(tmp_path / "project.sqlite3") as db:
         store = Templates(db)
-        conn = TemplateProtocol(store, path)
-        assert conn.invoke("observer", "template_endpoints", {}) == {
+        conn = compose_queries(
+            store.queries, None, database=path, agentconf=None, formats=None, abilities=None
+        )
+        ctx = CallContext("observer", "agent-templates", None, None)
+        assert await conn.invoke(ctx, "template_endpoints", {}) == {
             "items": [alias, "default"],
             "next_cursor": None,
         }
-        assert conn.endpoints(cursor=alias) == {"items": ["default"], "next_cursor": None}
-        filtered = TemplateProtocol(store, path, ["openai.chat_completions"])
-        assert filtered.endpoints() == {"items": [alias], "next_cursor": None}
+        assert await conn.invoke(ctx, "template_endpoints", {"cursor": alias}) == {
+            "items": ["default"],
+            "next_cursor": None,
+        }
+        filtered = compose_queries(
+            store.queries,
+            None,
+            database=path,
+            agentconf=None,
+            formats=["openai.chat_completions"],
+            abilities=None,
+        )
+        assert await filtered.invoke(ctx, "template_endpoints", {}) == {
+            "items": [alias],
+            "next_cursor": None,
+        }
         saved = store.create(
             "observer", request_id="alias", config=_config(model={"endpoint_name": alias})
         ).value

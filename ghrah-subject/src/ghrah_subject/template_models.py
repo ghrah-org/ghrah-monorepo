@@ -14,18 +14,20 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
+from .entity.template_config import (
+    ENDPOINT_NAME_LIMIT as ENDPOINT_NAME_LIMIT,
+)
+from .entity.template_config import (
+    TEMPLATE_FORMAT as TEMPLATE_FORMAT,
+)
+from .entity.template_config import (
+    ability_package as ability_package,
+)
+from .entity.template_config import (
+    is_endpoint_name as is_endpoint_name,
+)
+
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
-TEMPLATE_FORMAT = "ghrah.agent-templates.v1"
-ENDPOINT_NAME_LIMIT = 256
-
-
-def is_endpoint_name(name: str) -> bool:
-    """检查能作为 Project Agent 端点引用的原始名称。"""
-    return (
-        bool(name.strip())
-        and len(name) <= ENDPOINT_NAME_LIMIT
-        and not any(char in name for char in "\r\n\0")
-    )
 
 
 class _FrozenModel(BaseModel):
@@ -96,11 +98,6 @@ class AgentTemplateContextPolicy(_FrozenModel):
     communication_timeout: float = Field(default=300.0, ge=-1, allow_inf_nan=False)
     window: dict[str, Any] | None = None
     overrides: AgentTemplateContextOverrides | None = None
-
-
-def ability_package(namespace: str, name: str) -> str:
-    """与 Core 一致，名称与命名空间相同时使用单段包名。"""
-    return namespace if namespace == name else f"{namespace}.{name}"
 
 
 class AgentTemplateMember(_FrozenModel):

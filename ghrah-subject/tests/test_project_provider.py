@@ -106,6 +106,14 @@ async def _verify_restart(
     with pytest.raises(RemoteError, match="显式许可"):
         await denied.open(TEMPLATES, actions=["template_get"])
     template_handle = await observer.open(TEMPLATES, actions=["template_create", "template_get"])
+    # 即便已授予模板读取许可，关闭浏览器发布时也只能走独立模板句柄。
+    for path, action in (
+        (BASE + "/browser", "template_get"),
+        (BASE + "/browser", "project_agent_create"),
+        (TEMPLATES, "template_update"),
+    ):
+        with pytest.raises(RemoteError):
+            await observer.open(path, actions=[action])
     template = await observer.call(
         template_handle,
         "template_create",
@@ -211,14 +219,14 @@ def test_template_member_options_contract_routes_and_grants_stay_aligned():
     from ghrah_subject import room_chat
     from ghrah_subject.__main__ import LARGE_WRITES, TEMPLATE_PAYLOADS, TEMPLATE_WRITES
     from ghrah_subject.__main__ import SCHEMES as SUBJECT_SCHEMES
-    from ghrah_subject.template_options import ACTION as OPTIONS_ACTION
+    from ghrah_subject.routing.actions import Action
     from ghrah_subject.template_protocol import ACTIONS as TEMPLATE_ACTIONS
     from ghrah_subject.template_protocol import template_route_path
 
     def load(path):
         return tomllib.loads((ROOT / path).read_text(encoding="utf-8"))
 
-    assert OPTIONS_ACTION in TEMPLATE_ACTIONS
+    assert Action.MEMBER_OPTIONS in TEMPLATE_ACTIONS
     assert set(TEMPLATE_WRITES) == {"template_create", "template_update"}
     assert TEMPLATE_PAYLOADS == {
         "template_create": ["request", "result"],

@@ -1,0 +1,149 @@
+"""用随包声明校验两个入口及新旧动作覆盖，不依赖源码路径。"""
+
+import json
+from collections.abc import Collection
+from importlib.resources import files
+
+from .. import agent_messages, room_chat, room_members, storage_settings
+from ..ability_choices import ACTION as ABILITY_CHOICES
+from ..ability_hosts import PUBLISH as PUBLISH_TOOLS
+from ..ability_hosts import SCHEME as HOST_SCHEME
+from ..agent_access import ACTION as RESOLVE_AGENT
+from ..project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
+from ..routing.actions import Action
+from ..template_protocol import ACTIONS, HTTP_ROOT, template_route_path
+
+
+def browser_templates(config: dict, allowed: Collection[str]) -> tuple[str, ...]:
+    """传统发布只选已授权动作，受管发布还须与核定的登记描述一致。"""
+    enabled = config.get("template_management", False)
+    if type(enabled) is not bool:
+        raise ValueError("template_management 必须是布尔值")
+    permitted = tuple(a for a in ACTIONS if enabled and a in allowed)
+    if "observer_publication" not in config:
+        return permitted
+    publication = config["observer_publication"]
+    if publication is None:
+        return ()
+    descriptor = publication["descriptor"]
+    selected = []
+    for route in descriptor["routes"]:
+        action = route["action"]
+        if not action.startswith("template_") and not route["path"].startswith(HTTP_ROOT + "/"):
+            continue
+        if (
+            action not in permitted
+            or action in selected
+            or descriptor.get("target") != "/scheme/project/default/browser"
+            or route["method"] != "POST"
+            or route["path"] != template_route_path(action)
+        ):
+            raise ValueError(f"{action} 与受管模板发布配置或授权不一致")
+        selected.append(action)
+    return tuple(selected)
+
+
+def legacy_actions(
+    project: Collection[str], commands: Collection[str], agent_enabled: bool
+) -> tuple[str, ...]:
+    """清点旧处理器。未装配 Agent 控制时仍核对条件注册的声明，不据此授权。"""
+    disabled = (
+        ()
+        if agent_enabled
+        else (
+            *PROJECT_AGENT_ACTIONS,
+            *room_members.ACTIONS,
+            *room_chat.ACTIONS,
+            *agent_messages.ACTIONS,
+        )
+    )
+    return (
+        *project,
+        *disabled,
+        *commands,
+        ABILITY_CHOICES,
+        storage_settings.ACTION,
+        *HOST_SCHEME["actions"],
+        RESOLVE_AGENT,
+        "publish",
+        "admit",
+        "withdraw",
+        "check_agent_start",
+        PUBLISH_TOOLS,
+    )
+
+
+def load_contract() -> dict:
+    """该清单由构建工具从组件和服务定义提取。"""
+    return json.loads(
+        files(__package__).joinpath("subject_contract.json").read_text(encoding="utf-8")
+    )
+
+
+def _same(scope: str, actual: Collection[str], expected: Collection[str]) -> None:
+    if len(set(actual)) != len(actual):
+        raise ValueError(
+            f"{scope} 重复动作 {sorted(key for key in set(actual) if list(actual).count(key) > 1)}"
+        )
+    if diff := set(actual) ^ set(expected):
+        raise ValueError(f"{scope} 动作不一致 {sorted(diff)}")
+
+
+def validate_contract(
+    contract: dict,
+    schemes: list[dict],
+    queries: Collection[str],
+    commands: Collection[str],
+    legacy: Collection[str],
+    payloads: dict,
+) -> None:
+    """核对发布定义、显式查询和旧实现集合，禁用能力由宿主单独过滤。"""
+    declared = contract["schemes"]
+    _same("Scheme", [s["name"] for s in schemes], declared.keys())
+    for spec in schemes:
+        name = spec["name"]
+        expected = declared[name]
+        if spec["contract"] != expected["contract"]:
+            raise ValueError(f"{name} 契约不一致")
+        _same(name, spec["actions"], expected["actions"])
+        _same(name, expected["actions"], spec["actions"])
+    templates = declared["agent-templates"]["actions"]
+    _same("模板查询", queries, Action)
+    _same("模板", [*queries, *commands], templates)
+    _same(
+        "Project 模板",
+        [a for a in declared["project"]["actions"] if a.startswith("template_")],
+        templates,
+    )
+    all_actions = {a for item in declared.values() for a in item["actions"]}
+    _same("新旧分派", [*queries, *legacy], all_actions)
+    if contract["scheme"] != "project" or contract["resource"] != "/browser":
+        raise ValueError("模板浏览器绑定不一致")
+    for name, path in (
+        ("agent-templates", "/scheme/agent-template/default"),
+        ("project", "/scheme/project/default"),
+    ):
+        binding = contract["bindings"][name]
+        if binding["scheme"] != name or binding["path"] != path:
+            raise ValueError(f"{name} 入口绑定不一致")
+    routes = contract["routes"]
+    _same("模板 HTTP", [v["action"] for v in routes.values()], templates)
+    for action in templates:
+        key = action.replace("_", "-")
+        if routes.get(key) != {
+            "method": "POST",
+            "action": action,
+            "path": template_route_path(action),
+        }:
+            raise ValueError(f"{action} 浏览器路由不一致")
+    directions = {
+        "template_create": ["request", "result"],
+        "template_update": ["request", "result"],
+        "template_archive": ["result"],
+        "template_get": ["result"],
+        "template_members": ["result"],
+        "template_member_options": ["result"],
+    }
+    for action in directions.keys() | payloads.keys():
+        if payloads.get(action) != directions.get(action):
+            raise ValueError(f"{action} 载荷方向不一致")

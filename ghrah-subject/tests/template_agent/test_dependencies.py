@@ -1,0 +1,83 @@
+"""检查业务依赖方向，包括函数内部、类型检查块和延迟注解。"""
+
+import ast
+import re
+from importlib.util import resolve_name
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2] / "src/ghrah_subject"
+ALLOWED = {
+    "entity": {"entity"},
+    "service": {"entity", "service"},
+    "routing": {"entity", "service", "routing", "pydantic"},
+}
+COMMON = {
+    "dataclasses",
+    "enum",
+    "collections",
+    "functools",
+    "inspect",
+    "types",
+    "typing",
+    "json",
+    "re",
+}
+
+
+def _violations(source: str, package: str, layer: str) -> list[str]:
+    modules = []
+    issues = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            modules.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            target = resolve_name("." * node.level + (node.module or ""), package)
+            modules.extend(f"{target}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] in {
+            "__import__",
+            "import_module",
+        }:
+            issues.append(ast.unparse(node))
+        if isinstance(node, (ast.arg, ast.AnnAssign, ast.FunctionDef, ast.AsyncFunctionDef)):
+            annotation = (
+                node.returns
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                else node.annotation
+            )
+            if annotation and re.search(
+                r"\b(ProviderContext|ProviderResult|KernelClient|sqlite3|agentconf|ghrah_kernel|ghrah_core|adapters|bootstrap|template_store)\b",
+                ast.unparse(annotation),
+            ):
+                issues.append(ast.unparse(annotation))
+    for name in modules:
+        key = name.removeprefix("ghrah_subject.").split(".")[0]
+        if key not in COMMON | ALLOWED[layer]:
+            issues.append(name)
+    return issues
+
+
+@pytest.mark.parametrize("layer", ALLOWED)
+def test_layers_are_independent_of_database_and_host(layer):
+    files = list((ROOT / layer).rglob("*.py"))
+    assert files
+    for path in files:
+        package = ".".join(("ghrah_subject", *path.parent.relative_to(ROOT).parts))
+        assert not _violations(path.read_text(), package, layer), path
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from ghrah_kernel.context import ProviderContext",
+        "def read(): import sqlite3",
+        "if TYPE_CHECKING: from ...adapters import agentconf",
+        "def read(ctx: 'list[ProviderContext]'): pass",
+        "value: 'ghrah_subject.adapters.persistence.Reader'",
+        "__import__('sqlite3')",
+        "from ...routing import dispatch",
+    ],
+)
+def test_guard_detects_forbidden_dependencies(source):
+    assert _violations(source, "ghrah_subject.service.templates", "service")

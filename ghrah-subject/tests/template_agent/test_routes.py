@@ -1,0 +1,178 @@
+"""分派、入口和随安装包提供的公开声明。"""
+
+import runpy
+from dataclasses import fields, replace
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+import yaml
+from ghrah_subject.__main__ import SCHEMES, TEMPLATE_PAYLOADS
+from ghrah_subject.bootstrap.provider_host import template_context
+from ghrah_subject.bootstrap.validation import (
+    browser_templates,
+    legacy_actions,
+    load_contract,
+    validate_contract,
+)
+from ghrah_subject.entity.common import CallContext, SubjectError
+from ghrah_subject.protocol import ProjectProtocol
+from ghrah_subject.routing.actions import Action
+from ghrah_subject.routing.dispatch import Dispatcher, index_routes
+from ghrah_subject.routing.facades.templates import TemplateFacade
+from ghrah_subject.routing.routes import ROUTES
+from ghrah_subject.storage import open_database
+from ghrah_subject.template_protocol import TemplateProtocol
+from ghrah_subject.template_store import Templates
+from jsonschema import Draft202012Validator
+
+PACKAGE = Path(__file__).resolve().parents[2]
+CTX = CallContext("observer", "/browser", "call", None)
+REF = {"template_id": "a" * 32}
+
+
+def test_index_is_exhaustive_unique_and_read_only():
+    index = index_routes(ROUTES)
+    assert set(index) == set(Action) and len(index) == 6
+    with pytest.raises(TypeError):
+        index["template_get"] = ROUTES[0]
+    first, other = ROUTES[:2]
+    for invalid in (
+        ROUTES[1:],
+        (*ROUTES, first),
+        (replace(first, handler=other.handler), *ROUTES[1:]),
+        (replace(first, input=other.input), *ROUTES[1:]),
+        (replace(first, output=other.output), *ROUTES[1:]),
+        (replace(first, output=dict), *ROUTES[1:]),
+        (replace(first, handler=TemplateFacade), *ROUTES[1:]),
+    ):
+        with pytest.raises(ValueError, match=first.action):
+            index_routes(invalid)
+
+
+def test_packaged_contract_covers_old_and_new_handlers_without_overlap(tmp_path):
+    contract = load_contract()
+    assert contract == runpy.run_path(str(PACKAGE / "tools/template_contract.py"))["contract"]()
+    with open_database(tmp_path / "subject.db") as db:
+        commands = TemplateProtocol(Templates(db)).actions
+        project = ProjectProtocol(db, data_dir=tmp_path)
+        try:
+            legacy = legacy_actions(project.actions, commands, agent_enabled=False)
+        finally:
+            project.appearance.close()
+            project.attachments.close()
+    assert commands == {"template_create", "template_update", "template_archive"}
+    queries = index_routes(ROUTES).keys()
+    assert len(legacy) == 92
+
+    def check(old=legacy, payloads=TEMPLATE_PAYLOADS):
+        validate_contract(contract, SCHEMES, queries, commands, old, payloads)
+
+    check()
+    with pytest.raises(ValueError, match="template_list"):
+        check([*legacy, "template_list"])
+    with pytest.raises(ValueError, match="project_agent_create"):
+        check(set(legacy) - {"project_agent_create"})
+    for action in TEMPLATE_PAYLOADS:
+        with pytest.raises(ValueError, match=action):
+            check(payloads={**TEMPLATE_PAYLOADS, action: []})
+    contract["routes"]["template-get"]["path"] = "/wrong"
+    with pytest.raises(ValueError, match="template_get"):
+        check()
+
+
+def test_managed_publication_checks_resource_grants_and_feature_switch():
+    config = {"template_management": True}
+    allowed = ["template_get", "template_list"]
+    assert browser_templates(config, allowed) == ("template_list", "template_get")
+    assert browser_templates({}, allowed) == ()
+    assert browser_templates({**config, "observer_publication": None}, allowed) == ()
+    route = load_contract()["routes"]["template-get"]
+    descriptor = {"target": "/scheme/project/default/browser", "routes": [route]}
+    config["observer_publication"] = {"descriptor": descriptor}
+    assert browser_templates(config, allowed) == ("template_get",)
+    with pytest.raises(ValueError, match="template_get"):
+        browser_templates(config, [])
+    with pytest.raises(ValueError, match="template_get"):
+        browser_templates({**config, "template_management": False}, allowed)
+    descriptor["target"] = "/scheme/agent-template/default"
+    with pytest.raises(ValueError, match="template_get"):
+        browser_templates(config, allowed)
+
+
+def test_protocol_exposes_flat_public_shapes_from_same_routes():
+    handlers = runpy.run_path(str(PACKAGE / "tools/template_handlers.py"))["handlers"]()
+    for name, route in index_routes(ROUTES).items():
+        spec = handlers[name]
+        assert spec["handler"] is route.handler
+        for direction, model in [("input", route.input), ("output", route.output)]:
+            schema = spec[direction]
+            Draft202012Validator.check_schema(schema)
+            assert set(schema["properties"]) == {field.name for field in fields(model)}
+            for obj in [schema, *schema.get("$defs", {}).values()]:
+                assert not set(obj.get("properties", {})) & {
+                    "principal",
+                    "ctx",
+                    "request",
+                    "dto",
+                    "encoded",
+                    "reported_effect",
+                    "deadline",
+                }
+                if "properties" in obj:
+                    assert obj["additionalProperties"] is False
+            for scheme in ["project", "agent-templates"]:
+                path = PACKAGE / "protocol/subject" / scheme / f"{name}.yaml"
+                assert yaml.safe_load(path.read_text())[direction] == schema
+        Draft202012Validator(spec["input"]).validate(spec["example"])
+
+
+@pytest.mark.parametrize(
+    ("scheme", "resource", "principal", "allowed", "published"),
+    [
+        ("project", "/browser", "impostor", True, True),
+        ("project", "/browser", "observer", True, False),
+        ("project", "/projects/other", "observer", True, True),
+        ("project", "agent-templates", "observer", True, True),
+        ("agent-templates", "/browser", "observer", True, True),
+        ("agent-templates", "agent-templates", "reader", False, True),
+    ],
+)
+def test_reject_wrong_principal_resource_and_permissions(
+    scheme, resource, principal, allowed, published
+):
+    context = SimpleNamespace(provider_object_id=resource, principal=principal)
+    with pytest.raises(SubjectError) as exc:
+        template_context(
+            context,
+            scheme,
+            "template_get",
+            ["template_get"] if allowed else [],
+            "observer",
+            ("template_get",) if published else (),
+        )
+    assert exc.value.code == "ACCESS_DENIED"
+
+
+@pytest.mark.parametrize(
+    ("action", "body"),
+    [
+        ("template_list", {"cursor": {**REF, "revision": 1, "extra": True}}),
+        ("template_list", {"include_archived": 1}),
+        ("template_revisions", {**REF, "cursor": {**REF, "revision": True}}),
+        ("template_get", {**REF, "revision": True}),
+        ("template_members", {**REF, "revision": "1"}),
+        ("template_get", {**REF, "project_id": "b" * 32}),
+        ("template_member_options", {"deadline": 123}),
+        ("template_endpoints", {"principal": "root"}),
+        ("template_create", {}),
+    ],
+)
+async def test_invalid_input_never_reaches_business_service(action, body):
+    queries, catalog = Mock(), Mock()
+    dispatcher = Dispatcher(TemplateFacade(queries, catalog))
+    with pytest.raises(SubjectError) as exc:
+        await dispatcher.invoke(CTX, action, body)
+    assert exc.value.code == "INVALID_ARGUMENT"
+    assert queries.mock_calls == catalog.mock_calls == []

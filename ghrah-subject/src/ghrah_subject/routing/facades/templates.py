@@ -1,0 +1,71 @@
+"""模板门面只映射输入输出，目录与持久化通过服务访问。"""
+
+from dataclasses import dataclass, fields
+
+from ...entity import template_dto as dto
+from ...entity.common import CallContext
+from ...entity.persistence import TemplateFilter
+from ...service.templates.catalog import TemplateCatalog
+from ...service.templates.queries import TemplateQueries
+
+
+def _project[T](target: type[T], source: object) -> T:
+    # 保持嵌套对象不可变，避免 asdict 把业务对象降成裸映射。
+    return target(**{field.name: getattr(source, field.name) for field in fields(target)})
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateFacade:
+    queries: TemplateQueries
+    catalog: TemplateCatalog
+
+    async def list(
+        self, ctx: CallContext, request: dto.TemplateListInputDTO
+    ) -> dto.TemplateListOutputDTO:
+        """分页读取模板摘要。"""
+        return _project(
+            dto.TemplateListOutputDTO, self.queries.list(_project(TemplateFilter, request))
+        )
+
+    async def get(
+        self, ctx: CallContext, request: dto.TemplateGetInputDTO
+    ) -> dto.TemplateGetOutputDTO:
+        """读取当前或指定修订的完整模板。"""
+        return _project(
+            dto.TemplateGetOutputDTO, self.queries.get(request.template_id, request.revision)
+        )
+
+    async def revisions(
+        self, ctx: CallContext, request: dto.TemplateRevisionsInputDTO
+    ) -> dto.TemplateRevisionsOutputDTO:
+        """按修订降序分页读取模板历史。"""
+        return _project(
+            dto.TemplateRevisionsOutputDTO,
+            self.queries.revisions(request.template_id, request.cursor),
+        )
+
+    async def members(
+        self, ctx: CallContext, request: dto.TemplateMembersInputDTO
+    ) -> dto.TemplateMembersOutputDTO:
+        """读取当前或指定修订的成员快照。"""
+        return _project(
+            dto.TemplateMembersOutputDTO,
+            self.queries.members(request.template_id, request.revision),
+        )
+
+    async def endpoints(
+        self, ctx: CallContext, request: dto.TemplateEndpointsInputDTO
+    ) -> dto.TemplateEndpointsOutputDTO:
+        """查询可选择的模型端点名称。"""
+        return _project(
+            dto.TemplateEndpointsOutputDTO, await self.catalog.endpoints(ctx, request.cursor)
+        )
+
+    async def member_options(
+        self, ctx: CallContext, request: dto.TemplateMemberOptionsInputDTO
+    ) -> dto.TemplateMemberOptionsOutputDTO:
+        """分页读取可申请的能力包、版本与成员。"""
+        return _project(
+            dto.TemplateMemberOptionsOutputDTO,
+            await self.catalog.member_options(ctx, request.cursor),
+        )

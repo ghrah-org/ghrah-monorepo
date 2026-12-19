@@ -3,19 +3,20 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
-from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import CallResult
-from ghrah_kernel.provider import ProviderFault
-from ghrah_subject.template_options import FORMAT, read_member_options
+from ghrah_subject.bootstrap.composition import compose_queries
+from ghrah_subject.bootstrap.provider_host import read_template
+from ghrah_subject.entity.common import CallContext, SubjectError
+from ghrah_subject.entity.template_catalog import FORMAT
 
-CONTEXT = ProviderContext(
-    principal="observer",
-    session_id="session",
-    caller_domain_id=None,
-    resolution_scope=None,
-    scheme_id="scheme",
-    provider_object_id="subject",
-)
+CONTEXT = CallContext("observer", "agent-templates", None, None)
+
+
+async def read_member_options(caller, target, ctx, arguments):
+    dispatcher = compose_queries(
+        None, caller, database=None, agentconf=None, formats=None, abilities=target
+    )
+    return await read_template(dispatcher, ctx, "template_member_options", arguments)
 
 
 def _entry(package: str, version: str, member: str, kind: str, source: str = "builtin"):
@@ -298,7 +299,7 @@ def test_member_options_paginate_by_package_and_resume_after_cursor():
 )
 def test_rejects_invalid_arguments_before_opening_core(arguments):
     caller = FakeCaller([], [])
-    with pytest.raises(ProviderFault, match="参数|游标") as error:
+    with pytest.raises(SubjectError, match="参数|游标") as error:
         asyncio.run(read_member_options(caller, "/core/abilities", CONTEXT, arguments))
     assert error.value.code == "INVALID_ARGUMENT"
     assert caller.opened == []
@@ -306,7 +307,7 @@ def test_rejects_invalid_arguments_before_opening_core(arguments):
 
 def test_core_read_failure_is_explicit_and_closes_handle():
     caller = FakeCaller([], [], failure="catalog_list")
-    with pytest.raises(ProviderFault, match="暂不可用") as error:
+    with pytest.raises(SubjectError, match="暂不可用") as error:
         asyncio.run(read_member_options(caller, "/core/abilities", CONTEXT, {}))
     assert error.value.code == "PROVIDER_UNAVAILABLE"
     assert caller.closed == ["catalog_groups:1", "catalog_list:2", "catalog-handle"]

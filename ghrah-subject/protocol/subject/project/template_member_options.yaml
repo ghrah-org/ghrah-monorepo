@@ -1,0 +1,99 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: template_member_options
+kind: query
+description: 分页读取可申请的能力包、版本与成员。
+semantics: 按能力包分页。候选成员不代表已获授权。
+input:
+  properties:
+    cursor:
+      anyOf:
+      - {type: string}
+      - {type: 'null'}
+      default: null
+      title: Cursor
+  title: TemplateMemberOptionsInputDTO
+  type: object
+  additionalProperties: false
+constraints: [主体与资源由句柄确定。, 首次省略 cursor，后续使用上页的 next_cursor，直到其为 null。]
+http:
+- {feature: abilities, route: template-member-options, resource: /browser, method: POST, path: /api/subject/agent-templates/member-options,
+  action: template_member_options}
+example: {}
+output:
+  $defs:
+    OptionMember:
+      properties:
+        key: {title: Key, type: string}
+        member: {title: Member, type: string}
+        type:
+          enum: [operation, skill, mcp]
+          title: Type
+          type: string
+        description: {title: Description, type: string}
+      required: [key, member, type, description]
+      title: OptionMember
+      type: object
+      additionalProperties: false
+    OptionVersion:
+      properties:
+        key: {title: Key, type: string}
+        label: {title: Label, type: string}
+        recorded_version: {title: Recorded Version, type: string}
+        is_latest: {title: Is Latest, type: boolean}
+        selectable: {title: Selectable, type: boolean}
+        problem:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Problem
+        operations:
+          items: {$ref: '#/$defs/OptionMember'}
+          title: Operations
+          type: array
+        skills:
+          items: {$ref: '#/$defs/OptionMember'}
+          title: Skills
+          type: array
+      required: [key, label, recorded_version, is_latest, selectable, problem, operations, skills]
+      title: OptionVersion
+      type: object
+      additionalProperties: false
+    Package:
+      properties:
+        namespace: {title: Namespace, type: string}
+        name: {title: Name, type: string}
+        full_name: {title: Full Name, type: string}
+        title: {title: Title, type: string}
+        ability_type:
+          enum: [kernel, external]
+          title: Ability Type
+          type: string
+        versions:
+          items: {$ref: '#/$defs/OptionVersion'}
+          title: Versions
+          type: array
+      required: [namespace, name, full_name, title, ability_type, versions]
+      title: Package
+      type: object
+      additionalProperties: false
+  description: 候选能力包页。
+  properties:
+    format: {title: Format, type: string}
+    items:
+      items: {$ref: '#/$defs/Package'}
+      title: Items
+      type: array
+    next_cursor:
+      anyOf:
+      - {type: string}
+      - {type: 'null'}
+      title: Next Cursor
+  required: [format, items, next_cursor]
+  title: TemplateMemberOptionsOutputDTO
+  type: object
+  additionalProperties: false
+errors: {INVALID_ARGUMENT: 查询参数无效。, ACCESS_DENIED: 没有读取权限。, PROVIDER_UNAVAILABLE: 目录暂不可用。, MIGRATION_REQUIRED: 目录存储需要迁移。}
+retry: 可以重新读取，结果反映查询时的状态。

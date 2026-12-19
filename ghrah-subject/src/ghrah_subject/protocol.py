@@ -269,6 +269,11 @@ class ProjectProtocol:
             ):
                 self._dto_handlers[action] = (parameters[0].name, parameters[0].annotation)
 
+    @property
+    def actions(self) -> frozenset[str]:
+        """当前装配已绑定的项目动作。"""
+        return frozenset(self._handlers)
+
     def open(self, path: str, granted: list[str]) -> list[str]:
         """打开已存在的业务资源，返回入口许可和资源动作的交集。"""
         scope, actions = _resource(path)

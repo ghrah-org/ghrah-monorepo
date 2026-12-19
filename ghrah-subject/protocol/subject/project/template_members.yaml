@@ -1,0 +1,61 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: template_members
+kind: query
+description: 读取当前或指定修订的成员快照。
+semantics: 只读保存的成员快照，不查询在线目录。
+input:
+  properties:
+    template_id: {title: Template Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    revision:
+      anyOf:
+      - {type: integer, minimum: 1, maximum: 9007199254740991}
+      - {type: 'null'}
+      default: null
+      title: Revision
+  required: [template_id]
+  title: TemplateMembersInputDTO
+  type: object
+  additionalProperties: false
+constraints: [主体与资源由句柄确定。]
+http:
+- {feature: abilities, route: template-members, resource: /browser, method: POST, path: /api/subject/agent-templates/members,
+  action: template_members}
+example: {template_id: 0123456789abcdef0123456789abcdef}
+output:
+  $defs:
+    Member:
+      properties:
+        namespace: {title: Namespace, type: string}
+        name: {title: Name, type: string}
+        member: {title: Member, type: string}
+        type:
+          enum: [operation, skill, mcp]
+          title: Type
+          type: string
+        version: {title: Version, type: string}
+        ability_type:
+          enum: [kernel, external]
+          title: Ability Type
+          type: string
+      required: [namespace, name, member, type, version, ability_type]
+      title: Member
+      type: object
+      additionalProperties: false
+  description: 成员快照。
+  properties:
+    template_id: {title: Template Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    revision: {title: Revision, type: integer, minimum: 1, maximum: 9007199254740991}
+    is_latest: {title: Is Latest, type: boolean}
+    available_members:
+      items: {$ref: '#/$defs/Member'}
+      title: Available Members
+      type: array
+  required: [template_id, revision, is_latest, available_members]
+  title: TemplateMembersOutputDTO
+  type: object
+  additionalProperties: false
+errors: {INVALID_ARGUMENT: 查询参数无效。, ACCESS_DENIED: 没有读取权限。, NOT_FOUND: 模板或修订不存在。, STORAGE_UNAVAILABLE: 模板存储不可用。}
+retry: 可以重新读取，结果反映查询时的状态。

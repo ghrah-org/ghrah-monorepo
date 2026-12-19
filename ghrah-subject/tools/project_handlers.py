@@ -8,6 +8,7 @@ from ghrah_subject.projects import RESTART_POLICIES, Projects
 from ghrah_subject.protocol import REQUEST_ACTIONS
 from ghrah_subject.validation import PAGE_SIZE
 from pydantic import BaseModel, Field
+from template_handlers import handlers as template_handlers
 
 Identifier = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$", max_length=32)]
 Access = Literal["read", "write"] | None
@@ -68,6 +69,9 @@ def handlers() -> dict[str, dict]:
         actions = Projects(db).handlers()
         if actions.keys() != outputs.keys():
             raise ValueError("项目处理器与公开回包映射不一致，请核对新增或移除的动作")
+        queries = template_handlers()
+        if duplicates := queries.keys() & actions.keys():
+            raise ValueError(f"项目查询重复注册 {sorted(duplicates)}")
         return {
             name: {
                 "handler": handler,
@@ -75,4 +79,4 @@ def handlers() -> dict[str, dict]:
                 "output": outputs[name],
             }
             for name, handler in actions.items()
-        }
+        } | queries

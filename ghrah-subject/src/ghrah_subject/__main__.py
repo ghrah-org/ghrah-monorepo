@@ -35,6 +35,14 @@ from .agent_access import project_scope
 from .agent_deletion import DELETE
 from .agent_manager_contract import manager_browser_grants
 from .agent_runtime.endpoint_options import endpoint_profile
+from .bootstrap.composition import compose_queries
+from .bootstrap.provider_host import read_template, template_context
+from .bootstrap.validation import (
+    browser_templates,
+    legacy_actions,
+    load_contract,
+    validate_contract,
+)
 from .config import SubjectConfig
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import BASE_BROWSER_ACTIONS, TURN_ADMISSION
@@ -43,13 +51,12 @@ from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, ProjectProtocol
 from .results import StorageError, SubjectError, Write
 from .room_chat import ACTIONS as ROOM_CHAT_ACTIONS
 from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
+from .routing.actions import Action
 from .storage import open_database
-from .template_options import ACTION as TEMPLATE_MEMBER_OPTIONS
-from .template_options import read_member_options
 from .template_protocol import ACTIONS as TEMPLATE_ACTIONS
 from .template_protocol import CONTRACT as TEMPLATE_CONTRACT
 from .template_protocol import RESOURCE as TEMPLATE_RESOURCE
-from .template_protocol import TemplateProtocol, model_endpoint_names, template_route_path
+from .template_protocol import TemplateProtocol, template_route_path
 from .template_store import Templates
 from .workspace_effects import DEFAULT_TIMEOUT
 from .workspace_tools import workspace_hosts
@@ -100,7 +107,7 @@ TEMPLATE_PAYLOADS = {
     "template_get": ["result"],
     "template_archive": ["result"],
     "template_members": ["result"],
-    TEMPLATE_MEMBER_OPTIONS: ["result"],
+    Action.MEMBER_OPTIONS.value: ["result"],
 }
 OBSERVER = Subject("ghrah", "observer", "service").ref
 
@@ -138,10 +145,6 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
             ):
                 raise ValueError("Project Agent 控制通道或 Core Scheme 配置无效")
             browser_actions.extend((*BASE_BROWSER_ACTIONS, *ROOM_MEMBER_ACTIONS))
-        template_management = config.get("template_management", False)
-        if type(template_management) is not bool:
-            raise ValueError("template_management 必须是布尔值")
-        template_routes = TEMPLATE_ACTIONS if template_management else ()
         agentconf_catalog = config.get("agentconf_catalog")
         if agentconf_catalog is not None and (
             not isinstance(agentconf_catalog, str) or not agentconf_catalog.startswith("/")
@@ -164,6 +167,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
             ]
         except ValueError:
             observer_actions = []
+        template_routes = browser_templates(config, observer_actions)
         usage_enabled = bool(agent_routes) and AGENT_USAGE in observer_actions
         if usage_enabled:
             browser_actions.append(AGENT_USAGE)
@@ -257,10 +261,23 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 if storage_enabled
                 else None
             )
-            templates = TemplateProtocol(
-                Templates(db, check_write=check_write_result),
-                subject_config.agentconf_db_path,
-                agentconf_formats,
+            store = Templates(db, check_write=check_write_result)
+            templates = TemplateProtocol(store)
+            dispatcher = compose_queries(
+                store.queries,
+                worker.caller,
+                database=subject_config.agentconf_db_path,
+                agentconf=agentconf_catalog,
+                formats=agentconf_formats,
+                abilities=ability_catalog,
+            )
+            validate_contract(
+                load_contract(),
+                SCHEMES,
+                dispatcher.routes.keys(),
+                templates.actions,
+                legacy_actions(protocol.actions, templates.actions, bool(agent_routes)),
+                TEMPLATE_PAYLOADS,
             )
 
             def open_resource(context: ProviderContext, path: str) -> dict:
@@ -462,14 +479,6 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                     return ProviderResult(storage_report, "NO_EFFECT")
                 if action == ABILITY_CHOICES and ability_catalog:
                     return await read_choices(worker.caller, ability_catalog, context, arguments)
-                if action == TEMPLATE_MEMBER_OPTIONS:
-                    if not ability_catalog:
-                        raise ProviderFault(
-                            "PROVIDER_UNAVAILABLE", "能力和模板目录暂不可用", effect="NO_EFFECT"
-                        )
-                    return await read_member_options(
-                        worker.caller, ability_catalog, context, arguments
-                    )
                 try:
                     if action == BRANCH_CONFIGURE and isinstance(arguments, dict):
                         arguments = {**arguments, "tool_policy_editable": can_bind_tools(context)}
@@ -477,15 +486,24 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                         result = protocol.agent_access.resolve(
                             context.provider_object_id, arguments
                         )
-                    elif context.provider_object_id == TEMPLATE_RESOURCE or (
-                        context.provider_object_id == BROWSER and action in template_routes
-                    ):
-                        if action == "template_endpoints" and agentconf_catalog:
-                            result = await model_endpoint_names(
-                                worker.caller, agentconf_catalog, arguments, agentconf_formats
-                            )
-                        else:
-                            result = templates.invoke(context.principal, action, arguments)
+                    elif action in TEMPLATE_ACTIONS:
+                        try:
+                            allowed = identities.grant(context.principal, "system", service)[
+                                "allowed_actions"
+                            ]
+                        except ValueError as exc:
+                            raise SubjectError("ACCESS_DENIED", "调用主体未获授权") from exc
+                        ctx = template_context(
+                            context,
+                            provider.bound[context.scheme_id]["name"],
+                            action,
+                            allowed,
+                            observer_principal,
+                            template_routes,
+                        )
+                        if action in dispatcher.routes:
+                            return await read_template(dispatcher, ctx, action, arguments)
+                        result = templates.invoke(ctx.principal, action, arguments)
                     else:
                         result = await protocol.invoke(
                             context.provider_object_id,
