@@ -30,7 +30,8 @@ async function open(page: Page, source: string, failOnce = false) {
       if (failOnce && loads.length === 1) return route.fulfill({ status: 404 });
       return route.fulfill({ contentType: "text/javascript", body: source });
     }
-    if (path.endsWith(".css")) return route.fulfill({ contentType: "text/css", body: "" });
+    if (path === "/shell/style.css") return route.fulfill({ path: join(root, "ghrah-observer-web/dist/style.css") });
+    if (path === "/shell/theme.css") return route.fulfill({ path: join(root, "ghrah-web-style/dist/theme.css") });
     if (path === "/" || path === "/shell/app.js" || path === "/shell/vue.js") {
       return route.fulfill({ path: join(root, "ghrah-observer-web/dist",
         path === "/" ? "index.html" : path.slice("/shell/".length)) });
@@ -201,4 +202,30 @@ test("子模块 404 可键盘重试，父级和其他根保留草稿", async ({ 
   await expect(page.getByText("READY")).toBeVisible();
   await expect(page.locator("#parent")).toHaveValue("父");
   await expect(page.locator("#sibling")).toHaveValue("兄弟");
+});
+
+test("公共状态使用主题的错误色与焦点色，明暗切换后仍可键盘重试", async ({ page }) => {
+  await open(page, 'export default {render(){return "READY"}}', true);
+  await publish(page, [probe]);
+  const error = page.getByRole("alert");
+  const retry = page.getByRole("button", { name: "重试" });
+  await expect(error).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(retry).toBeFocused();
+  const colors = new Set<string>();
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    const color = await error.evaluate(el => getComputedStyle(el).color);
+    colors.add(color);
+    await expect(retry).toHaveCSS("outline-style", "solid");
+  }
+  expect(colors.size).toBe(2);
+  await page.locator("html").evaluate(el => {
+    el.style.setProperty("--ghrah-ui-color-danger", "rgb(124, 20, 30)");
+    el.style.setProperty("--ghrah-ui-color-focus", "rgb(31, 41, 51)");
+  });
+  await expect(error).toHaveCSS("color", "rgb(124, 20, 30)");
+  await expect(retry).toHaveCSS("outline-color", "rgb(31, 41, 51)");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("READY")).toBeVisible();
 });
