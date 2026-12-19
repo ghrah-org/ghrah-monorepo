@@ -55,5 +55,19 @@ async def acknowledge_timeouts(
 async def finish_timeouts(client: KernelClient) -> None:
     """监督已停止，服务回收期间新结算的超时也须按原域确认。"""
     snapshot = await supervision_snapshot(client)
+    errors = []
     for request in snapshot["policy_requests"]:
-        await _ack(client, request, "stale")
+        try:
+            await _ack(client, request, "stale")
+        except (RuntimeError, OSError, ValueError) as exc:
+            errors.append(
+                f"{request['domain_id']}/{request['invocation_id']} 超时裁定失败："
+                f"{str(exc) or type(exc).__name__}"
+            )
+    if snapshot["policy_requests"] and not errors:
+        remaining = (await supervision_snapshot(client))["policy_requests"]
+        errors.extend(
+            f"{item['domain_id']}/{item['invocation_id']} 超时裁定未确认" for item in remaining
+        )
+    if errors:
+        raise RuntimeError("；".join(errors))

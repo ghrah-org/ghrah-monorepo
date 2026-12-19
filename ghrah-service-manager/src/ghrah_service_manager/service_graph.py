@@ -129,6 +129,15 @@ class ServiceGraph:
         if dependents:
             raise ValueError(f"{key} 仍有运行中的依赖者：{', '.join(dependents)}")
 
+    def begin_shutdown(self) -> None:
+        """立即阻止新作业并唤醒已有作业，保留任务引用供关机等待。"""
+        self.closing = True
+        for intent in self.intents.values():
+            if intent.recovery.wake is not None:
+                intent.recovery.wake.set()
+        for work in self.reservations.values():
+            work.cancel()
+
     def invalidate(self, key: str) -> None:
         """切断激活和退避，拒绝后续依赖此实例的启动。"""
         intent = self.intents.pop(key, None)

@@ -444,3 +444,90 @@ async def _exercise(distribution, tmp_path, requests, replies):
         }
         await turn(tools, "revoked", "文本撤权后")
         assert [tool["function"]["name"] for tool in requests["文本撤权后"]] == ["branch_info"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="源码执行器夹具通过 PYTHONPATH 启动")
+async def test_shutdown_with_replaced_executor(tmp_path, monkeypatch):
+    """真实命名根、Core 与执行器换代后，停机也必须逐域撤回、回收和确认。"""
+    await _executor_shutdown(tmp_path, monkeypatch, 3)
+
+
+async def _executor_shutdown(tmp_path, monkeypatch, rounds):
+    from ghrah_service_manager import runtime
+    from ghrah_service_manager.bindings import PublicationConflictError
+
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parent))
+    distribution = load_manifest(_manifest(tmp_path, "http://127.0.0.1:1/unused"))
+    stop = asyncio.Event()
+    domains, records, events = [], {}, []
+    original = ServiceManager.boot
+    key = "echo-executor"
+    path = "/scheme/test/echo"
+
+    async def boot(manager, *args, **kwargs):
+        await original(manager, *args, **kwargs)
+        client = manager.client
+        call = client.call
+
+        async def trace(handle, action, arguments):
+            result = await call(handle, action, arguments)
+            if action == "spawn" and arguments["service_key"] == key:
+                domain = result["domain_id"]
+                domains.append(domain)
+                records[domain] = ["spawn"]
+            if action in ("admit_executor", "withdraw_executor") and arguments["service"] == key:
+                records[arguments["domain_id"]].append(action)
+            if action == "replace_bindings":
+                for change in arguments["changes"]:
+                    if change["path"] == path and "revisions" in result:
+                        if target := change["target"]:
+                            records[target["domain_id"]].append("bound")
+                        else:
+                            records[change["domain_id"]].append("unbound")
+            if action == "publish" and key in manager._running:
+                records[manager._running[key].domain_id].append("publish")
+            if action == "kill" and arguments["domain"] in records:
+                assert result["reaped"]
+                records[arguments["domain"]].append("kill")
+            if action == "ack_exit" and arguments["domain_id"] in records:
+                assert result["confirmed"]
+                records[arguments["domain_id"]].append("ack_exit")
+            return result
+
+        client.call = trace
+        previous = None
+        for index in range(rounds):
+            current = await manager.start(key)
+            assert current["instance_id"] == domains[-1]
+            if previous is not None:
+                # 用上代身份再次尝试撤回，不能移除已由下一代发布的同一路径。
+                stale = manager._publisher.batch(
+                    {path: None}, revision={path: previous}, domain=domains[-2]
+                )
+                with pytest.raises(PublicationConflictError):
+                    await manager._publisher.commit(stale)
+            previous = manager._publisher.revisions[path]
+            if index + 1 < rounds:
+                await manager.stop(key)
+                assert manager._publisher.revisions[path] == previous + 1
+        stop.set()
+
+    monkeypatch.setattr(ServiceManager, "boot", boot)
+    monkeypatch.setattr(runtime, "emit", lambda event, **data: events.append((event, data)))
+    assert await runtime.run_system(distribution, stop) == 0, events
+    [(event, details)] = events
+    assert event == "stopped" and details["kernel_exit_code"] == 0
+    assert details["services_stopped"] == [key, "core-abilities", "names"]
+    assert len(records) == len(domains) == rounds
+    for domain in domains:
+        assert records[domain] == [
+            "spawn",
+            "admit_executor",
+            "bound",
+            "publish",
+            "unbound",
+            "withdraw_executor",
+            "kill",
+            "ack_exit",
+        ], (domain, records[domain])
+    return records

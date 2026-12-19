@@ -294,12 +294,18 @@ class ServiceManager:
                 self.failed[key] = str(exc) or (
                     "服务启动超时" if isinstance(exc, TimeoutError) else "服务启动已取消"
                 )
-                if pending := self._reconciliation.pending.get(key):
-                    self.failed[key] = pending.diagnostic()
-                    if not self._closing and not isinstance(exc, ConnectionError):
-                        await self._reconciliation.refresh(key)
-                if work.instance is not None and not self._closing:
-                    await remove(self, key, work.instance)
+                try:
+                    if pending := self._reconciliation.pending.get(key):
+                        self.failed[key] = pending.diagnostic()
+                        if not self._closing and not isinstance(exc, ConnectionError):
+                            await self._reconciliation.refresh(key)
+                    if work.instance is not None and not self._closing:
+                        await remove(self, key, work.instance)
+                except (RuntimeError, OSError, ValueError, KeyError) as cleanup:
+                    raise RuntimeError(
+                        f"{key} 启动失败：{str(exc) or type(exc).__name__}，撤回失败："
+                        f"{str(cleanup) or type(cleanup).__name__}"
+                    ) from cleanup
                 if (
                     isinstance(exc, asyncio.CancelledError)
                     and not asyncio.current_task().cancelling()
@@ -367,9 +373,21 @@ class ServiceManager:
         """从引导起监督命名根，就绪后按快照核对启动与退出。"""
         await self._reconciliation.watch()
 
-    async def shutdown(self) -> list[str]:
+    def begin_shutdown(self) -> None:
+        """在首次等待排空前关闭入口，唤醒退避并使尚未提交的启动失效。"""
+        self._graph.begin_shutdown()
+        self._publications.freeze()
+
+    async def wait_for_reconciliation(self) -> None:
+        """关闭入口后等待已在处理的监督快照结算。"""
+        async with self._reconciliation.applying:
+            pass
+
+    async def shutdown(self, *, disconnected: bool = False) -> list[str]:
         """按依赖反序收束，结束后不遗留本地启动等待任务。"""
+        self.begin_shutdown()
         try:
-            return await shutdown(self)
+            return await shutdown(self, disconnected=disconnected)
         finally:
             await self._reconciliation.close_requests()
+            await self._publications.close()

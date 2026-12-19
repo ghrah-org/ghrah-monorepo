@@ -25,6 +25,7 @@ class Registration:
     phase: str = "publishing"
     error: str | None = None
     task: asyncio.Task | None = None
+    withdrawn: bool = False
 
     def admission(self) -> dict:
         """当前代次在目标 Observer 中的接纳身份。"""
@@ -92,7 +93,7 @@ class ObserverPublications:
             del self._jobs[publisher]
             if job.task is not None:
                 job.task.cancel()
-            if key == job.service and not self._closing:
+            if key == job.service and not job.withdrawn:
                 withdrawals.append(self._schedule(self._withdraw(job)))
         return withdrawals
 
@@ -134,10 +135,11 @@ class ObserverPublications:
 
     async def _withdraw(self, job: Registration) -> bool:
         for attempt in range(3):
-            if self._ready.get(job.target) is not job.observer:
+            if job.withdrawn or self._ready.get(job.target) is not job.observer:
                 return True
             try:
                 await self._call(job.target, self.withdraw_action, job.admission(), job.observer)
+                job.withdrawn = True
                 return True
             except (OSError, RuntimeError, ValueError) as exc:
                 if not retryable(exc) or attempt == 2:
@@ -166,14 +168,43 @@ class ObserverPublications:
         if self._tasks:
             await asyncio.wait(tuple(self._tasks), timeout=6)
 
+    def freeze(self) -> None:
+        """停止发布重试，保留已经接纳的实例和在途撤回。"""
+        if not self._closing:
+            self._closing = True
+            for job in self._jobs.values():
+                if job.task is not None:
+                    job.task.cancel()
+
+    async def withdraw_all(self) -> None:
+        """两端仍在时按原接纳代次撤回，失败不阻止其他实例收尾。"""
+        self.freeze()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+
+        async def withdraw(job: Registration) -> bool:
+            if not await self._withdraw(job):
+                raise RuntimeError(f"{job.target} {job.error}")
+            return True
+
+        # 软依赖的宿主可能先退出，故先并行撤回，再由每个发布者核对结果。
+        tasks = []
+        for job in self._jobs.values():
+            task = self._schedule(withdraw(job))
+            job.publisher.withdrawals.append(task)
+            tasks.append(task)
+        self._jobs.clear()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
     async def close(self) -> None:
-        """停机时结束后台作业，随后由实例止服关闭网关。"""
+        """停止新的登记并等待本地任务结束，断线时不再发起远端调用。"""
         self._closing = True
         tasks = tuple(self._tasks)
         for task in tasks:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        self._jobs.clear()
+        self._ready.clear()
 
 
 class ExecutorPublications(ObserverPublications):
@@ -225,6 +256,15 @@ class ServicePublications:
     async def initial(self) -> None:
         """等待两类首轮登记结算。"""
         await asyncio.gather(self._ui.initial(), self._executors.initial())
+
+    async def withdraw_all(self) -> None:
+        """在服务图退场前核对界面和执行器的撤回结果。"""
+        await asyncio.gather(self._ui.withdraw_all(), self._executors.withdraw_all())
+
+    def freeze(self) -> None:
+        """关闭两种登记入口，避免停机排空期间重新发布。"""
+        self._ui.freeze()
+        self._executors.freeze()
 
     async def close(self) -> None:
         """收束运行期登记任务。"""

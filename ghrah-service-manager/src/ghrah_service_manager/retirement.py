@@ -76,10 +76,11 @@ async def remove(manager: ServiceManager, key: str, instance: Instance) -> None:
                 errors.append(str(exc))
                 continue
         del instance.handles[name]
-    if manager._reconciliation.exits.enabled and instance.withdrawals:
+    if instance.withdrawals:
         results = await asyncio.gather(*instance.withdrawals, return_exceptions=True)
-        if not all(result is True for result in results):
-            errors.append(f"发布撤回未确认：{key}")
+        for result in results:
+            if result is not True:
+                errors.append(f"发布撤回未确认：{key}，{result}")
     # 域已退出也不能遗忘仍可能生效的接纳，重试只撤未确认的步骤。
     if instance.admissions or (manager.namespace is not None and instance.bound):
         raise RuntimeError("；".join(errors) or f"服务撤回未确认：{key}")
@@ -90,24 +91,43 @@ async def remove(manager: ServiceManager, key: str, instance: Instance) -> None:
     manager._reconciliation.exits.cleaned(instance.launch, instance.status)
 
 
-async def shutdown(manager: ServiceManager) -> list[str]:
+async def shutdown(manager: ServiceManager, *, disconnected: bool = False) -> list[str]:
     """先阻止预留，唤醒所有作业，再按依赖顺序回收剩余实例。"""
     graph = manager._graph
     async with graph.lock:
-        graph.closing = True
         jobs = [intent.task for intent in graph.intents.values() if intent.task is not None]
-        jobs.extend(graph.stops.values())
+        stops = graph.stops.copy()
         for key in tuple(graph.intents):
             graph.invalidate(key)
-    await asyncio.gather(*jobs, return_exceptions=True)
+    if disconnected:
+        for job in (*jobs, *stops.values()):
+            job.cancel()
+    results = await asyncio.gather(*stops.values(), *jobs, return_exceptions=True)
+    if disconnected:
+        # 连接已丢失，只结束本地等待。保留图和未确认的启动，不能宣称服务已停止。
+        return []
+    errors = [
+        f"{key} 停止失败：{str(result) or type(result).__name__}"
+        for key, result in zip(stops, results, strict=False)
+        if isinstance(result, BaseException)
+    ]
     # 已禁止新一轮对账，等待监督完成在途回执后再接管清理。
     async with manager._reconciliation.applying:
-        return await _finish(manager)
+        try:
+            stopped = await _finish(manager, errors)
+        except (RuntimeError, OSError, ValueError, KeyError) as exc:
+            if not errors:
+                raise
+            errors.append(f"关机对账失败：{str(exc) or type(exc).__name__}")
+            raise RuntimeError("；".join(errors)) from exc
+        if errors:
+            raise RuntimeError("；".join(errors))
+        return stopped
 
 
-async def _finish(manager: ServiceManager) -> list[str]:
+async def _finish(manager: ServiceManager, errors: list[str]) -> list[str]:
     graph = manager._graph
-    await manager._publications.close()
+    await manager._publications.withdraw_all()
     if manager._reconciliation.pending:
         await manager._reconciliation.refresh()
     if manager._running:
@@ -119,7 +139,6 @@ async def _finish(manager: ServiceManager) -> list[str]:
         if root is not None and root.status["reaped"]:
             manager.namespace = None
             manager._publisher.handle = None
-    errors = []
     stopped = []
     for key in graph.removal_order(set(manager._running)):
         try:
@@ -127,15 +146,17 @@ async def _finish(manager: ServiceManager) -> list[str]:
                 if instance := manager._running.get(key):
                     await remove(manager, key, instance)
                     stopped.append(key)
-        except (RuntimeError, OSError) as exc:
-            errors.append(str(exc))
+        except (RuntimeError, OSError, ValueError, KeyError) as exc:
+            errors.append(f"{key}/{instance.domain_id} 撤回失败：{str(exc) or type(exc).__name__}")
     if manager._reconciliation.pending:
         requests = [item.request for item in manager._reconciliation.pending.values()]
         await asyncio.wait(requests, timeout=0.25)
         await manager._reconciliation.refresh()
         errors.extend(item.diagnostic() for item in manager._reconciliation.pending.values())
-    await finish_timeouts(manager.client)
+    try:
+        await finish_timeouts(manager.client)
+    except (RuntimeError, OSError, ValueError, KeyError) as exc:
+        errors.append(f"超时待办核对失败：{str(exc) or type(exc).__name__}")
+    # 仍有裁定的域由退出确认器拦截，其他已清理的域可以独立完成确认。
     await manager._reconciliation.exits.finish()
-    if errors:
-        raise RuntimeError("；".join(errors))
     return stopped

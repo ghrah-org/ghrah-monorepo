@@ -8,7 +8,7 @@ import asyncio
 import json
 import os
 import secrets
-import sqlite3
+import sys
 from contextlib import AsyncExitStack, ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -38,19 +38,27 @@ async def _wait_for_stop(
     *,
     boot: asyncio.Task[None] | None = None,
 ) -> None:
-    tasks = [
-        asyncio.create_task(wait) for wait in (stop.wait(), disconnected.wait(), process.wait())
-    ]
+    exited = asyncio.create_task(process.wait())
+    tasks = [exited, asyncio.create_task(stop.wait()), asyncio.create_task(disconnected.wait())]
     try:
         pending = [*tasks, *(task for task in (monitor, boot) if task is not None)]
         await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-        _check_supervision(disconnected, process, monitor)
-        if boot is not None and boot.done():
-            await boot
     finally:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+    # 清理等待者时，引导失败和停止信号可能在同一轮到达。
+    if boot is not None and boot.done():
+        if boot.cancelled():
+            raise RuntimeError("引导任务提前取消")
+        boot.result()
+    _check_supervision(disconnected, process, monitor)
+    if not exited.cancelled():
+        raise RuntimeError(f"内核提前退出，退出码 {exited.result()}")
+
+
+def _reason(exc: BaseException) -> str:
+    return str(exc) or type(exc).__name__
 
 
 def _check_supervision(
@@ -58,32 +66,114 @@ def _check_supervision(
     process: KernelProcess,
     monitor: asyncio.Task[None] | None,
 ) -> None:
+    errors = []
+    cause = None
     if monitor is not None and monitor.done():
-        if not monitor.cancelled():
-            try:
-                monitor.result()
-            except Exception as exc:
-                raise RuntimeError(f"服务监督失败：{exc}") from exc
-        raise RuntimeError("服务监督提前退出")
-    if process.returncode is not None or disconnected.is_set():
-        raise RuntimeError("内核或控制连接提前退出")
+        if not monitor.cancelled() and (exc := monitor.exception()) is not None:
+            cause = exc
+            errors.append(f"服务监督失败：{_reason(exc)}")
+        else:
+            errors.append("服务监督提前退出")
+    if process.returncode is not None:
+        errors.append(f"内核提前退出，退出码 {process.returncode}")
+    if disconnected.is_set():
+        errors.append("内核控制连接提前断开")
+    if errors:
+        raise RuntimeError("，".join(errors)) from cause
+
+
+def _kernel_result(report: dict, exit_code: int) -> str:
+    """只使用全量计数和回收结果，关机回执中的域样本可能被截断。"""
+    if not isinstance(report, dict):
+        raise RuntimeError("内核关机回执无效")
+    clean, reaped = report.get("clean"), report.get("children_reaped")
+    live = report.get("stats", {}).get("domains_live")
+    detail = (
+        f"内核退出码 {exit_code}，clean={str(clean).lower()}，"
+        f"children_reaped={str(reaped).lower()}，域总数 {report.get('domain_count')}，存活域 {live}"
+    )
+    if (
+        exit_code != 0
+        or clean is not True
+        or reaped is not True
+        or report.get("unfinished") != []
+        or type(live) is not int
+        or live != 0
+    ):
+        raise RuntimeError(f"{detail}，未完成项 {report.get('unfinished')}")
+    return detail
+
+
+async def _end_monitor(manager: ServiceManager, monitor: asyncio.Task[None] | None) -> None:
+    """先禁止新工作，允许监督完成已提交的超时裁定或退出确认。"""
+    manager.begin_shutdown()
+    if monitor is None:
+        return
+    try:
+        async with asyncio.timeout(1):
+            await manager.wait_for_reconciliation()
+    except TimeoutError as exc:
+        raise RuntimeError("关机等待在途监督结算超时") from exc
+    finally:
+        monitor.cancel()
+        await asyncio.gather(monitor, return_exceptions=True)
+    if not monitor.cancelled() and (error := monitor.exception()) is not None:
+        raise RuntimeError(f"服务监督失败：{_reason(error)}") from error
 
 
 async def _close_system(
-    manager: ServiceManager, client: KernelClient, process: KernelProcess
+    manager: ServiceManager,
+    client: KernelClient,
+    process: KernelProcess,
+    *,
+    failure: Exception | None = None,
 ) -> tuple[list[str], int]:
+    """依次收束三层，前一层失败不能消耗后一层的预算或被其结果覆盖。"""
+    manager.begin_shutdown()
+    errors = [_reason(failure)] if failure is not None else []
+    cancelled = None
+    try:
+        async with asyncio.timeout(1):
+            await _drain_mapping(client)
+    except asyncio.CancelledError as exc:
+        cancelled = exc
+    except Exception as exc:
+        errors.append(f"共享映射排空失败：{_reason(exc)}")
     try:
         async with asyncio.timeout(4):
-            await _drain_mapping(client)
             stopped = await manager.shutdown()
-    finally:
-        # 服务级收尾失败时，仍由内核核对并回收剩余域。
+    except (Exception, asyncio.CancelledError) as exc:
+        if isinstance(exc, asyncio.CancelledError):
+            cancelled = exc
+        manager_result = f"Manager 收尾失败：{_reason(exc)}"
+        manager_failed = True
+    else:
+        manager_result = f"Manager 已停止 {stopped}"
+        manager_failed = False
+    try:
         async with asyncio.timeout(4):
             report = await client.shutdown(domain_order=[])
             exit_code = await process.wait()
-        if exit_code != 0 or report["clean"] is not True:
-            raise RuntimeError("内核退出结果未确认服务图已关闭")
+        evidence = _kernel_result(report, exit_code)
+    except Exception as exc:
+        detail = "，".join([*errors, manager_result, f"内核关机失败：{_reason(exc)}"])
+        raise RuntimeError(detail) from exc
+    if cancelled is not None:
+        raise cancelled
+    if errors or manager_failed:
+        raise RuntimeError("，".join([*errors, manager_result, evidence])) from failure
     return stopped, exit_code
+
+
+def _recovery_evidence(root: Path) -> str:
+    """控制回执丢失时只补记内核落盘的物理回收结果，不改写失败结论。"""
+    try:
+        report = json.loads((root / "kernel.json").read_text(encoding="utf-8"))
+        live = report["stats"]["domains_live"]
+        pending = len(report["unhandled_policy"])
+        return f"内核最终记录 children_reaped={str(live == 0).lower()}，待裁定 {pending}"
+    except OSError, ValueError, KeyError, TypeError:
+        return "内核最终回收记录不可用"
 
 
 async def _drain_mapping(client: KernelClient) -> None:
@@ -93,6 +183,8 @@ async def _drain_mapping(client: KernelClient) -> None:
     while state["state"] == "draining":
         await asyncio.sleep(0.025)
         state = await client.mapping_policy_status()
+    if state["state"] != "disabled":
+        raise RuntimeError("共享映射尚未关闭接纳")
 
 
 async def _reap_kernel(process: KernelProcess) -> None:
@@ -164,15 +256,16 @@ async def run_system(
                     policy,
                 )
                 async with AsyncExitStack() as stack:
-                    if agent_token:
-                        await stack.enter_async_context(
-                            serve_agents(agent_socket, agent_token, manager)
-                        )
                     monitor = (
                         asyncio.create_task(manager.watch()) if distribution.services else None
                     )
                     failure = None
+                    cancelled = None
                     try:
+                        if agent_token:
+                            await stack.enter_async_context(
+                                serve_agents(agent_socket, agent_token, manager)
+                            )
                         if not stop.is_set():
                             boot = asyncio.create_task(
                                 manager.boot(
@@ -204,28 +297,39 @@ async def run_system(
                                 **details,
                             )
                             await _wait_for_stop(stop, disconnected, process, monitor)
-                    except (OSError, ValueError, RuntimeError, KeyError, sqlite3.Error) as exc:
+                    except asyncio.CancelledError as exc:
+                        # 调用者撤销等待也要履行已经接管的进程回收责任。
+                        cancelled = exc
+                    except Exception as exc:
                         failure = exc
                     finally:
-                        if monitor is not None:
-                            monitor.cancel()
-                            await asyncio.gather(monitor, return_exceptions=True)
+                        try:
+                            await _end_monitor(manager, monitor)
+                        except Exception as exc:
+                            if failure is None:
+                                failure = exc
+                            elif exc.__cause__ is None or exc.__cause__ is not failure.__cause__:
+                                failure = RuntimeError(f"{_reason(failure)}，{_reason(exc)}")
                     if disconnected.is_set() or process.returncode is not None:
-                        await manager._reconciliation.close_requests()
+                        await manager.shutdown(disconnected=True)
                         raise failure or RuntimeError("内核或控制连接提前退出")
-                    failure_phase, phase = phase, "shutdown"
-                    try:
-                        stopped, exit_code = await _close_system(manager, client, process)
-                    except (OSError, ValueError, RuntimeError, KeyError) as exc:
-                        if failure is None:
-                            raise
-                        phase = failure_phase
-                        raise RuntimeError(f"{failure}，收尾失败：{exc}") from exc
-                    if failure is not None:
-                        phase = failure_phase
-                        raise failure
+                    if failure is None:
+                        phase = "shutdown"
+                    stopped, exit_code = await _close_system(
+                        manager, client, process, failure=failure
+                    )
+                    if cancelled is not None:
+                        raise cancelled
             finally:
-                await client.aclose()
+                original = sys.exception()
+                try:
+                    await client.aclose()
+                except Exception as exc:
+                    if original is None:
+                        raise
+                    raise RuntimeError(
+                        f"{_reason(original)}，关闭控制连接失败：{_reason(exc)}"
+                    ) from exc
             details = {"services_stopped": stopped} if distribution.services else {}
             emit(
                 "stopped",
@@ -235,13 +339,20 @@ async def run_system(
                 **details,
             )
             return 0
-        except (OSError, ValueError, RuntimeError, KeyError, sqlite3.Error) as exc:
-            error = str(exc) or type(exc).__name__
+        except asyncio.CancelledError:
+            if process is not None and process.returncode is None:
+                await _reap_kernel(process)
+            raise
+        except Exception as exc:
+            error = _reason(exc)
             if process is not None:
                 try:
                     await _reap_kernel(process)
-                except OSError as cleanup_error:
-                    error += f"，内核回收未确认：{cleanup_error or type(cleanup_error).__name__}"
+                except (OSError, RuntimeError) as cleanup_error:
+                    error += f"，内核回收未确认：{_reason(cleanup_error)}"
+                else:
+                    if client.shutdown_report is None:
+                        error += f"，{_recovery_evidence(root)}"
             emit(
                 "failed",
                 phase=phase,
