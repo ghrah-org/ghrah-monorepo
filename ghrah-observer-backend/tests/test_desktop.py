@@ -174,3 +174,85 @@ def test_snapshot_does_not_run_commands_or_mutate_previous_state():
         cmd = _command(encode(closed), "show", app.id) | extra
         assert dispatch(desktop, json.dumps(cmd)).error == "INVALID_COMMAND"
         assert desktop.snapshot() == closed
+
+
+async def test_backpressure_does_not_block_withdrawal(tmp_path, monkeypatch):
+    """阻塞命令回执的发送，目录撤回仍须提交，恢复后按原顺序收到两个快照。"""
+    import asyncio
+
+    from aiohttp import web
+
+    registry = Registry(None, {"room": tmp_path})
+    entry = await _publish(registry, "room", tmp_path)
+    sending, resume, removed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    send = web.WebSocketResponse.send_json
+    reconcile = Desktop.reconcile
+
+    async def slow(socket, payload):
+        if "receipt" in payload:
+            sending.set()
+            await resume.wait()
+        await send(socket, payload)
+
+    def observe(desktop, catalog):
+        reconcile(desktop, catalog)
+        if not desktop.snapshot().catalog.nodes:
+            removed.set()
+
+    monkeypatch.setattr(web.WebSocketResponse, "send_json", slow)
+    monkeypatch.setattr(Desktop, "reconcile", observe)
+    async with TestClient(TestServer(application(registry, tmp_path))) as client:
+        origin = str(client.make_url("/").origin())
+        async with client.ws_connect("/observer/desktop/v1", origin=origin) as socket:
+            initial = await socket.receive_json()
+            await socket.send_json(_command(initial, "launch", entry))
+            try:
+                await asyncio.wait_for(sending.wait(), timeout=1)
+                await registry.withdraw("room-domain")
+                await asyncio.wait_for(removed.wait(), timeout=0.5)
+            finally:
+                resume.set()
+            receipt = await socket.receive_json(timeout=1)
+            assert receipt["receipt"] == {"request": 1, "error": None}
+            assert receipt["apps"][0]["entry"] == entry
+            latest = await socket.receive_json(timeout=1)
+            assert "receipt" not in latest and not latest["apps"]
+            assert latest["directory"]["nodes"] == []
+
+
+@pytest.mark.parametrize("overflow", [False, True])
+async def test_slow_connection_stops_and_releases_writer(tmp_path, monkeypatch, overflow):
+    """发送超时或积压达到上限时明确断开，关闭任务不遗留。"""
+    import asyncio
+
+    from aiohttp import web
+    from ghrah_observer_backend.desktop import socket as transport
+
+    registry = Registry(None, {})
+    blocked, stopped = asyncio.Event(), asyncio.Event()
+    send = web.WebSocketResponse.send_json
+
+    async def slow(socket, payload):
+        if "receipt" not in payload:
+            return await send(socket, payload)
+        blocked.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    monkeypatch.setattr(transport, "MAX_PENDING", 1)
+    if not overflow:
+        monkeypatch.setattr(transport, "SEND_TIMEOUT", 0.05)
+    monkeypatch.setattr(web.WebSocketResponse, "send_json", slow)
+    async with TestClient(TestServer(application(registry, tmp_path))) as client:
+        origin = str(client.make_url("/").origin())
+        async with client.ws_connect("/observer/desktop/v1", origin=origin) as socket:
+            await socket.receive_json()
+            await socket.send_json({"request": 1})
+            await asyncio.wait_for(blocked.wait(), timeout=1)
+            if overflow:
+                await socket.send_json({"request": 2})
+                await socket.send_json({"request": 3})
+            assert (await socket.receive(timeout=2)).data == 1013
+            await asyncio.wait_for(stopped.wait(), timeout=1)
