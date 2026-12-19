@@ -29,5 +29,12 @@ class CommandResult:
     changed: bool
 
 
+@dataclass(frozen=True, slots=True)
+class QueryResult:
+    """为有多种公开返回形状的查询保留一个独立输出类型。"""
+
+    value: object
+
+
 class StorageError(RuntimeError):
     """存储操作失败，不能据此断定写入是否生效。"""

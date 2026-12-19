@@ -3,7 +3,7 @@
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
-from ..entity.common import CallContext, CommandResult, SubjectError
+from ..entity.common import CallContext, CommandResult, QueryResult, SubjectError
 from ..entity.creation import CreationError
 from ..entity.room_members import BranchError
 from ..results import Write
@@ -61,4 +61,4 @@ async def invoke_project(
         raise ProviderFault(exc.code, str(exc), effect=exc.effect) from exc
     if isinstance(result, CommandResult):
         return Write(encode(result.value), result.changed)
-    return encode(result)
+    return encode(result.value if isinstance(result, QueryResult) else result)

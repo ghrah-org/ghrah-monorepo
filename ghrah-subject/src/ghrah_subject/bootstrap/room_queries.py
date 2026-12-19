@@ -4,9 +4,11 @@ import sqlite3
 from dataclasses import dataclass
 
 from ..adapters.persistence.attachments import SQLiteAttachmentReader
+from ..adapters.persistence.room_history import SQLiteHistoryReader
 from ..adapters.persistence.room_reader import SQLiteRoomReader
 from ..service.room_attachments.queries import RoomAttachmentQueries
 from ..service.room_directory.queries import RoomDirectoryQueries
+from ..service.room_history.queries import TurnOrigins
 from ..service.room_members.queries import RoomMemberQueries
 
 
@@ -15,6 +17,7 @@ class RoomQueries:
     directory: RoomDirectoryQueries
     members: RoomMemberQueries
     attachments: RoomAttachmentQueries
+    origins: TurnOrigins
 
 
 def room_queries(db: sqlite3.Connection) -> RoomQueries:
@@ -24,4 +27,5 @@ def room_queries(db: sqlite3.Connection) -> RoomQueries:
         RoomDirectoryQueries(reader),
         RoomMemberQueries(reader),
         RoomAttachmentQueries(SQLiteAttachmentReader(db)),
+        TurnOrigins(SQLiteHistoryReader(db)),
     )

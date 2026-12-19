@@ -3,11 +3,12 @@
 import sqlite3
 
 from .bootstrap.room_queries import room_queries
+from .bootstrap.rooms import dispatch_commands
 from .entity.room_directory import RoomGetInputDTO, RoomListInputDTO
 from .serialization import encode
 from .service.room_directory.queries import RoomDirectoryQueries
 from .storage import SubjectError, transaction
-from .validation import PAGE_SIZE, request_key, resource_id
+from .validation import PAGE_SIZE, request_key
 
 
 class Rooms:
@@ -18,6 +19,7 @@ class Rooms:
     ) -> None:
         self._db = db
         self.directory = directory or room_queries(db).directory
+        self._dispatch = dispatch_commands(db)
 
     def list(
         self,
@@ -84,60 +86,8 @@ class Rooms:
             (request_id,),
         )
 
-    def record_turn(self, request_id: str, message_id: str, delivery: dict) -> None:
-        """仅当完整回执与预留地址匹配时记录，禁止重试替换旧回执。"""
-        receipt = (
-            resource_id(message_id),
-            resource_id(delivery["turn_id"]) if delivery.get("turn_id") is not None else None,
-            resource_id(delivery.get("delivery_id")),
-        )
-        with transaction(self._db):
-            updated = self._db.execute(
-                """UPDATE room_turns SET message_id = ?, turn_id = COALESCE(turn_id, ?),
-                          delivery_id = ?
-                   WHERE client_request_id = ? AND agent_id = ? AND branch_id = ?
-                     AND (message_id IS NULL OR
-                          (message_id = ? AND (turn_id IS NULL OR turn_id = COALESCE(?,turn_id))
-                           AND delivery_id = ?))""",
-                (
-                    *receipt,
-                    request_id,
-                    resource_id(delivery.get("agent_id")),
-                    resource_id(delivery.get("branch_id")),
-                    *receipt,
-                ),
-            )
-            if not updated.rowcount:
-                raise SubjectError("IDEMPOTENCY_CONFLICT", "回执与原投递记录不一致")
-
-    def require_control_delivery(
-        self, room_id: str, agent_id: str, branch_id: str, delivery_id: str
+    def record_turn(
+        self, request_id: str, message_id: str, delivery: dict, *, project_id: str, room_id: str
     ) -> None:
-        """用已确认的原投递限定控制范围，不从浏览器请求回填轮次标识。"""
-        row = self._db.execute(
-            """SELECT 1 FROM room_turns
-               WHERE room_id=? AND agent_id=? AND branch_id=? AND delivery_id=?""",
-            (room_id, agent_id, resource_id(branch_id), resource_id(delivery_id)),
-        ).fetchone()
-        if row is None:
-            raise SubjectError("TURN_NOT_FOUND", "该 Room 没有指定分支上的投递")
-
-    def turn_room(self, agent_id: str, turn: dict, *, room_id: str | None = None) -> str | None:
-        """仅按原投递的地址关联实际轮次，同一分支可以被多个 Room 使用。"""
-        if not turn.get("turn_id"):
-            return None
-        row = self._db.execute(
-            """SELECT room_id, turn_id FROM room_turns
-               WHERE agent_id=? AND branch_id=? AND delivery_id=?""",
-            (agent_id, turn["branch_id"], turn["delivery_id"]),
-        ).fetchone()
-        if row is None or (room_id is not None and room_id != row["room_id"]):
-            return None
-        if row["turn_id"] is None:
-            updated = self._db.execute(
-                """UPDATE room_turns SET turn_id=? WHERE delivery_id=?
-                   AND (turn_id IS NULL OR turn_id=?)""",
-                (turn["turn_id"], turn["delivery_id"], turn["turn_id"]),
-            )
-            return row["room_id"] if updated.rowcount else None
-        return row["room_id"] if row["turn_id"] == turn["turn_id"] else None
+        """受信发送回执与轮次确认同事务，重放不能替换旧地址或投递。"""
+        self._dispatch.record(project_id, room_id, request_id, message_id, delivery)

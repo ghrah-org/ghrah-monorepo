@@ -20,6 +20,7 @@ from ghrah_subject.routing.dispatch import Dispatcher
 from ghrah_subject.routing.facades.project_agents import ProjectAgentFacade
 from ghrah_subject.routing.facades.room_attachments import RoomAttachmentFacade
 from ghrah_subject.routing.facades.room_directory import RoomDirectoryFacade
+from ghrah_subject.routing.facades.room_history import RoomHistoryFacade
 from ghrah_subject.routing.facades.room_members import RoomMemberFacade
 from ghrah_subject.routing.facades.templates import TemplateFacade
 from ghrah_subject.service.templates.commands import TemplateCommands
@@ -139,6 +140,7 @@ async def test_malformed_write_never_calls_commands(action, arguments):
             RoomDirectoryFacade: None,
             RoomMemberFacade: None,
             RoomAttachmentFacade: None,
+            RoomHistoryFacade: None,
         }
     )
     with pytest.raises(SubjectError) as exc:

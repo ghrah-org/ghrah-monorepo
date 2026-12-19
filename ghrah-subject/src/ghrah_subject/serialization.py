@@ -70,6 +70,13 @@ def template_values(data: dict) -> dict:
         raise SubjectError("INVALID_ARGUMENT", "模板配置无效") from exc
 
 
+def project_fields[T](model: type[T], data: dict) -> T:
+    """按显式公开投影读取受信回包，嵌套对象同样丢弃额外字段。"""
+    return adapter(model).validate_json(
+        json.dumps(data, allow_nan=False), strict=True, extra="ignore"
+    )
+
+
 def strict_decode[T](model: type[T], data: dict) -> T:
     """拒绝宽松类型转换和未知嵌套键。"""
     if not isinstance(data, dict):

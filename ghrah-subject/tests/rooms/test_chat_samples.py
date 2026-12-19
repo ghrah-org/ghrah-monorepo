@@ -151,6 +151,20 @@ async def test_queued_send_retry_supplement_and_history(host, sample, core):
         core.messages.consume_supplements(
             claim, (extra,), iteration=1, expected_head=core.action_chains.head(claim.turn)
         )
+        await host.request(
+            "project_agent_turn_abort",
+            {
+                **sample.target,
+                "branch_id": sample.branch,
+                "turn_id": turn_id,
+                "delivery_id": extra,
+                "request_id": "not-trigger",
+                "instance_id": "run",
+                "generation": 1,
+            },
+            calls=["agent_turn_abort"],
+            error="TURN_NOT_FOUND",
+        )
         core.messages.complete(claim, "答复")
     async with host.running():
         page = await _page(host)
@@ -165,7 +179,7 @@ async def test_queued_send_retry_supplement_and_history(host, sample, core):
             assert (item["agent_name"], item["room_id"]) == ("registered", sample.room)
         assert host.rows(
             "SELECT client_request_id,turn_id FROM room_turns ORDER BY client_request_id"
-        ) == [("extra", turn_id), ("first", turn_id), ("queued", None)]
+        ) == [("extra", None), ("first", None), ("queued", None)]
         assert core.messages.claim(run).turn.message.text == "后续"
 
 
@@ -187,12 +201,8 @@ async def test_detail_chunks_version_and_wrong_room(host, sample):
             "offset": 0,
         }
         args = {**sample.scope, "detail": detail}
-        await host.request(
-            "room_chat_read", {**args, "summary": True}, calls=READ, error="INVALID_ARGUMENT"
-        )
-        await host.request(
-            "room_chat_read", {**args, "room_id": sample.other}, calls=READ, error="NOT_FOUND"
-        )
+        await host.request("room_chat_read", {**args, "summary": True}, error="INVALID_ARGUMENT")
+        await host.request("room_chat_read", {**args, "room_id": sample.other}, error="NOT_FOUND")
         first = await host.request("room_chat_read", args, calls=READ)
         assert first["offset"] == 0 and first["next_offset"] == 24576
         next_args = {**detail, "offset": 24576}
@@ -284,7 +294,7 @@ async def test_pause_resume_abort_without_transcript(host, sample, core):
             "soft",
         )
         assert (paused["delivery_id"], paused["room_id"]) == (delivery, sample.room)
-        assert host.rows("SELECT turn_id FROM room_turns") == [(claim.turn.turn_id,)]
+        assert host.rows("SELECT turn_id FROM room_turns") == [(None,)]
         checkpoint = ExecutionCheckpoint([claim.turn.message.prompt()])
         core.messages.controls.suspend(claim, core.action_chains.head(claim.turn), checkpoint)
     async with host.running():
@@ -404,7 +414,7 @@ async def test_human_input_responds_to_original_wait_once(host, sample, core):
             calls=RESPOND,
             error="IDEMPOTENCY_CONFLICT",
         )
-        assert host.rows("SELECT turn_id FROM room_turns") == [(claim.turn.turn_id,)]
+        assert host.rows("SELECT turn_id FROM room_turns") == [(None,)]
         assert (
             core.messages.turn(sample.agent, claim.turn.turn_id).delivery.control_state
             == "resume_queued"

@@ -6,6 +6,7 @@ import os
 import sqlite3
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from dataclasses import fields
 
 from ghrah_core.project_runtime.manager_contract import (
     BRANCH_DIRECTORY,
@@ -20,8 +21,10 @@ from .agent_deletion import DELETE, AgentDeletions
 from .agent_manager import AgentManager
 from .agent_manager_contract import BRANCH_CREATE, MANAGER_ACTIONS
 from .agent_store import AgentStore
+from .bootstrap.room_queries import RoomQueries
+from .entity.room_directory import RoomGetInputDTO
+from .entity.room_history import TurnStatus
 from .legacy_handlers import unique_handlers
-from .rooms import Rooms
 from .storage import SubjectError
 from .validation import PAGE_SIZE, page, page_args
 from .workspace_runs import WorkspaceRuns
@@ -49,6 +52,7 @@ ACTIONS = (
 )
 RUNTIME_PHASES = ("disabled", "ready", "failed", "unavailable", "starting", "stopping")
 STATUS_SCAN_PAGES = 5
+_STATUS_FIELDS = frozenset(field.name for field in fields(TurnStatus))
 
 
 class AgentControl:
@@ -108,7 +112,7 @@ class ProjectAgents:
         caller: KernelClient,
         target: str,
         control: AgentControl,
-        rooms: Rooms,
+        rooms: RoomQueries,
         *,
         human_input_enabled: bool = False,
         lookup_endpoint: Callable[[str], Awaitable[dict | None]] | None = None,
@@ -227,15 +231,22 @@ class ProjectAgents:
         turn = core["turn_id"] if matching else None
         occupied = core.get("occupied_slots", int(turn is not None)) if matching else None
 
-        def runtime_turns(key: str) -> list[dict]:
-            if core is None:
+        def runtime_turns(key: str, visible: bool = True) -> list[dict]:
+            if core is None or key not in core:
                 return []
-            return [
-                {**turn, "room_id": self._rooms.turn_room(agent_id, turn)}
-                for turn in core.get(key, ())
-                if turn.get("turn_id") is not None
-            ]
+            statuses = []
+            items = []
+            for current in core[key]:
+                status = {k: v for k, v in current.items() if k in _STATUS_FIELDS}
+                statuses.append(status)
+                if visible and current.get("turn_id") is not None:
+                    room = self._rooms.origins.lookup(project_id, agent_id, current)
+                    items.append({**status, "room_id": room})
+            core[key] = statuses
+            return items
 
+        active = runtime_turns("active_turns", matching)
+        suspended = runtime_turns("suspended_turns")
         return {
             **row,
             "core": core,
@@ -251,8 +262,8 @@ class ProjectAgents:
                     if matching or (core and core.get("wait_reason") == "agent_offline")
                     else None
                 ),
-                "active_turns": runtime_turns("active_turns") if matching else [],
-                "suspended_turns": runtime_turns("suspended_turns"),
+                "active_turns": active,
+                "suspended_turns": suspended,
             },
             "workspace": self._workspace.get(project_id=project_id, agent_id=agent_id),
         }
@@ -263,13 +274,16 @@ class ProjectAgents:
         """读回 Agent 用量，并按项目归属显示已有模型回执的 Room。"""
         self._store.get(project_id=project_id, agent_id=agent_id)
         if room_id is not None:
-            self._rooms.get(project_id=project_id, room_id=room_id)
+            self._rooms.directory.get(RoomGetInputDTO(project_id, room_id))
         usage = await self._core(
             USAGE,
             {"agent_id": agent_id, "window": window, "room_id": room_id},
         )
         usage["rooms"] = [
-            {"room_id": key, "name": self._rooms.get(project_id=project_id, room_id=key)["name"]}
+            {
+                "room_id": key,
+                "name": self._rooms.directory.get(RoomGetInputDTO(project_id, key)).name,
+            }
             for key in usage["rooms"]
         ]
         return usage

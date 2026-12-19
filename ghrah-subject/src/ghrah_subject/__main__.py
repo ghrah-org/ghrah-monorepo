@@ -180,7 +180,12 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 abilities=ability_catalog,
                 agents=agents,
                 domains=room_bindings(
-                    db, (worker.caller, agent_catalog) if agent_routes else None, queries, uploads
+                    db,
+                    (worker.caller, agent_catalog) if agent_routes else None,
+                    queries,
+                    uploads,
+                    attachments_enabled=rooms.attachments,
+                    human_input_enabled=rooms.human_input,
                 ),
                 check_write=check_write_result,
             )
@@ -196,7 +201,6 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 shell_timeout=config.get("workspace_shell_timeout_seconds", DEFAULT_TIMEOUT),
                 data_dir=subject_config.database.parent,
                 project_data_root=subject_config.project_data_root,
-                attachments_enabled=rooms.attachments,
                 human_input_enabled=rooms.human_input,
                 lookup_endpoint=current_endpoint_profile,
                 agent_management=(worker.caller, agent_catalog, agent_routes)

@@ -1,8 +1,5 @@
-"""固定旧主库样本、目录回归与首次轮次定位的现状。"""
+"""固定旧主库样本与目录回归。"""
 
-import sqlite3
-
-import pytest
 from ghrah_subject.bootstrap.rooms import room_commands
 from ghrah_subject.entity.room_directory import RoomCreateInputDTO
 from ghrah_subject.rooms import Rooms
@@ -104,45 +101,3 @@ async def test_deleting_member_excluded_from_both_summary_and_list(host, sample)
             "items": [],
             "next_cursor": None,
         }
-
-
-def test_known_first_turn_lookup_writes_on_a_read(sample):
-    with open_database(sample.path) as db:
-        rooms = Rooms(db)
-        for key in ("reserved", "confirmed"):
-            rooms.prepare_turn(
-                key, sample.room, sample.agent, sample.branch, explicit=False, allow_new=True
-            )
-        turn = dict(agent_id=sample.agent, branch_id=sample.branch, delivery_id="d" * 32)
-        rooms.record_turn("confirmed", "c" * 32, turn)
-    with open_database(sample.path) as db:
-        rooms = Rooms(db)
-        turn["turn_id"] = "e" * 32
-        assert [
-            tuple(row)
-            for row in db.execute(
-                "SELECT client_request_id,message_id,delivery_id,turn_id "
-                "FROM room_turns ORDER BY client_request_id"
-            )
-        ] == [("confirmed", "c" * 32, "d" * 32, None), ("reserved", None, None, None)]
-        db.execute("PRAGMA query_only=ON")
-        before = db.total_changes
-        with pytest.raises(
-            sqlite3.OperationalError, match="attempt to write a readonly database"
-        ) as exc:
-            rooms.turn_room(sample.agent, turn, room_id=sample.room)
-        assert exc.value.sqlite_errorcode == sqlite3.SQLITE_READONLY
-        assert db.total_changes == before
-        db.execute("PRAGMA query_only=OFF")
-        assert rooms.turn_room(sample.agent, turn, room_id=sample.room) == sample.room
-        assert db.total_changes - before == 1
-        db.execute("PRAGMA query_only=ON")
-        assert rooms.turn_room(sample.agent, turn, room_id=sample.room) == sample.room
-        assert rooms.turn_room(sample.agent, turn, room_id=sample.other) is None
-        assert db.total_changes - before == 1
-        assert (
-            db.execute(
-                "SELECT turn_id FROM room_turns WHERE client_request_id='confirmed'"
-            ).fetchone()[0]
-            == turn["turn_id"]
-        )

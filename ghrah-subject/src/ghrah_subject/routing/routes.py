@@ -21,6 +21,7 @@ from ..entity.room_directory import (
     RoomUpdateInputDTO,
     RoomUpdateOutputDTO,
 )
+from ..entity.room_history import RoomChatReadInputDTO, RoomChatReadOutputDTO
 from ..entity.room_members import (
     RoomMemberAddInputDTO,
     RoomMemberAddOutputDTO,
@@ -36,6 +37,7 @@ from .actions import Action
 from .facades.project_agents import ProjectAgentFacade
 from .facades.room_attachments import RoomAttachmentFacade
 from .facades.room_directory import RoomDirectoryFacade
+from .facades.room_history import RoomHistoryFacade
 from .facades.room_members import RoomMemberFacade
 from .facades.templates import TemplateFacade
 from .template_models import decode as decode_template
@@ -251,4 +253,21 @@ _ROOM_ATTACHMENTS = (
     ),
 )
 
-ROUTES = (*_TEMPLATES, *_PROJECT_AGENTS, *_ROOM_DIRECTORY, *_ROOM_MEMBERS, *_ROOM_ATTACHMENTS)
+_ROOM_HISTORY = (
+    RouteSpec(
+        Action.ROOM_CHAT_READ,
+        RoomChatReadInputDTO,
+        RoomChatReadOutputDTO,
+        RoomHistoryFacade,
+        RoomHistoryFacade.read,
+    ),
+)
+
+ROUTES = (
+    *_TEMPLATES,
+    *_PROJECT_AGENTS,
+    *_ROOM_DIRECTORY,
+    *_ROOM_MEMBERS,
+    *_ROOM_ATTACHMENTS,
+    *_ROOM_HISTORY,
+)

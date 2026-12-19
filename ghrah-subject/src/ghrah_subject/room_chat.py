@@ -9,17 +9,17 @@ from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 from ghrah_kernel.wire import MAX_MESSAGE_BYTES
 
-from .agent_store import AgentStore
 from .message_port import call_message_port
 from .projects import ProjectQueries
 from .rooms import Rooms
+from .routing.actions import Action
 from .service.room_attachments.queries import RoomAttachmentQueries
 from .service.room_members.queries import RoomMemberQueries
 from .storage import SubjectError
 from .validation import resource_id
 
 SEND = "room_chat_send"
-READ = "room_chat_read"
+READ = Action.ROOM_CHAT_READ.value
 RESPOND = "room_human_input_respond"
 SET_DEFAULT = "room_member_set_default_branch"
 ARCHIVE = "room_chat_archive_history"
@@ -68,19 +68,15 @@ class RoomChat:
         projects: ProjectQueries,
         rooms: Rooms,
         members: RoomMemberQueries,
-        agents: AgentStore,
         attachments: RoomAttachmentQueries,
         *,
-        attachments_enabled: bool,
         human_input_enabled: bool = False,
     ) -> None:
         self._caller = caller
         self._projects = projects
         self._rooms = rooms
         self._members = members
-        self._agents = agents
         self._attachments = attachments
-        self._attachments_enabled = attachments_enabled
         self._human_input_enabled = human_input_enabled
 
     async def send(
@@ -156,11 +152,16 @@ class RoomChat:
             not isinstance(deliveries, list)
             or len(deliveries) != 1
             or not isinstance(deliveries[0], dict)
+            or result.value.get("client_request_id") != client_request_id
         ):
             raise ProviderFault("CORE_UNAVAILABLE", "无法核对 Room 投递回执，请用原请求重试")
         try:
             self._rooms.record_turn(
-                client_request_id, result.value.get("message_id"), deliveries[0]
+                client_request_id,
+                result.value.get("message_id"),
+                deliveries[0],
+                project_id=project_id,
+                room_id=room_id,
             )
         except SubjectError as exc:
             raise ProviderFault(
@@ -171,58 +172,6 @@ class RoomChat:
                 "STORAGE_UNAVAILABLE", "Room 投递已受理，回执保存失败，请用原请求重试"
             ) from exc
         return result
-
-    async def read(
-        self,
-        context: ProviderContext,
-        /,
-        *,
-        project_id: str,
-        room_id: str,
-        before: str | None = None,
-        summary: bool = False,
-        detail: dict | None = None,
-    ) -> ProviderResult:
-        """补充 Room 标题、写入状态和历史收件人名称。"""
-        project = self._projects.status(project_id)
-        room = self._rooms.get(project_id=project_id, room_id=room_id)
-        response = await call_message_port(
-            self._caller,
-            context,
-            CORE,
-            "room_transcript_read",
-            {
-                "project_id": project_id,
-                "room_id": room_id,
-                "before": before,
-                **({"summary": summary} if summary is not False else {}),
-                **({"detail": detail} if detail is not None else {}),
-            },
-        )
-        if detail is not None:
-            return response
-        data = response.value
-        for turn in data["turns"]:
-            self._rooms.turn_room(turn["agent_id"], turn, room_id=room_id)
-        names = {
-            agent_id: self._agents.get(project_id=project_id, agent_id=agent_id)["name"]
-            for agent_id in {turn["agent_id"] for turn in data["turns"]}
-        }
-        return ProviderResult(
-            {
-                "project_id": project_id,
-                "room_id": room_id,
-                "title": room["name"],
-                "read_only": project["archived"] or room["archived"],
-                "attachments_enabled": self._attachments_enabled,
-                "human_input_enabled": self._human_input_enabled,
-                **data,
-                "turns": [
-                    {**turn, "agent_name": names[turn["agent_id"]]} for turn in data["turns"]
-                ],
-            },
-            "NO_EFFECT",
-        )
 
     async def archive(
         self, context: ProviderContext, /, *, project_id: str, room_id: str

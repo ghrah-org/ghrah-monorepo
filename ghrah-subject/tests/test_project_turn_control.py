@@ -1,6 +1,8 @@
 import asyncio
+import sqlite3
 import tomllib
 from collections import Counter
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -428,4 +430,98 @@ async def test_project_turn_control_uses_branch_endpoint_and_resumes_after_resta
         assert inputs["甲二"][-1] == ["采用项目模型", "甲一", "回复甲一", "甲二"]
     finally:
         release_b.set()
+        await runner.cleanup()
+
+
+async def test_control_from_agent_detail_without_transcript(tmp_path: Path) -> None:
+    """禁用 Core 历史许可，按 Agent 详情暂停，重启继续，在新默认分支中止另一轮。"""
+    entered = {key: asyncio.Event() for key in ("原分支", "新分支")}
+    invocations = Counter()
+    history = []
+
+    async def infer(request):
+        text = (await request.json())["messages"][-1]["content"]
+        invocations[text] += 1
+        if invocations[text] == 1:
+            entered[text].set()
+            await asyncio.Event().wait()
+        return web.json_response({"choices": [{"message": {"content": "已继续"}}]})
+
+    async def call(action, *args, **kwargs):
+        if "transcript" in action:
+            history.append(action)
+            pytest.fail("控制路径不应读取历史")
+        return await http(action, *args, **kwargs)
+
+    async def active(text):
+        result = await call(
+            _SEND, {**scope, "client_request_id": f"task-{len(invocations)}", "text": text}
+        )
+        delivery = result["deliveries"][0]["delivery_id"]
+        await asyncio.wait_for(entered[text].wait(), 6)
+        (turn,) = (await call(_AGENT + "get", agent))["runtime"]["active_turns"]
+        assert turn["room_id"] == room.room_id and turn["delivery_id"] == delivery
+        assert turn["position"] == 0 and turn["generation"] == 1 and turn["instance_id"]
+        return turn
+
+    def target(turn, key):
+        return {
+            **scope,
+            "request_id": key,
+            **{
+                k: turn[k]
+                for k in ("turn_id", "delivery_id", "branch_id", "instance_id", "generation")
+            },
+        }
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", infer)
+    runner = web.AppRunner(app, handler_cancellation=True)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        manifest = model_edition(tmp_path, runner.addresses[0][1])
+        original = manifest.read_text()
+        assert original.count('"room_transcript_read",') == 1
+        manifest.write_text(original.replace('"room_transcript_read",', ""))
+        database = tmp_path / "core/core.sqlite3"
+        subject = tmp_path / "subject/project.sqlite3"
+        async with _edition(manifest, {}) as http:
+            agent, ((room, branch), (_, other)) = await _create_agent(call, None)
+            scope = {**agent, "room_id": room.room_id}
+            await call(_AGENT + "start", agent)
+            with closing(sqlite3.connect(subject, isolation_level=None)) as db:
+                db.execute("""CREATE TRIGGER no_turn_backfill BEFORE UPDATE OF turn_id ON room_turns
+                              BEGIN SELECT RAISE(ABORT,'unexpected confirmation'); END""")
+                first = await active("原分支")
+                assert first["branch_id"] == branch.branch_id
+                await call(
+                    "/api/project-room/default-branch",
+                    {**scope, "branch_id": other.branch_id, "expected_revision": 1},
+                )
+                probe = await call(_AGENT + "turn-pause", {**scope, "branch_id": branch.branch_id})
+                assert probe["turn_id"] == first["turn_id"] and not probe["changed"]
+                assert db.execute("SELECT turn_id FROM room_turns").fetchall() == [(None,)]
+            await call(_AGENT + "turn-pause", {**target(first, "pause"), "mode": "hard"})
+            await _wait_delivery(database, first["delivery_id"], "paused")
+        async with _edition(manifest, {}) as http:
+            runtime = (await call(_AGENT + "get", agent))["runtime"]
+            (paused,) = runtime["suspended_turns"]
+            assert paused["room_id"] == room.room_id and target(paused, "r") == target(first, "r")
+            if runtime["phase"] == "disabled":
+                await call(_AGENT + "start", agent)
+            await call(_AGENT + "turn-resume", target(paused, "resume"))
+            assert (
+                await _wait_delivery(database, paused["delivery_id"], "completed")
+                == first["turn_id"]
+            )
+            second = await active("新分支")
+            assert second["branch_id"] == other.branch_id and first["turn_id"] != second["turn_id"]
+            stopped = await call(_AGENT + "turn-abort", target(second, "abort"))
+            assert stopped["room_id"] == room.room_id and stopped["state"] == "interrupted"
+            await _wait_delivery(database, second["delivery_id"], "interrupted")
+            with closing(sqlite3.connect(subject)) as db:
+                assert db.execute("SELECT turn_id FROM room_turns").fetchall() == [(None,), (None,)]
+            assert history == [] and invocations == {"原分支": 2, "新分支": 1}
+    finally:
         await runner.cleanup()

@@ -20,6 +20,7 @@ from pydantic import TypeAdapter
 
 _ID = {"pattern": "^[0-9a-f]{32}$", "maxLength": 32}
 _SEMANTICS = {
+    Action.ROOM_CHAT_READ: "按项目和 Room 读取普通页、摘要页或指定投递的版本化详情块。",
     Action.ROOM_ATTACHMENT_READ: "按原项目、Room 与附件编号读取成品分块。",
     Action.ROOM_ATTACHMENT_RESERVE: "为可写 Room 预留上传令牌。",
     Action.ROOM_ATTACHMENT_BEGIN: "以预留令牌和文件名开启临时上传。",
@@ -79,6 +80,34 @@ def _schema(model: type, mode: Literal["validation", "serialization"]) -> dict:
                 field["maxItems"] = PREVIEW_SIZE
             elif name == "items":
                 field["maxItems"] = PAGE_SIZE
+    return schema
+
+
+def _history_schema(model: type, mode: Literal["validation", "serialization"]) -> dict:
+    schema = TypeAdapter(model).json_schema(mode=mode)
+    for obj in [schema, *schema.get("$defs", {}).values()]:
+        if "properties" not in obj:
+            continue
+        obj["additionalProperties"] = False
+        fields = obj["properties"]
+        for name, field in fields.items():
+            if name in {"project_id", "room_id", "agent_id", "delivery_id", "turn_id"}:
+                field.update(_ID)
+            elif name in {"before", "next_before", "archive_through", "sequence"}:
+                field.update(pattern="^[0-9]{1,19}$")
+            elif name == "offset":
+                field["minimum"] = 0
+            elif name == "data":
+                field.update(contentEncoding="base64", minLength=4, maxLength=32768)
+        if "offset" in fields and "agent_id" in fields:
+            obj["if"] = {"properties": {"offset": {"minimum": 1}}}
+            obj["then"] = {
+                "required": ["version"],
+                "properties": {"version": {"type": "string", "minLength": 1}},
+            }
+    if mode == "validation":
+        schema["if"] = {"required": ["detail"], "properties": {"detail": {"type": "object"}}}
+        schema["then"] = {"properties": {"summary": {"const": False}, "before": {"type": "null"}}}
     return schema
 
 
@@ -150,6 +179,31 @@ def handlers() -> dict[str, dict]:
             continue
         command = issubclass(route.output, CommandResult)
         output = get_type_hints(route.output)["value"] if command else route.output
+        if route.action == Action.ROOM_CHAT_READ:
+            result[name] = {
+                "semantics": _SEMANTICS[route.action],
+                "handler": route.handler,
+                "kind": "query",
+                "example": {"project_id": "a" * 32, "room_id": "b" * 32, "summary": True},
+                "input": _history_schema(route.input, "validation"),
+                "output": _history_schema(get_type_hints(route.output)["value"], "serialization"),
+                "constraints": [
+                    "单室句柄可省略路径标识。游标和归档边界为十进制字符串，保留原页顺序。",
+                    "详情不与分页或摘要混用。指定 Agent 与轮次号或投递号之一，"
+                    "非首块沿用原版本和字节偏移。",
+                    "查询不建立新的投递或轮次关联。",
+                ],
+                "errors": {
+                    "INVALID_ARGUMENT": "历史参数无效。",
+                    "NOT_FOUND": "室内未找到目标。",
+                    "ACCESS_DENIED": "入口未授权。",
+                    "CORE_UNAVAILABLE": "历史未确认。",
+                    "STALE_REFERENCE": "详情版本已变化。",
+                    "STORAGE_UNAVAILABLE": "读取失败。",
+                },
+                "retry": "版本失效时丢弃旧块，从偏移 0 取得新版本。",
+            }
+            continue
         if name.startswith("room_attachment_"):
             result[name] = {
                 **_attachment(route.action),

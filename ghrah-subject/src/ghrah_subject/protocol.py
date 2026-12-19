@@ -42,7 +42,7 @@ from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import COLLECTION, MEMBER, USAGE, AgentControl, ProjectAgents
 from .projects import Projects
 from .room_chat import ACTIONS as CHAT_ACTIONS
-from .room_chat import ARCHIVE, READ, RESPOND, SEND, SET_DEFAULT, RoomChat
+from .room_chat import ARCHIVE, RESPOND, SEND, SET_DEFAULT, RoomChat
 from .rooms import Rooms
 from .routing.actions import Action
 from .routing.dispatch import Dispatcher
@@ -190,7 +190,6 @@ class ProjectProtocol:
         shell_timeout: float = DEFAULT_TIMEOUT,
         data_dir: Path,
         project_data_root: Path | None = None,
-        attachments_enabled: bool = False,
         human_input_enabled: bool = False,
         lookup_endpoint: Callable[[str], Awaitable[dict | None]] | None = None,
         dispatcher: Dispatcher | None = None,
@@ -242,7 +241,7 @@ class ProjectProtocol:
                 caller,
                 target,
                 AgentControl(control),
-                self._rooms,
+                queries,
                 human_input_enabled=human_input_enabled,
                 lookup_endpoint=lookup_endpoint,
             )
@@ -254,9 +253,7 @@ class ProjectProtocol:
                 self._projects.queries,
                 self._rooms,
                 queries.members,
-                self._agents,
                 queries.attachments,
-                attachments_enabled=attachments_enabled,
                 human_input_enabled=human_input_enabled,
             )
             messages = agent_messages.AgentMessages(
@@ -270,7 +267,6 @@ class ProjectProtocol:
                     "RoomChat/AgentMessages",
                     (
                         (SEND, chat.send),
-                        (READ, chat.read),
                         (ARCHIVE, chat.archive),
                         (RESPOND, chat.respond),
                         (agent_messages.SEND, messages.send),

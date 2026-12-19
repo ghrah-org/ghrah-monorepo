@@ -6,6 +6,18 @@ import { isTurnData, type TurnData } from "./turn-data.ts";
 export async function readTurnDetail(
   host: ObserverHost, room: ProjectRoomAddress, turn: TurnData, signal: AbortSignal,
 ): Promise<TurnData> {
+  try {
+    return await readVersion(host, room, turn, signal);
+  } catch (error) {
+    if (signal.aborted || !object(error) || error.code !== "STALE_REFERENCE") throw error;
+    // 旧版本字节和解码器一起丢弃。持续变化时交还手动重试，避免无限请求。
+    return readVersion(host, room, turn, signal);
+  }
+}
+
+async function readVersion(
+  host: ObserverHost, room: ProjectRoomAddress, turn: TurnData, signal: AbortSignal,
+): Promise<TurnData> {
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const chunks: string[] = [];
   let offset = 0;
@@ -32,7 +44,9 @@ export async function readTurnDetail(
     offset += bytes.length;
   }
   const detail: unknown = JSON.parse(chunks.join(""));
-  if (!isTurnData(detail) || detail.delivery_id !== turn.delivery_id || detail.agent_id !== turn.agent_id)
+  if (!isTurnData(detail) || detail.delivery_id !== turn.delivery_id || detail.agent_id !== turn.agent_id
+      || detail.room_id !== room.roomId || detail.branch_id !== turn.branch_id
+      || detail.message_id !== turn.message_id || (turn.turn_id !== null && detail.turn_id !== turn.turn_id))
     throw new TypeError("轮次详情与所请求的记录不符");
   return detail;
 }

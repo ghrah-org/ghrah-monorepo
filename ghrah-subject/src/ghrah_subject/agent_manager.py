@@ -20,7 +20,7 @@ from ghrah_core.project_runtime.manager_contract import (
     CHAIN_TURN,
     TURN_ADMISSION,
 )
-from ghrah_kernel.provider import ProviderResult
+from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .agent_manager_contract import (
     BRANCH_CREATE,
@@ -30,9 +30,11 @@ from .agent_manager_contract import (
     TURN_RESUME,
 )
 from .agent_store import AgentStore
+from .bootstrap.room_queries import RoomQueries
+from .entity.room_directory import RoomGetInputDTO
+from .entity.room_history import TurnData, TurnStatus
 from .legacy_handlers import unique_handlers
-from .rooms import Rooms
-from .serialization import encode
+from .serialization import encode, project_fields
 from .storage import SubjectError
 from .validation import resource_id
 
@@ -43,7 +45,7 @@ class AgentManager:
     def __init__(
         self,
         store: AgentStore,
-        rooms: Rooms,
+        rooms: RoomQueries,
         core: Callable[[str, dict], Awaitable[dict]],
         *,
         human_input_enabled: bool = False,
@@ -129,7 +131,7 @@ class AgentManager:
             arguments["branch_id"] = resource_id(branch_id)
         if join_room_id is not None:
             self._store.writable(project_id, agent_id)
-            self._rooms.get(project_id=project_id, room_id=resource_id(join_room_id))
+            self._rooms.directory.get(RoomGetInputDTO(project_id, join_room_id))
             if room_id is not None or branch_id is not None:
                 raise SubjectError("INVALID_ARGUMENT", "入会只使用一个 Room 范围")
             return await self._core(BRANCH_DIRECTORY, arguments)
@@ -251,17 +253,48 @@ class AgentManager:
             raise SubjectError("BRANCH_DEFAULT", "请先切换 Room 默认分支")
         control = TURN_ACTIONS.get(action)
         if control and room_id is not None and arguments.get("turn_id") is not None:
-            self._rooms.require_control_delivery(
-                room_id, agent_id, arguments.get("branch_id"), arguments.get("delivery_id")
-            )
+            self._rooms.origins.require_control(project_id, room_id, agent_id, arguments)
         result = await self._core(control or action, {**arguments, "agent_id": agent_id})
-        if control and result.get("turn_id"):
-            original = self._rooms.turn_room(agent_id, result, room_id=room_id)
-            if room_id is not None and original is None and arguments.get("turn_id") is None:
-                # 仅按分支查询时，不能泄漏共享分支上其他 Room 的执行状态。
-                return ProviderResult({"state": "idle", "changed": False}, "NO_EFFECT")
-            result = {**result, "room_id": original}
+        if control:
+            return self._control_result(project_id, agent_id, room_id, arguments, result)
         return ProviderResult(result, "EFFECT_OCCURRED" if result["changed"] else "NO_EFFECT")
+
+    def _control_result(
+        self, project_id: str, agent_id: str, room_id: str | None, target: dict, result: dict
+    ) -> ProviderResult:
+        probe = target.get("turn_id") is None
+        origin = self._rooms.origins.lookup(project_id, agent_id, result, room_id=room_id)
+        if probe and (not result.get("turn_id") or (room_id is not None and origin is None)):
+            return ProviderResult({"state": "idle", "changed": False}, "NO_EFFECT")
+        if (
+            result.get("branch_id") != target.get("branch_id")
+            or result.get("agent_id") != agent_id
+            or (
+                not probe
+                and (
+                    result.get("turn_id") != target["turn_id"]
+                    or result.get("delivery_id") != target.get("delivery_id")
+                    or result.get("position") != 0
+                    or (room_id is not None and origin is None)
+                )
+            )
+        ):
+            raise ProviderFault(
+                "CORE_UNAVAILABLE",
+                "控制回执与原投递不一致",
+                effect="NO_EFFECT" if probe else "UNKNOWN",
+            )
+        try:
+            status = encode(project_fields(TurnStatus if probe else TurnData, result))
+        except (ValueError, TypeError) as exc:
+            raise ProviderFault(
+                "CORE_UNAVAILABLE", "无法核对轮次状态", effect="NO_EFFECT" if probe else "UNKNOWN"
+            ) from exc
+        changed = not probe and result["changed"]
+        return ProviderResult(
+            {**status, "room_id": origin, "changed": changed},
+            "EFFECT_OCCURRED" if changed else "NO_EFFECT",
+        )
 
     def turn_admission(
         self, *, project_id: str, agent_id: str, branch_id: str, room_id: str | None

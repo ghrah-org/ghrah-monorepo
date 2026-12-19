@@ -332,10 +332,10 @@ async def test_delivery_consumers_follow_branch_and_exit(sample: Sample) -> None
     from ghrah_subject.agent_manager_contract import TURN_RESUME
     from ghrah_subject.agent_messages import CORE_PRINCIPAL, AgentMessages
     from ghrah_subject.agent_store import AgentStore
-    from ghrah_subject.rooms import Rooms
+    from ghrah_subject.bootstrap.room_queries import room_queries
 
     with open_database(sample.path) as db:
-        rooms = Rooms(db)
+        rooms = room_queries(db)
         agents = AgentStore(db)
         core = AsyncMock(return_value={"changed": False})
         manager = AgentManager(agents, rooms, core)

@@ -27,6 +27,7 @@ class Action(StrEnum):
     ROOM_MEMBER_REMOVE = "room_member_remove"
     ROOM_MEMBER_SET_DEFAULT_BRANCH = "room_member_set_default_branch"
 
+    ROOM_CHAT_READ = "room_chat_read"
     ROOM_ATTACHMENT_READ = "room_attachment_read"
     ROOM_ATTACHMENT_RESERVE = "room_attachment_reserve"
     ROOM_ATTACHMENT_BEGIN = "room_attachment_begin"
