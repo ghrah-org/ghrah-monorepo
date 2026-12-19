@@ -6,7 +6,8 @@ from contextlib import suppress
 
 from aiohttp import BodyPartReader, MultipartReader, web
 
-from .forward import ForwardError, invoke
+from .entity.gateway import CallOutcome, ForwardError
+from .forward import invoke
 from .registration import Route, UploadRoute
 from .registry import Publication, Registry
 
@@ -18,29 +19,29 @@ async def _read_file(
 ) -> tuple[MultipartReader, BodyPartReader, dict[str, str]]:
     """先校验请求和单文件元数据，再允许创建组件上传会话。"""
     if request.content_type != "multipart/form-data":
-        raise ForwardError("UNSUPPORTED_ARCHIVE")
+        raise ForwardError("UNSUPPORTED_ARCHIVE", "NOT_DISPATCHED")
     if request.content_length is not None and request.content_length > config.max_bytes + 8192:
-        raise ForwardError("TOO_LARGE")
+        raise ForwardError("TOO_LARGE", "NOT_DISPATCHED")
     try:
         parts = await request.multipart()
         part = await parts.next()
     except (ValueError, web.HTTPBadRequest) as exc:
-        raise ForwardError("INVALID_ARGUMENT") from exc
+        raise ForwardError("INVALID_ARGUMENT", "NOT_DISPATCHED") from exc
     if not isinstance(part, BodyPartReader) or part.name != "file" or not part.filename:
-        raise ForwardError("INVALID_ARGUMENT")
+        raise ForwardError("INVALID_ARGUMENT", "NOT_DISPATCHED")
 
     arguments = {"filename": part.filename}
     if config.requires_upload_token:
         tokens = request.query.getall("upload_token", [])
         if len(tokens) != 1 or not re.fullmatch(r"[0-9a-f]{32}", tokens[0]):
-            raise ForwardError("INVALID_ARGUMENT")
+            raise ForwardError("INVALID_ARGUMENT", "NOT_DISPATCHED")
         arguments["upload_token"] = tokens[0]
     return parts, part, arguments
 
 
 async def upload(
     request: web.Request, registry: Registry, publication: Publication, route: Route
-) -> object:
+) -> CallOutcome:
     """转交文件名、块与提交动作，上传失败时取消会话。"""
     config, handle = route.upload, publication.handle
     assert config is not None and handle is not None
@@ -52,9 +53,10 @@ async def upload(
             raise ForwardError("ROUTE_UNAVAILABLE")
 
     ensure_live()
-    receipt = await invoke(registry.caller, handle, route.action, arguments)
+    start = await invoke(registry.caller, handle, route.action, arguments)
+    receipt = start.value
     if not isinstance(receipt, dict) or not isinstance(receipt.get("upload_id"), str):
-        raise ForwardError("PROVIDER_UNAVAILABLE")
+        raise ForwardError("PROVIDER_UNAVAILABLE", start.effect)
     args = {"upload_id": receipt["upload_id"]}
     total = 0
     complete = False

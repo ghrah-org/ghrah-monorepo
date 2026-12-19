@@ -40,7 +40,7 @@ async def test_cleanup_preserves_settlement(cleanup: str, outcome: str, caplog) 
 
     call = invoke(caller, "private-handle", "save", {"text": "private-content"})
     if outcome == "success":
-        assert await call == receipt.value
+        assert (await call).value == receipt.value
     elif outcome == "cancelled":
         with pytest.raises(asyncio.CancelledError):
             await call
@@ -71,7 +71,7 @@ async def test_wait_timeout_observes_same_invocation() -> None:
         RemoteError(ErrorRecord("WAIT_TIMEOUT", "继续等待")),
         CallResult("one", "COMPLETED", "DISPATCHED", "PROVIDER_REPORTED_EFFECT", 1, None),
     ]
-    assert await invoke(caller, "h", "save", {}, timeout_ms=12000) == 1
+    assert (await invoke(caller, "h", "save", {}, timeout_ms=12000)).value == 1
     caller.invoke.assert_awaited_once()
     assert [item.args for item in caller.wait.await_args_list] == [("one",), ("one",)]
     caller.close.assert_awaited_once_with("one")
