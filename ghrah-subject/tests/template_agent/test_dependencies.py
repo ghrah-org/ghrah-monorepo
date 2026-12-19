@@ -10,7 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2] / "src/ghrah_subject"
 ALLOWED = {
     "entity": {"entity"},
-    "service": {"entity", "service"},
+    "service": {"entity", "service", "asyncio"},
     "routing": {"entity", "service", "routing", "pydantic"},
 }
 COMMON = {

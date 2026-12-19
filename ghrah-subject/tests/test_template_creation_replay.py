@@ -10,16 +10,19 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from creation_fixture import CreationFixture
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.agents.management import AgentManagement
 from ghrah.core import Core, open_core
 from ghrah_core.project_runtime.contracts import SUBJECT_PRINCIPAL
+from ghrah_kernel.provider import ProviderFault
+from ghrah_subject.adapters.kernel.core_agents import KernelCoreAgents
 from ghrah_subject.agent_deletion import AgentDeletions
-from ghrah_subject.agent_store import AgentStore
-from ghrah_subject.project_agents import ProjectAgents
+from ghrah_subject.entity.creation import CoreReceipt, CreationError
 from ghrah_subject.projects import Projects
 from ghrah_subject.protocol import ProjectProtocol
+from ghrah_subject.routing.template_models import encode
 from ghrah_subject.storage import SubjectError, open_database
 from ghrah_subject.template_store import Templates
 from ghrah_subject.validation import PAGE_BYTES
@@ -131,12 +134,13 @@ async def test_reopen_creation_at_each_commit(
     payload = json.loads(frozen["payload"])
     original = None
     with open_database(subject_path) as db, open_core(core_path) as core:
-        store = AgentStore(db)
+        store = CreationFixture(db)
         if stage != "prepared":
             receipt, changed = _management(core).create(SUBJECT_PRINCIPAL, **payload)
             assert changed
             original = receipt["agent_id"]
         if stage in {"registered", "deleted"}:
+            store.prepare("observer", **_AGENT, abilities=None)
             assert store.finish(frozen["core_request_id"], original).changed
         if stage == "deleted":
 
@@ -157,20 +161,26 @@ async def test_reopen_creation_at_each_commit(
             int(stage != "prepared"),
             int(stage in {"registered", "deleted"}),
         )
-        store = AgentStore(db)
+        store = CreationFixture(db)
         with pytest.raises(SubjectError) as conflict:
             store.prepare("observer", **_AGENT, abilities=[])
         assert conflict.value.code == "IDEMPOTENCY_CONFLICT"
         dispatches = []
 
-        async def remote(self, action: str, arguments: dict) -> dict:
-            assert action == "agent_create" and arguments == payload
+        async def remote(self, ctx, intent, before_send):
+            before_send()
+            arguments = encode(intent.payload)
+            assert arguments == payload
             receipt, created = _management(core).create(SUBJECT_PRINCIPAL, **arguments)
             dispatches.append(created)
-            return receipt
+            return CoreReceipt(
+                receipt["request_id"],
+                receipt["agent_id"],
+                "EFFECT_OCCURRED" if created else "NO_EFFECT",
+            )
 
-        monkeypatch.setattr(ProjectAgents, "_core", remote)
-        context = SimpleNamespace(principal="observer")
+        monkeypatch.setattr(KernelCoreAgents, "create", remote)
+        context = SimpleNamespace(principal="observer", invocation_id=None, deadline=None)
         with _protocol(db, tmp_path) as protocol:
             # 六字段模板引用和四字段精确引用应命中同一意图。
             first = await protocol.invoke(
@@ -204,10 +214,10 @@ async def test_reopen_creation_at_each_commit(
         }
 
 
-async def test_archived_template_replays_unsent_intent(
+async def test_archived_template_prevents_dispatch_of_unsent_intent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """记录模板归档后新号被拒绝、旧号仍能首次派发的现状。"""
+    """模板归档后拒绝新意图，旧号保留待确认且不派发。"""
     path = tmp_path / "subject.db"
     sample = _seed(path)
     with open_database(path) as db:
@@ -217,38 +227,37 @@ async def test_archived_template_replays_unsent_intent(
         open_core(tmp_path / "core.db") as core,
         _protocol(db, tmp_path) as protocol,
     ):
-        context = SimpleNamespace(principal="observer")
-        calls = []
-
-        async def remote(self, action: str, payload: dict) -> dict:
-            assert action == "agent_create"
-            calls.append(payload)
-            receipt, created = _management(core).create(SUBJECT_PRINCIPAL, **payload)
-            assert created
-            return receipt
-
-        monkeypatch.setattr(ProjectAgents, "_core", remote)
+        context = SimpleNamespace(principal="observer", invocation_id=None, deadline=None)
+        remote = AsyncMock(side_effect=AssertionError("已归档的意图不能派发"))
+        monkeypatch.setattr(KernelCoreAgents, "create", remote)
         with pytest.raises(SubjectError) as rejected:
             await protocol.invoke(
                 "/browser", context, "project_agent_create", {**_AGENT, "request_id": "new"}
             )
         assert rejected.value.code == "TEMPLATE_ARCHIVED"
-        assert not calls and _counts(db, core) == (1, 0, 0)
-        result = await protocol.invoke("/browser", context, "project_agent_create", dict(_AGENT))
-        assert result.changed and calls == [json.loads(sample["agent_creations"]["payload"])]
-        assert _counts(db, core) == (1, 1, 1)
+        remote.assert_not_awaited()
+        assert _counts(db, core) == (1, 0, 0)
+        with pytest.raises(ProviderFault) as pending:
+            await protocol.invoke("/browser", context, "project_agent_create", dict(_AGENT))
+        assert pending.value.code == "CREATION_PENDING" and pending.value.effect == "NO_EFFECT"
+        remote.assert_not_awaited()
+        assert _counts(db, core) == (1, 0, 0)
+        assert (
+            dict(db.execute("SELECT * FROM agent_creations").fetchone())
+            == sample["agent_creations"]
+        )
 
 
 async def test_project_archived_after_core_commit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """用事件精确暂停真实 Core 提交后的回执，记录归档阻止登记与恢复后重放。"""
+    """用事件精确暂停真实 Core 提交后的回执，验证归档允许原回执登记但阻止启动。"""
     with (
         open_database(tmp_path / "subject.db") as db,
         open_core(tmp_path / "core.db") as core,
         _protocol(db, tmp_path) as protocol,
     ):
-        context = SimpleNamespace(principal="observer")
+        context = SimpleNamespace(principal="observer", invocation_id=None, deadline=None)
         project = Projects(db).create("observer", request_id="p", name="项目").value
         config = json.loads(_SAMPLE.read_text(encoding="utf-8"))["config"]
         template = Templates(db).create("observer", request_id="t", config=config).value
@@ -258,27 +267,28 @@ async def test_project_archived_after_core_commit(
         committed, release = asyncio.Event(), asyncio.Event()
         calls = []
 
-        async def remote(self, action: str, payload: dict) -> dict:
-            assert action == "agent_create" and not db.in_transaction
+        async def remote(self, ctx, intent, before_send):
+            before_send()
+            payload = encode(intent.payload)
+            assert not db.in_transaction
             receipt, created = api.create(SUBJECT_PRINCIPAL, **payload)
             calls.append((payload["request_id"], receipt["agent_id"], created))
             committed.set()
             await release.wait()
-            return receipt
+            return CoreReceipt(
+                receipt["request_id"],
+                receipt["agent_id"],
+                "EFFECT_OCCURRED" if created else "NO_EFFECT",
+            )
 
-        monkeypatch.setattr(ProjectAgents, "_core", remote)
+        monkeypatch.setattr(KernelCoreAgents, "create", remote)
 
         async def create():
             return await protocol.invoke("/browser", context, "project_agent_create", request)
 
-        async def interrupted_creation() -> None:
-            with pytest.raises(SubjectError) as failed:
-                await create()
-            assert failed.value.code == "PROJECT_ARCHIVED"
-
         async with asyncio.timeout(5):
             async with asyncio.TaskGroup() as group:
-                group.create_task(interrupted_creation())
+                task = group.create_task(create())
                 await committed.wait()
                 assert _counts(db, core) == (1, 1, 0)
                 frozen = db.execute("SELECT * FROM agent_creations").fetchone()
@@ -293,20 +303,13 @@ async def test_project_archived_after_core_commit(
                 )
                 assert archived.changed
                 release.set()
-            with pytest.raises(SubjectError) as retry:
-                await create()
-            assert retry.value.code == "PROJECT_ARCHIVED"
-            assert len(calls) == 1 and _counts(db, core) == (1, 1, 0)
-            await protocol.invoke(
-                "/browser", context, "project_restore", {**scope, "expected_revision": 1}
-            )
-            result = await create()
+            result = task.result()
             assert result.changed and _counts(db, core) == (1, 1, 1)
-            assert result.value["agent_id"] == agent_id
-            assert calls == [
-                (frozen["core_request_id"], agent_id, created) for created in (True, False)
-            ]
-            assert not (await create()).changed and len(calls) == 2
+            assert result.value["agent_id"] == agent_id and not result.value["archived"]
+            with pytest.raises(SubjectError) as archived_error:
+                CreationFixture(db).startup_policy(scope["project_id"], agent_id)
+            assert archived_error.value.code == "PROJECT_ARCHIVED"
+            assert not (await create()).changed and len(calls) == 1
 
 
 def test_registered_agent_reference_and_effective_config(tmp_path: Path) -> None:
@@ -324,7 +327,7 @@ def test_registered_agent_reference_and_effective_config(tmp_path: Path) -> None
             "project_id": project["project_id"],
             "template_id": template["template_id"],
         }
-        store = AgentStore(db)
+        store = CreationFixture(db)
         payload, existing = store.prepare("observer", **request, abilities=None)
         assert existing is None
         assert {"model_options", "permission_request", "path_request"}.isdisjoint(payload)
@@ -371,3 +374,31 @@ def test_escaped_tags_exceed_page_budget_even_without_body(tmp_path: Path) -> No
         assert store.list() == expected
         assert store.revisions(template_id=first["template_id"]) == expected
         assert len(json.dumps(expected, ensure_ascii=False).encode()) <= 40 * 1024
+
+
+async def test_lost_core_receipt_never_probes_by_creating_after_archive(tmp_path, monkeypatch):
+    """真实 Core 已提交但未收到回执时，归档期间同号重试不得探测性创建。"""
+    path = tmp_path / "subject.db"
+    _seed(path)
+    calls = []
+    ctx = SimpleNamespace(principal="observer", invocation_id=None, deadline=None)
+    with open_core(tmp_path / "core.db") as core:
+
+        async def lose(self, context, intent, before_send):
+            before_send()
+            receipt, created = _management(core).create(SUBJECT_PRINCIPAL, **encode(intent.payload))
+            assert created
+            calls.append(receipt)
+            raise CreationError("CREATION_PENDING", "交付中断", "UNKNOWN")
+
+        monkeypatch.setattr(KernelCoreAgents, "create", lose)
+        with open_database(path) as db, _protocol(db, tmp_path) as protocol:
+            with pytest.raises(ProviderFault) as lost:
+                await protocol.invoke("/browser", ctx, "project_agent_create", dict(_AGENT))
+            assert lost.value.effect == "UNKNOWN"
+            Projects(db).archive(project_id=_PROJECT, expected_revision=0)
+        with open_database(path) as db, _protocol(db, tmp_path) as protocol:
+            with pytest.raises(ProviderFault) as pending:
+                await protocol.invoke("/browser", ctx, "project_agent_create", dict(_AGENT))
+            assert pending.value.code == "CREATION_PENDING" and pending.value.effect == "NO_EFFECT"
+            assert len(calls) == 1 and _counts(db, core) == (1, 1, 0)

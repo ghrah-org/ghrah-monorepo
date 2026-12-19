@@ -1,8 +1,8 @@
 """验证活动 Agent 归属和精确实例撤回。"""
 
 import pytest
+from creation_fixture import CreationFixture
 from ghrah_subject.agent_access import ProjectAgentAccess
-from ghrah_subject.agent_store import AgentStore
 from ghrah_subject.projects import Projects
 from ghrah_subject.storage import SubjectError, open_database
 from ghrah_subject.template_store import Templates
@@ -10,7 +10,7 @@ from ghrah_subject.template_store import Templates
 
 def test_active_agent_resolution_rechecks_membership_and_withdraws_exact_instance(tmp_path):
     with open_database(tmp_path / "project.sqlite3") as db:
-        projects, agents = Projects(db), AgentStore(db)
+        projects, agents = Projects(db), CreationFixture(db)
         a = projects.create("admin", request_id="a", name="甲").value["project_id"]
         b = projects.create("admin", request_id="b", name="乙").value["project_id"]
         template = (

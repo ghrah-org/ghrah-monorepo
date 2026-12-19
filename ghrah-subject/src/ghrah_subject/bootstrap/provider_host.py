@@ -1,10 +1,14 @@
 """两个模板入口共享授权检查和效果回执封装。"""
 
 from ghrah_kernel.context import ProviderContext
-from ghrah_kernel.provider import ProviderResult
+from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from ..entity.common import CallContext, SubjectError
+from ..entity.creation import CreationError
+from ..entity.project_agents import ProjectAgentCreateOutputDTO
 from ..entity.template_config import TemplateWrite
+from ..results import Write
+from ..routing.actions import Action
 from ..routing.dispatch import Dispatcher
 from ..routing.template_models import encode
 from ..template_protocol import RESOURCE
@@ -42,3 +46,17 @@ async def invoke_template(
             encode(result.value), "EFFECT_OCCURRED" if result.changed else "NO_EFFECT"
         )
     return ProviderResult(result, "NO_EFFECT")
+
+
+async def invoke_creation(
+    dispatcher: Dispatcher, context: ProviderContext, path: str, arguments: dict
+) -> Write:
+    """受理后的错误按已观察的效果交付，避免落入通用无效果分支。"""
+    ctx = CallContext(context.principal, path, context.invocation_id, context.deadline)
+    try:
+        result = await dispatcher.invoke(ctx, Action.PROJECT_AGENT_CREATE, arguments)
+    except CreationError as exc:
+        raise ProviderFault(exc.code, str(exc), effect=exc.effect) from exc
+    if not isinstance(result, ProjectAgentCreateOutputDTO):
+        raise TypeError("项目创建返回类型不符")
+    return Write(encode(result.value), result.changed)

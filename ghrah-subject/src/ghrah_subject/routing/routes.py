@@ -5,16 +5,18 @@ from dataclasses import dataclass
 
 from ..entity import template_dto as dto
 from ..entity.common import CallContext
+from ..entity.project_agents import ProjectAgentCreateInputDTO, ProjectAgentCreateOutputDTO
 from .actions import Action
+from .facades.project_agents import ProjectAgentFacade
 from .facades.templates import TemplateFacade
 
 
 @dataclass(frozen=True, slots=True)
-class RouteSpec[Input, Output]:
+class RouteSpec[Facade, Input, Output]:
     action: Action
     input: type[Input]
     output: type[Output]
-    handler: Callable[[TemplateFacade, CallContext, Input], Awaitable[Output]]
+    handler: Callable[[Facade, CallContext, Input], Awaitable[Output]]
 
 
 ROUTES = (
@@ -63,5 +65,11 @@ ROUTES = (
         dto.TemplateArchiveInputDTO,
         dto.TemplateArchiveOutputDTO,
         TemplateFacade.archive,
+    ),
+    RouteSpec(
+        Action.PROJECT_AGENT_CREATE,
+        ProjectAgentCreateInputDTO,
+        ProjectAgentCreateOutputDTO,
+        ProjectAgentFacade.create,
     ),
 )

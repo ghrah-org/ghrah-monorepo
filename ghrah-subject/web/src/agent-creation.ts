@@ -22,7 +22,7 @@ export const AgentCreation = defineComponent({
   setup(props) {
     const api = templatesApi(props.host);
     const lifetime = new AbortController();
-    let selection: AbortController | undefined;
+
     const templates = shallowRef<TemplateSummary[]>([]);
     const revisions = shallowRef<TemplateSummary[]>([]);
     const selected = ref("");
@@ -45,7 +45,7 @@ export const AgentCreation = defineComponent({
         loading.value = false;
       }
     });
-    onUnmounted(() => { lifetime.abort(); selection?.abort(); });
+    onUnmounted(() => { lifetime.abort(); });
 
     /** 创建页只消费模板修订保存的成员快照；目录可用性由服务端装配时权威校验。 */
     function memberGroups(members: TemplateMember[]) {
@@ -69,14 +69,13 @@ export const AgentCreation = defineComponent({
       return h("label", { class: ["agent-builder-field", className] }, [h("span", text), control]);
     }
 
-    watch(selected, async (template_id) => {
-      selection?.abort();
+    watch(selected, async (template_id, _, cleanup) => {
       revisions.value = [];
       snapshot.value = null;
       version.value = "";
       if (!template_id) return;
       const request = new AbortController();
-      selection = request;
+      cleanup(() => request.abort());
       error.value = "";
       try {
         const records = await api.revisions(template_id, request.signal);
@@ -86,32 +85,35 @@ export const AgentCreation = defineComponent({
       } catch {
         if (!request.signal.aborted) error.value = "无法读取模板修订。";
       }
-    });
-    watch(version, async (revision) => {
+    }, { flush: "sync" });
+    watch(version, async (revision, _, cleanup) => {
       snapshot.value = null;
       chosen.value = new Set();
       if (!revision) return;
-      selection?.abort();
+      const templateId = selected.value;
       error.value = "";
       const request = new AbortController();
-      selection = request;
+      cleanup(() => request.abort());
       try {
-        const record = await api.get({ template_id: selected.value, revision: Number(revision) }, request.signal);
-        if (!request.signal.aborted && record.template_id === selected.value && String(record.revision) === version.value) {
-          if (record.archived_at) {
-            error.value = "模板已归档，请重新选择。";
-            return;
-          }
-          const members = record.available_members;
-          name.value = record.title || record.name;
-          description.value = record.description;
-          chosen.value = new Set(members.map(memberKey));
-          snapshot.value = record;
+        const record = await api.get({ template_id: templateId, revision: Number(revision) }, request.signal);
+        if (request.signal.aborted || selected.value !== templateId || version.value !== revision) return;
+        if (record.template_id !== templateId || String(record.revision) !== revision) {
+          error.value = "读取的模板修订不匹配，请重新选择。";
+          return;
         }
+        if (record.archived_at) {
+          error.value = "模板已归档，请重新选择。";
+          return;
+        }
+        const members = record.available_members;
+        name.value = record.title || record.name;
+        description.value = record.description;
+        chosen.value = new Set(members.map(memberKey));
+        snapshot.value = record;
       } catch {
         if (!request.signal.aborted) error.value = "无法读取指定模板修订。";
       }
-    });
+    }, { flush: "sync" });
 
     return () => {
       const config = snapshot.value;
@@ -123,7 +125,7 @@ export const AgentCreation = defineComponent({
           h("div", { class: "agent-builder-hero-copy" }, [
             h("span", { class: "agent-builder-eyebrow" }, "NEW INSTANCE"),
             h("h4", "创建 Agent 实例"),
-            h("p", "从模板修订生成一份可独立运行的配置。保留需要的能力成员，创建时按所选成员写入默认工具绑定。"),
+            h("p", "从模板修订生成一份可独立运行的配置。保留需要的能力成员，普通工具的默认别名由 Core 分配。"),
           ]),
           h("div", { class: "agent-builder-hero-badges", "aria-label": "实例特性" }, [
             h("span", "模板驱动"),
@@ -149,12 +151,15 @@ export const AgentCreation = defineComponent({
         ]),
         config && h("form", {
           class: "agent-builder-form", key: config.template_id + ":" + config.revision,
-          onSubmit: (event: Event) => submit(event, (data) => props.create({
-            template_id: config.template_id, template_revision: config.revision,
-            name: fieldValue(data, "name"), description: fieldValue(data, "description"),
-            abilities: config.available_members
-              .filter((item) => chosen.value.has(memberKey(item))),
-          })),
+          onSubmit: (event: Event) => submit(event, async (data) => {
+            if (props.busy || config !== snapshot.value) return;
+            await props.create({
+              template_id: config.template_id, template_revision: config.revision,
+              name: fieldValue(data, "name"), description: fieldValue(data, "description"),
+              abilities: config.available_members
+                .filter((item) => chosen.value.has(memberKey(item))),
+            });
+          }),
         }, [
           h("section", { class: "agent-builder-card" }, [
             sectionHeading("02", "实例信息", "为这份配置起个名称，并说明它负责的工作。"),
@@ -172,7 +177,7 @@ export const AgentCreation = defineComponent({
             ]),
           ]),
           h("section", { class: "agent-builder-card agent-builder-members" }, [
-            sectionHeading("03", "可用成员", "模板修订保存的成员快照。全部成员保持可见；取消选择后不授予、不绑定，所选成员在创建时绑定为默认工具。"),
+            sectionHeading("03", "可用成员", "模板修订保存的成员快照。全部成员保持可见；取消选择后不授予、不绑定，普通工具的默认绑定由 Core 决定。"),
             h("div", { class: "agent-builder-metrics", "aria-live": "polite" }, [
               h("span", { class: "agent-builder-metric is-accent" }, [
                 h("strong", String(selectedTotal)),
@@ -234,7 +239,7 @@ export const AgentCreation = defineComponent({
             })),
           ]),
           h("footer", { class: "agent-builder-footer" }, [
-            h("p", { class: "agent-builder-footnote" }, "保存后，模板中的全部成员可见，所选成员与版本同时成为初始绑定；后续可在实例的可用能力中调整。"),
+            h("p", { class: "agent-builder-footnote" }, "保存后，模板中的全部成员可见，仅授予已选成员的指定版本；后续可在实例的可用能力中调整。"),
             h("div", { class: "agent-builder-actions" }, [
               props.cancel && h("button", {
                 type: "button", class: "agent-builder-cancel", disabled: props.busy, onClick: props.cancel,

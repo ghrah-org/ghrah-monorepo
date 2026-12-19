@@ -13,6 +13,8 @@ from ..project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from ..routing.actions import Action
 from ..template_protocol import ACTIONS, HTTP_ROOT, template_route_path
 
+_CREATE_PATH = "/api/subject/project/project-agent-create"
+
 
 def browser_templates(config: dict, allowed: Collection[str]) -> tuple[str, ...]:
     """传统发布只选已授权动作，受管发布还须与核定的登记描述一致。"""
@@ -27,8 +29,22 @@ def browser_templates(config: dict, allowed: Collection[str]) -> tuple[str, ...]
         return ()
     descriptor = publication["descriptor"]
     selected = []
+    creation = False
     for route in descriptor["routes"]:
         action = route["action"]
+        if action == Action.PROJECT_AGENT_CREATE or route["path"] == _CREATE_PATH:
+            if (
+                creation
+                or action != Action.PROJECT_AGENT_CREATE
+                or action not in allowed
+                or not config.get("agent_control")
+                or descriptor.get("target") != "/scheme/project/default/browser"
+                or route["method"] != "POST"
+                or route["path"] != _CREATE_PATH
+            ):
+                raise ValueError("project_agent_create 与受管发布配置或授权不一致")
+            creation = True
+            continue
         if not action.startswith("template_") and not route["path"].startswith(HTTP_ROOT + "/"):
             continue
         if (
@@ -49,7 +65,7 @@ def legacy_actions(project: Collection[str], agent_enabled: bool) -> tuple[str, 
         ()
         if agent_enabled
         else (
-            *PROJECT_AGENT_ACTIONS,
+            *(a for a in PROJECT_AGENT_ACTIONS if a != Action.PROJECT_AGENT_CREATE),
             *room_members.ACTIONS,
             *room_chat.ACTIONS,
             *agent_messages.ACTIONS,
@@ -92,6 +108,7 @@ def validate_contract(
     actions: Collection[str],
     legacy: Collection[str],
     payloads: dict,
+    project_payloads: dict,
 ) -> None:
     """核对发布定义、显式模板动作和旧实现集合，禁用能力由宿主单独过滤。"""
     declared = contract["schemes"]
@@ -106,7 +123,7 @@ def validate_contract(
             raise ValueError(f"{name} 动作顺序不一致 {spec['actions']}")
     templates = declared["agent-templates"]["actions"]
     _same("模板分派", actions, Action)
-    _same("模板", actions, templates)
+    _same("模板和项目创建", actions, [*templates, Action.PROJECT_AGENT_CREATE])
     _same(
         "Project 模板",
         [a for a in declared["project"]["actions"] if a.startswith("template_")],
@@ -124,7 +141,14 @@ def validate_contract(
         if binding["scheme"] != name or binding["path"] != path:
             raise ValueError(f"{name} 入口绑定不一致")
     routes = contract["routes"]
-    _same("模板 HTTP", [v["action"] for v in routes.values()], templates)
+    _same("管理 HTTP", [v["action"] for v in routes.values()], actions)
+    if routes.get("project-agent-create") != {
+        "method": "POST",
+        "action": Action.PROJECT_AGENT_CREATE,
+        "path": _CREATE_PATH,
+        "timeout_ms": 12000,
+    }:
+        raise ValueError("project_agent_create 浏览器路由不一致")
     for action in templates:
         key = action.replace("_", "-")
         if routes.get(key) != {
@@ -133,6 +157,8 @@ def validate_contract(
             "path": template_route_path(action),
         }:
             raise ValueError(f"{action} 浏览器路由不一致")
+    if project_payloads.get(Action.PROJECT_AGENT_CREATE) != ["request", "result"]:
+        raise ValueError("project_agent_create 载荷方向不一致")
     directions = {
         "template_create": ["request", "result"],
         "template_update": ["request", "result"],

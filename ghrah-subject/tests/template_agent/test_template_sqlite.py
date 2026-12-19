@@ -6,7 +6,9 @@ from contextlib import closing
 from threading import Barrier
 
 import pytest
-from ghrah_subject.agent_store import AgentStore
+from ghrah_subject.adapters.persistence.creation_store import SQLiteCreationStore
+from ghrah_subject.entity import ProjectAgentCreateInputDTO
+from ghrah_subject.entity.creation import CoreReceipt
 from ghrah_subject.projects import Projects
 from ghrah_subject.storage import SubjectError, open_database
 from ghrah_subject.template_store import Templates
@@ -149,24 +151,19 @@ def test_reference_counts_come_from_registered_exact_revision_and_finished_tombs
         first = store.create("owner", request_id="id", config=CONFIG).value
         ref = first["template_id"]
         store.update(template_id=ref, expected_revision=1, config={"title": "current"})
-        agents = AgentStore(db)
+        agents = SQLiteCreationStore(db)
         for index, revision in enumerate([1, 1, 1, 2, 2, 2], 1):
-            payload, existing = agents.prepare(
-                "owner",
-                request_id=f"a{index}",
-                project_id=project["project_id"],
-                template_id=ref,
-                template_revision=revision,
-                name=f"agent{index}",
-                description="",
-                abilities=None,
+            request = ProjectAgentCreateInputDTO(
+                f"a{index}", project["project_id"], ref, revision, f"agent{index}"
             )
-            assert existing is None
+            accepted = agents.accept("owner", request)
+            assert accepted.created and accepted.relation is None
             if index == 6:
                 continue
-            agent = str(index) * 32
-            assert agents.finish(payload["request_id"], agent).changed
-            assert not agents.finish(payload["request_id"], agent).changed
+            intent = accepted.intent
+            receipt = CoreReceipt(intent.payload.request_id, str(index) * 32, "EFFECT_OCCURRED")
+            assert agents.register(intent, receipt).changed
+            assert not agents.register(intent, receipt).changed
         db.execute("UPDATE project_agents SET archived=1 WHERE agent_id=?", ("1" * 32,))
         db.executemany(
             "INSERT INTO agent_deletions(agent_id,finished) VALUES (?,?)",

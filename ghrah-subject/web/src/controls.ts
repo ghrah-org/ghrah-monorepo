@@ -1,4 +1,4 @@
-import { h, onUnmounted, ref, shallowRef } from "vue";
+import { h, onScopeDispose, onUnmounted, ref, shallowRef } from "vue";
 import type { Arguments, ManagementApi, Page } from "./api.ts";
 
 const ERRORS: Record<string, string> = {
@@ -85,12 +85,12 @@ export function usePage<T>(load: (cursor: string | null, signal: AbortSignal) =>
   return { data, loading, error, read };
 }
 
-export function useCommands(api: ManagementApi, refresh: () => Promise<void>) {
+export function useCommands(api: ManagementApi, refresh: () => Promise<void | boolean>) {
   const error = ref("");
   const busy = ref(false);
   const lifetime = new AbortController();
   const requests = new Map<string, string>();
-  onUnmounted(() => { lifetime.abort(); });
+  onScopeDispose(() => { lifetime.abort(); });
 
   async function run(
     action: string, args: Arguments, success?: (result: unknown) => void, once = false,
@@ -107,10 +107,20 @@ export function useCommands(api: ManagementApi, refresh: () => Promise<void>) {
         body = { ...args, request_id };
       }
       const result = await api.call(action, body, lifetime.signal);
-      requests.delete(key);
       if (lifetime.signal.aborted) return;
       success?.(result);
-      await refresh();
+      requests.delete(key);
+      let refreshed = false;
+      try {
+        refreshed = await refresh() !== false;
+      } catch {
+        // 业务回执已确认，刷新错误单独提示。
+      }
+      if (!lifetime.signal.aborted && !refreshed && !error.value) {
+        error.value = action === "project-agent-create"
+          ? "Agent 已登记，目录或详情刷新失败。请重新读取，无需再次创建。"
+          : "操作已确认，刷新失败。请重新读取。";
+      }
     } catch (failure) {
       if (lifetime.signal.aborted) return;
       error.value = errorText(failure, "操作未确认，请刷新后核对结果。");

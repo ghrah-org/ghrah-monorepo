@@ -4,7 +4,7 @@ from .routing.actions import Action
 
 CONTRACT = "ghrah.agent-templates/v1"
 RESOURCE = "agent-templates"
-ACTIONS = tuple(action.value for action in Action)
+ACTIONS = tuple(action.value for action in Action if action != Action.PROJECT_AGENT_CREATE)
 HTTP_ROOT = "/api/subject/agent-templates"
 
 

@@ -1,6 +1,7 @@
 import { templateMember } from "./template-member.ts";
 import { expect, test } from "@playwright/test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { root, start, writeAgentconfManifest } from "./observer-runtime.ts";
@@ -93,12 +94,41 @@ test("按指定模板修订创建 Project Agent，受管启停保持 Workspace �
     await expect(page.getByRole("checkbox", { name: /end_task/ })).toBeChecked();
     await page.getByRole("checkbox", { name: /end_task/ }).uncheck();
     await expect(page.getByLabel("Agent 名称")).toHaveValue("历史实例");
-    await page.getByRole("button", { name: "创建 Agent", exact: true }).click();
+    // 服务端已提交，浏览器丢失首次回包。用户明确重试时复用同号。
+    const createUrl = "**/api/subject/project/project-agent-create";
+    const lost = Promise.withResolvers<{ request_id: string; agent_id: string }>();
+    await page.route(createUrl, async (route) => {
+      const response = await route.fetch();
+      const { agent_id } = await response.json();
+      lost.resolve({ request_id: route.request().postDataJSON().request_id, agent_id });
+      await route.abort();
+    }, { times: 1 });
+    const submit = page.getByRole("button", { name: "创建 Agent", exact: true });
+    await submit.click();
+    const original = await lost.promise;
+    await expect(page.getByText(/操作未确认/)).toBeVisible();
+    const replay = page.waitForResponse(createUrl);
+    await submit.click();
+    const reply = await replay;
+    expect(reply.request().postDataJSON().request_id).toBe(original.request_id);
+    expect(await reply.json()).toMatchObject({ agent_id: original.agent_id, project_id, template_revision: 1 });
     await expect(page.getByRole("textbox", { name: "分支系统提示词", exact: true })).toHaveValue("历史提示词");
     await expect(page.getByText("模板修订 v1")).toBeVisible();
     const rows = await project("project-agent-list", { project_id });
     expect(rows.items).toHaveLength(1);
     const agent_id = rows.items[0].agent_id;
+    expect(agent_id).toBe(original.agent_id);
+    const subjectDb = new DatabaseSync(join(directory, "subject", "project.sqlite3"), { readOnly: true });
+    const coreDb = new DatabaseSync(join(directory, "core", "core.sqlite3"), { readOnly: true });
+    try {
+      const intents = subjectDb.prepare("SELECT request_id,core_request_id,agent_id FROM agent_creations").all();
+      expect(intents).toEqual([{ ...original, core_request_id: expect.any(String) }]);
+      expect(coreDb.prepare("SELECT request_id,agent_id FROM agent_creations").all())
+        .toEqual([{ request_id: intents[0]!.core_request_id, agent_id }]);
+    } finally {
+      subjectDb.close();
+      coreDb.close();
+    }
     const scope = { project_id, agent_id };
 
     async function inspect(ref: typeof converse, agent = agent_id) {

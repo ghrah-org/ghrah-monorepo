@@ -7,6 +7,7 @@ from functools import cache
 from pydantic import TypeAdapter
 
 from ..entity.common import SubjectError
+from ..entity.project_agents import ProjectAgent
 from ..entity.template_config import CreateConfig, JsonObject, MemberSnapshot, TemplateDetail
 from ..entity.template_dto import TemplateCreateInputDTO, TemplateUpdateInputDTO
 
@@ -25,7 +26,10 @@ def _value(value: object) -> object:
 
 def encode(result: object) -> dict:
     """只沿声明字段展开，两个兼容扩展还原原 JSON。"""
-    return {field.name: _value(getattr(result, field.name)) for field in fields(result)}
+    data = {field.name: _value(getattr(result, field.name)) for field in fields(result)}
+    if isinstance(result, ProjectAgent) and result.deletion_state is None:
+        del data["deletion_state"]
+    return data
 
 
 @cache
@@ -71,4 +75,4 @@ def decode[T](model: type[T], data: dict) -> T:
             json.dumps(data, allow_nan=False), strict=True, extra="forbid"
         )
     except (ValueError, TypeError, RecursionError) as exc:
-        raise SubjectError("INVALID_ARGUMENT", "模板参数无效") from exc
+        raise SubjectError("INVALID_ARGUMENT", "请求参数无效") from exc

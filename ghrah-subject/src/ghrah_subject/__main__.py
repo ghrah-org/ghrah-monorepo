@@ -108,6 +108,7 @@ TEMPLATE_PAYLOADS = {
     "template_members": ["result"],
     Action.MEMBER_OPTIONS.value: ["result"],
 }
+LARGE_PAYLOADS = {name: ["request", "result"] for name in LARGE_WRITES}
 OBSERVER = Subject("ghrah", "observer", "service").ref
 
 
@@ -139,6 +140,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
         if agent_routes is not None:
             if (
                 not isinstance(agent_routes, dict)
+                or not {"path", "token"} <= agent_routes.keys()
                 or not isinstance(agent_catalog, str)
                 or not agent_catalog.startswith("/")
             ):
@@ -231,12 +233,23 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
             return await asyncio.to_thread(endpoint_profile, name, subject_config.agentconf_db_path)
 
         with open_database(subject_config.database) as db, ExitStack() as lifetime:
+            dispatcher = compose_templates(
+                db,
+                worker.caller,
+                database=subject_config.agentconf_db_path,
+                agentconf=agentconf_catalog,
+                formats=agentconf_formats,
+                abilities=ability_catalog,
+                agent_target=agent_catalog if agent_routes else None,
+                check_write=check_write_result,
+            )
             protocol = ProjectProtocol(
                 db,
                 [
                     *map(str, subject_config.workspace_protected_roots),
                     *instance_storage.get("init_protected", []),
                 ],
+                dispatcher=dispatcher,
                 shell_timeout=config.get("workspace_shell_timeout_seconds", DEFAULT_TIMEOUT),
                 data_dir=subject_config.database.parent,
                 project_data_root=subject_config.project_data_root,
@@ -260,21 +273,13 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 if storage_enabled
                 else None
             )
-            dispatcher = compose_templates(
-                db,
-                worker.caller,
-                database=subject_config.agentconf_db_path,
-                agentconf=agentconf_catalog,
-                formats=agentconf_formats,
-                abilities=ability_catalog,
-                check_write=check_write_result,
-            )
             validate_contract(
                 load_contract(),
                 SCHEMES,
                 dispatcher.routes.keys(),
                 legacy_actions(protocol.actions, bool(agent_routes)),
                 TEMPLATE_PAYLOADS,
+                LARGE_PAYLOADS,
             )
 
             def open_resource(context: ProviderContext, path: str) -> dict:
@@ -557,7 +562,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 rpc_payload_actions={
                     "project": {
                         **TEMPLATE_PAYLOADS,
-                        **{name: ["request", "result"] for name in LARGE_WRITES},
+                        **LARGE_PAYLOADS,
                         "project_agent_get": ["result"],
                         BRANCH_CONFIGURATION: ["result"],
                         ABILITY_LIST: ["result"],

@@ -74,6 +74,8 @@ def handlers() -> dict[str, dict]:
     """显式展开请求类型，避免反射把整个请求包在 request 字段内。"""
     result = {}
     for name, route in index_routes(ROUTES).items():
+        if route.action == Action.PROJECT_AGENT_CREATE:
+            continue
         inputs = _schema(route.input, "validation")
         example = {}
         errors = {"INVALID_ARGUMENT": "查询参数无效。", "ACCESS_DENIED": "没有读取权限。"}

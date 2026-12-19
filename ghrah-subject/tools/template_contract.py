@@ -37,7 +37,10 @@ def contract(root: Path = ROOT) -> dict:
         "routes": {
             k: v
             for k, v in feature["routes"].items()
-            if k.startswith("template-") or v["action"].startswith("template_")
+            if k.startswith("template-")
+            or v["action"].startswith("template_")
+            or k == "project-agent-create"
+            or v["action"] == "project_agent_create"
         },
     }
 

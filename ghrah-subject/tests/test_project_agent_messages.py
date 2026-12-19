@@ -3,6 +3,7 @@
 from contextlib import closing
 
 import pytest
+from creation_fixture import CreationFixture
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.agents.management import AgentManagement
@@ -16,7 +17,6 @@ from ghrah_kernel.kernel_client import CallResult
 from ghrah_kernel.protocol import ErrorRecord
 from ghrah_kernel.provider import ProviderFault
 from ghrah_subject.agent_messages import CORE_PRINCIPAL, MANAGED_SEND
-from ghrah_subject.agent_store import AgentStore
 from ghrah_subject.projects import Projects
 from ghrah_subject.protocol import ProjectProtocol
 from ghrah_subject.storage import SubjectError, open_database
@@ -78,7 +78,7 @@ async def test_project_agent_message_uses_live_source_and_exact_recipient_branch
                 {"path": "unused", "token": "unused"},
             ),
         )
-        store = AgentStore(db)
+        store = CreationFixture(db)
         project = (
             Projects(db).create("admin", request_id="project", name="项目").value["project_id"]
         )

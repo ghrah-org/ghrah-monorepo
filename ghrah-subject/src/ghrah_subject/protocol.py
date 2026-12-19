@@ -4,7 +4,6 @@ import asyncio
 import re
 import sqlite3
 from collections.abc import Awaitable, Callable
-from dataclasses import is_dataclass
 from inspect import Signature, isawaitable, signature
 from pathlib import Path
 
@@ -33,6 +32,8 @@ from .agent_manager_contract import (
     TURN_ACTIONS,
 )
 from .agent_store import AgentStore
+from .bootstrap.composition import project_agent_facade
+from .bootstrap.provider_host import invoke_creation
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import COLLECTION, MEMBER, USAGE, AgentControl, ProjectAgents
 from .projects import Projects
@@ -41,6 +42,8 @@ from .room_chat import ARCHIVE, READ, RESPOND, SEND, SET_DEFAULT, RoomChat
 from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
 from .room_members import RoomMembers
 from .rooms import Rooms
+from .routing.actions import Action
+from .routing.dispatch import Dispatcher
 from .storage import SubjectError, Write
 from .workspace_effects import DEFAULT_TIMEOUT, WorkspaceEffects
 from .workspace_runs import WorkspaceRuns
@@ -113,9 +116,7 @@ SCOPES += (
         ),
     ),
 )
-REQUEST_ACTIONS = frozenset(
-    {"project_create", "room_create", "workspace_attach", "project_agent_create"}
-)
+REQUEST_ACTIONS = frozenset({"project_create", "room_create", "workspace_attach"})
 
 ADMISSION_WRITES = frozenset(
     (
@@ -178,6 +179,7 @@ class ProjectProtocol:
         attachments_enabled: bool = False,
         human_input_enabled: bool = False,
         lookup_endpoint: Callable[[str], Awaitable[dict | None]] | None = None,
+        dispatcher: Dispatcher | None = None,
         agent_management: tuple[KernelClient, str, dict] | None = None,
     ) -> None:
         self._admission = asyncio.Lock()
@@ -211,8 +213,12 @@ class ProjectProtocol:
             "workspace_agent_get": runs.get,
             "workspace_agent_configure": runs.configure,
         }
+        self._creation = None
         if agent_management:
             caller, target, control = agent_management
+            self._creation = dispatcher or Dispatcher(
+                None, project_agents=project_agent_facade(db, caller, target)
+            )
             agents = ProjectAgents(
                 self._agents,
                 runs,
@@ -257,17 +263,13 @@ class ProjectProtocol:
                 }
             )
         self._handlers: dict[str, tuple[Callable, Signature]] = {}
-        self._dto_handlers: dict[str, tuple[str, type]] = {}
         for action, handler in candidates.items():
-            handler_signature = signature(handler)
-            self._handlers[action] = (handler, handler_signature)
-            parameters = tuple(handler_signature.parameters.values())
-            if (
-                len(parameters) == 1
-                and isinstance(parameters[0].annotation, type)
-                and is_dataclass(parameters[0].annotation)
-            ):
-                self._dto_handlers[action] = (parameters[0].name, parameters[0].annotation)
+            self._handlers[action] = (handler, signature(handler))
+
+    def _enabled(self, action: str) -> bool:
+        if action == Action.PROJECT_AGENT_CREATE:
+            return self._creation is not None
+        return action in self._handlers
 
     @property
     def actions(self) -> frozenset[str]:
@@ -277,7 +279,7 @@ class ProjectProtocol:
     def open(self, path: str, granted: list[str]) -> list[str]:
         """打开已存在的业务资源，返回入口许可和资源动作的交集。"""
         scope, actions = _resource(path)
-        allowed = [action for action in actions if action in granted and action in self._handlers]
+        allowed = [action for action in actions if action in granted and self._enabled(action)]
         if not allowed:
             raise SubjectError("ACCESS_DENIED", "调用者没有此资源的动作许可")
         if "room_id" in scope:
@@ -295,13 +297,15 @@ class ProjectProtocol:
     ) -> dict | Write | ProviderResult:
         """按资源句柄限定输入并交给对应领域服务。"""
         scope, actions = _resource(path)
-        if action not in actions or action not in self._handlers:
+        if action not in actions or not self._enabled(action):
             raise SubjectError("ACCESS_DENIED", "动作不属于此管理资源")
         if not isinstance(arguments, dict) or any(
             key in arguments and arguments[key] != value for key, value in scope.items()
         ):
             raise SubjectError("INVALID_ARGUMENT", "请求与资源句柄的归属不一致")
         parameters = {**arguments, **scope}
+        if action == Action.PROJECT_AGENT_CREATE and self._creation is not None:
+            return await invoke_creation(self._creation, context, path, parameters)
         if action == TURN_ADMISSION:
             if context.principal != agent_messages.CORE_PRINCIPAL:
                 raise SubjectError("ACCESS_DENIED", "轮次准入仅供 Core 查询")
@@ -312,33 +316,17 @@ class ProjectProtocol:
             )
             parameters["project_id"] = instance.project_id
         handler, handler_signature = self._handlers[action]
-        if action in self._dto_handlers:
-            # 单参数数据实体由协议层把已认证主体和具名请求参数一起装配。
-            _, entity_type = self._dto_handlers[action]
-            try:
-                entity = (
-                    entity_type(principal=context.principal, **parameters)
-                    if action in REQUEST_ACTIONS
-                    else entity_type(**parameters)
-                )
-                handler_signature.bind(entity)
-            except TypeError as exc:
-                raise SubjectError("INVALID_ARGUMENT", "管理动作的参数不完整或多余") from exc
-            positional: tuple = (entity,)
-            keyword_parameters: dict = {}
-        else:
-            positional = (
-                (context.principal,)
-                if action in REQUEST_ACTIONS
-                else (context,)
-                if action in (*CHAT_ACTIONS, *agent_messages.ACTIONS)
-                else ()
-            )
-            try:
-                handler_signature.bind(*positional, **parameters)
-            except TypeError as exc:
-                raise SubjectError("INVALID_ARGUMENT", "管理动作的参数不完整或多余") from exc
-            keyword_parameters = parameters
+        positional = (
+            (context.principal,)
+            if action in REQUEST_ACTIONS
+            else (context,)
+            if action in (*CHAT_ACTIONS, *agent_messages.ACTIONS)
+            else ()
+        )
+        try:
+            handler_signature.bind(*positional, **parameters)
+        except TypeError as exc:
+            raise SubjectError("INVALID_ARGUMENT", "管理动作的参数不完整或多余") from exc
         if path == BROWSER and action == "workspace_agent_get":
             self._agents.get(project_id=parameters["project_id"], agent_id=parameters["agent_id"])
         if action in ADMISSION_WRITES:
@@ -348,8 +336,8 @@ class ProjectProtocol:
                         self._agents.writable(parameters["project_id"], parameters["agent_id"])
                     else:
                         self._agents.require_not_retired(parameters["agent_id"])
-                return await self._dispatch(handler, positional, keyword_parameters)
-        return await self._dispatch(handler, positional, keyword_parameters)
+                return await self._dispatch(handler, positional, parameters)
+        return await self._dispatch(handler, positional, parameters)
 
     async def recover(self) -> None:
         """与正常写动作串行恢复 Agent 删除。"""

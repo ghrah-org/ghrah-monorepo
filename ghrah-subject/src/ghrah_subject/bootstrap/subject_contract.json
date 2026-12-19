@@ -150,6 +150,12 @@
   "scheme": "project",
   "resource": "/browser",
   "routes": {
+    "project-agent-create": {
+      "method": "POST",
+      "path": "/api/subject/project/project-agent-create",
+      "action": "project_agent_create",
+      "timeout_ms": 12000
+    },
     "template-list": {
       "method": "POST",
       "path": "/api/subject/agent-templates/list",

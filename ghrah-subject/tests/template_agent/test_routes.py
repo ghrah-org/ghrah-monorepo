@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 import yaml
-from ghrah_subject.__main__ import SCHEMES, TEMPLATE_PAYLOADS
+from ghrah_subject.__main__ import LARGE_PAYLOADS, SCHEMES, TEMPLATE_PAYLOADS
 from ghrah_subject.bootstrap.provider_host import template_context
 from ghrah_subject.bootstrap.validation import (
     browser_templates,
@@ -33,7 +33,7 @@ REF = {"template_id": "a" * 32}
 
 def test_index_is_exhaustive_unique_and_read_only():
     index = index_routes(ROUTES)
-    assert set(index) == set(Action) and len(index) == 9
+    assert set(index) == set(Action) and len(index) == 10
     with pytest.raises(TypeError):
         index["template_get"] = ROUTES[0]
     first, other = ROUTES[:2]
@@ -56,15 +56,17 @@ def test_packaged_contract_covers_old_and_new_handlers_without_overlap(tmp_path)
     with open_database(tmp_path / "subject.db") as db:
         project = ProjectProtocol(db, data_dir=tmp_path)
         try:
+            with pytest.raises(SubjectError, match="许可"):
+                project.open("/browser", ["project_agent_create"])
             legacy = legacy_actions(project.actions, agent_enabled=False)
         finally:
             project.appearance.close()
             project.attachments.close()
     actions = index_routes(ROUTES).keys()
-    assert len(legacy) == 89
+    assert len(legacy) == 88
 
     def check(old=legacy, payloads=TEMPLATE_PAYLOADS):
-        validate_contract(contract, SCHEMES, actions, old, payloads)
+        validate_contract(contract, SCHEMES, actions, old, payloads, LARGE_PAYLOADS)
 
     check()
     ordered = contract["schemes"]["agent-templates"]["actions"]
@@ -75,10 +77,17 @@ def test_packaged_contract_covers_old_and_new_handlers_without_overlap(tmp_path)
     with pytest.raises(ValueError, match="template_list"):
         check([*legacy, "template_list"])
     with pytest.raises(ValueError, match="project_agent_create"):
-        check(set(legacy) - {"project_agent_create"})
+        check([*legacy, "project_agent_create"])
+    with pytest.raises(ValueError, match="project_agent_create"):
+        validate_contract(contract, SCHEMES, actions, legacy, TEMPLATE_PAYLOADS, {})
     for action in TEMPLATE_PAYLOADS:
         with pytest.raises(ValueError, match=action):
             check(payloads={**TEMPLATE_PAYLOADS, action: []})
+    creation = contract["routes"]["project-agent-create"]
+    creation["path"] = "/wrong"
+    with pytest.raises(ValueError, match="project_agent_create"):
+        check()
+    creation["path"] = "/api/subject/project/project-agent-create"
     contract["routes"]["template-get"]["path"] = "/wrong"
     with pytest.raises(ValueError, match="template_get"):
         check()
@@ -106,6 +115,9 @@ def test_managed_publication_checks_resource_grants_and_feature_switch():
 def test_protocol_exposes_flat_public_shapes_from_same_routes():
     handlers = runpy.run_path(str(PACKAGE / "tools/template_handlers.py"))["handlers"]()
     for name, route in index_routes(ROUTES).items():
+        if route.action == Action.PROJECT_AGENT_CREATE:
+            assert name not in handlers
+            continue
         spec = handlers[name]
         assert spec["handler"] is route.handler
         command = issubclass(route.output, TemplateWrite)
@@ -182,3 +194,47 @@ async def test_invalid_input_never_reaches_business_service(action, body):
         await dispatcher.invoke(CTX, action, body)
     assert exc.value.code == "INVALID_ARGUMENT"
     assert queries.mock_calls == catalog.mock_calls == []
+
+
+def test_creation_publication_requires_control_even_with_valid_grant():
+    route = load_contract()["routes"]["project-agent-create"]
+    descriptor = {"target": "/scheme/project/default/browser", "routes": [route]}
+    config = {"observer_publication": {"descriptor": descriptor}}
+    with pytest.raises(ValueError, match="project_agent_create"):
+        browser_templates(config, [route["action"]])
+    config["agent_control"] = {"path": "unused", "token": "unused"}
+    assert browser_templates(config, [route["action"]]) == ()
+    with pytest.raises(ValueError, match="project_agent_create"):
+        browser_templates(config, [])
+    descriptor["routes"].append(route)
+    with pytest.raises(ValueError, match="project_agent_create"):
+        browser_templates(config, [route["action"]])
+
+
+def test_project_creation_export_matches_route_and_public_relation(monkeypatch):
+    monkeypatch.syspath_prepend(str(PACKAGE / "tools"))
+    spec = runpy.run_path(str(PACKAGE / "tools/project_handlers.py"))["handlers"]()[
+        "project_agent_create"
+    ]
+    route = index_routes(ROUTES)[Action.PROJECT_AGENT_CREATE]
+    assert spec["handler"] is route.handler
+    path = PACKAGE / "protocol/subject/project/project_agent_create.yaml"
+    public = yaml.safe_load(path.read_text())
+    for key in ("input", "output"):
+        assert spec[key] == public[key]
+        Draft202012Validator.check_schema(spec[key])
+        assert (
+            not {"principal", "ctx", "changed", "core_request_id", "payload"}
+            & spec[key]["properties"].keys()
+        )
+    Draft202012Validator(spec["input"]).validate(spec["example"])
+    response = {
+        **spec["example"],
+        "description": "",
+        "agent_id": "c" * 32,
+        "revision": 0,
+        "archived": False,
+    }
+    del response["request_id"]
+    for extra in ({}, {"deletion_state": "deleting"}, {"deletion_state": "deleted"}):
+        Draft202012Validator(spec["output"]).validate({**response, **extra})

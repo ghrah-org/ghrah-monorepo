@@ -9,6 +9,7 @@ import type { AgentBranchSections } from "./agent-branches.ts";
 import { AgentUsage } from "./agent-usage.ts";
 import { AgentWorkspace } from "./agent-workspace.ts";
 import { ModelOptionFields, readModelOptions } from "./agent-model-options.ts";
+import { createdAgent } from "./api.ts";
 import type { AgentFilters, AgentRuntimeSummary, AgentWorkspaceStatus, ManagementApi, ProjectAgent } from "./api.ts";
 import { fieldValue, more, notice, submit, useCommands, usePage } from "./controls.ts";
 import { TurnControls, turnControlErrors } from "./room/turn-controls.ts";
@@ -212,6 +213,7 @@ export const AgentPanel = defineComponent({
 
     const command = useCommands(props.api, async () => {
       await Promise.all([list.read(), readDetail()]);
+      return !list.error.value && !error.value;
     });
 
     function refreshVisible() {
@@ -230,13 +232,13 @@ export const AgentPanel = defineComponent({
       catalog?.abort();
     });
 
-    function select(agent_id: string) {
+    function select(agent_id: string, load = true) {
       selected.value = agent_id;
       detail.value = null;
       live.value = null;
       error.value = "";
       creating.value = false;
-      void readDetail();
+      if (load) void readDetail();
       readEndpoints();
       void nextTick(() => {
         if (selected.value === agent_id) document.getElementById(detailId)?.focus();
@@ -447,8 +449,19 @@ export const AgentPanel = defineComponent({
       notice(command.error.value),
       creating.value && h(AgentCreation, {
         host: props.host, busy: command.busy.value,
-        create: (input) => command.run("project-agent-create", { project_id: props.projectId, ...input },
-          (result) => select((result as ProjectAgent).agent_id), true),
+        create: (input) => {
+          const request = { ...input, project_id: props.projectId };
+          return command.run("project-agent-create", request, (result) => {
+            const item = createdAgent(result, request);
+            if (item.project_id !== props.projectId) return;
+            if (item.deletion_state) {
+              creating.value = false;
+              command.error.value = "原请求对应的 Agent 已进入删除流程。";
+              return;
+            }
+            select(item.agent_id, false);
+          }, true);
+        },
         cancel: () => { creating.value = false; },
       }),
       h("div", { class: ["project-agent-layout", { "is-detail-open": selected.value !== null }] }, [

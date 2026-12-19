@@ -1,0 +1,50 @@
+"""项目创建意图与受信创建回执，均不直接暴露给调用者。"""
+
+from dataclasses import dataclass
+from typing import Literal
+
+from .agent_assembly import AbilityRef, CorePayload
+from .common import SubjectError
+from .project_agents import ProjectAgent
+
+type Effect = Literal["NO_EFFECT", "UNKNOWN", "EFFECT_OCCURRED"]
+
+
+class CreationError(SubjectError):
+    """携带本次调用已经观察到的效果。"""
+
+    def __init__(self, code: str, message: str, effect: Effect) -> None:
+        super().__init__(code, message)
+        self.effect = effect
+
+
+@dataclass(frozen=True, slots=True)
+class CreationInput:
+    project_id: str
+    template_id: str
+    template_revision: int
+    name: str
+    description: str
+    abilities: tuple[AbilityRef, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Intent:
+    principal: str
+    request_id: str
+    identity: CreationInput
+    payload: CorePayload
+
+
+@dataclass(frozen=True, slots=True)
+class Accepted:
+    intent: Intent
+    created: bool
+    relation: ProjectAgent | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CoreReceipt:
+    request_id: str
+    agent_id: str
+    effect: Effect

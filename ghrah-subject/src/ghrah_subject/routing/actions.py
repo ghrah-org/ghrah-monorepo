@@ -5,6 +5,7 @@ from enum import StrEnum, unique
 
 @unique
 class Action(StrEnum):
+    PROJECT_AGENT_CREATE = "project_agent_create"
     LIST = "template_list"
     GET = "template_get"
     REVISIONS = "template_revisions"

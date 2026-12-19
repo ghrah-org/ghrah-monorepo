@@ -1,4 +1,4 @@
-"""通过 Core 和 Init 实现 Project Agent 创建、详情及启停。"""
+"""通过 Core 和 Init 实现 Project Agent 详情及启停。"""
 
 import asyncio
 import json
@@ -22,9 +22,8 @@ from .agent_deletion import DELETE, AgentDeletions
 from .agent_manager import AgentManager
 from .agent_manager_contract import BRANCH_CREATE, MANAGER_ACTIONS
 from .agent_store import AgentStore
-from .entity.project_agents import ProjectAgentCreateDTO
 from .rooms import Rooms
-from .storage import SubjectError, Write
+from .storage import SubjectError
 from .validation import PAGE_SIZE, page, page_args, resource_id
 from .workspace_runs import WorkspaceRuns
 from .workspaces import Workspaces
@@ -128,19 +127,15 @@ class ProjectAgents:
 
     def handlers(self) -> dict:
         """返回 Project Scheme 的固定动作表。"""
-        methods = (
-            self.list,
-            self.create,
-            self.get,
-            self._store.update,
-            self._store.archive,
-            self.configure,
-            self.start,
-            self.stop,
-            self.usage,
-        )
         return {
-            **dict(zip((*COLLECTION, *MEMBER, USAGE), methods, strict=True)),
+            "project_agent_list": self.list,
+            "project_agent_get": self.get,
+            "project_agent_update": self._store.update,
+            "project_agent_archive": self._store.archive,
+            "project_agent_configure": self.configure,
+            "project_agent_start": self.start,
+            "project_agent_stop": self.stop,
+            USAGE: self.usage,
             **self._manager.handlers(),
         }
 
@@ -240,30 +235,6 @@ class ProjectAgents:
         if branch_id is not None and selected != branch_id:
             raise ProviderFault("CORE_UNAVAILABLE", "Core 返回了不同的分支")
         return selected
-
-    async def create(self, dto: ProjectAgentCreateDTO) -> Write:
-        """接收创建数据实体，从指定模板修订创建或对账同一个 Agent。"""
-        payload, existing = self._store.prepare(
-            dto.principal,
-            dto.request_id,
-            dto.project_id,
-            dto.template_id,
-            dto.template_revision,
-            dto.name,
-            dto.description,
-            dto.abilities,
-        )
-        if existing:
-            return Write(self._store.get(project_id=dto.project_id, agent_id=existing), False)
-        try:
-            receipt = await self._core("agent_create", payload)
-        except ProviderFault as exc:
-            raise ProviderFault("CREATION_PENDING", "创建结果待确认，请用同一请求重试") from exc
-        if receipt.get("request_id") != payload["request_id"] or not isinstance(
-            receipt.get("agent_id"), str
-        ):
-            raise ProviderFault("CREATION_PENDING", "创建回执待核对，请用同一请求重试")
-        return self._store.finish(payload["request_id"], receipt["agent_id"])
 
     async def list(
         self,
