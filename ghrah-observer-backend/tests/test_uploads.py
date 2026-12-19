@@ -11,6 +11,7 @@ import pytest
 from aiohttp import FormData
 from aiohttp.test_utils import TestClient, TestServer
 from ghrah_kernel.kernel_client import CallResult
+from ghrah_kernel.provider import ProviderFault
 from ghrah_observer_backend.registration import parse_route
 from ghrah_observer_backend.registry import Publication, Registry
 from ghrah_observer_backend.server import application
@@ -28,6 +29,16 @@ ROUTES = [
 ]
 TOKEN = "a" * 32
 EFFECT = "PROVIDER_REPORTED_EFFECT"
+
+
+def test_uploads_have_only_stage_budgets():
+    assert len(ROUTES) == 3
+    for route in ROUTES:
+        assert parse_route(route).upload
+        for explicit in (1500, 7000):
+            with pytest.raises(ProviderFault) as exc:
+                parse_route(route | {"timeout_ms": explicit})
+            assert exc.value.code == "INVALID_ARGUMENT"
 
 
 @pytest.fixture(params=ROUTES, ids=lambda desc: desc["action"])

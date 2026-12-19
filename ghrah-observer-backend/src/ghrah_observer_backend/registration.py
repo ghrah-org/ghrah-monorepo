@@ -116,6 +116,7 @@ def parse_route(item: dict) -> Route:
         names = [item["action"], *(fields[key] for key in ("append", "finish", "abort"))]
         if (
             item["method"] != "POST"
+            or "timeout_ms" in item
             or not all(isinstance(name, str) and name for name in names)
             or len(set(names)) != 4
             or type(fields.get("requires_upload_token", False)) is not bool
