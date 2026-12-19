@@ -503,3 +503,19 @@ raise SystemExit(main())
         assert "test supervision failure" in failed["error"] and failed["kernel_exit_code"] == 0
         assert not control.exists()
         _assert_reaped([ready["kernel_pid"], *(s["pid"] for s in ready["services"].values())])
+
+
+async def test_startup_rechecks_agent_database_before_launch(tmp_path, capsys):
+    from ghrah_service_manager.agent_intents import FILE, preflight_agent_intents
+    from ghrah_service_manager.manifest import Distribution, ProjectAgentPolicy
+    from ghrah_service_manager.runtime import run_system
+
+    plan = Distribution(
+        "test", (), {}, {"launches": []}, ProjectAgentPolicy("app", "template", tmp_path)
+    )
+    preflight_agent_intents(tmp_path)
+    (tmp_path / FILE).write_bytes(b"invalid after check")
+    assert await run_system(plan, asyncio.Event()) == 1
+    event = json.loads(capsys.readouterr().out)
+    assert event["event"] == "failed" and event["phase"] == "startup"
+    assert event["kernel_pid"] is None and "运行意图库" in event["error"]

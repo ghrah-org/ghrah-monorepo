@@ -4,7 +4,6 @@ import asyncio
 import hmac
 import json
 import os
-import re
 import secrets
 import sqlite3
 from collections.abc import AsyncIterator
@@ -12,12 +11,9 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 
+from .agent_intents import resource_id as _resource_id
 from .manifest import Distribution
 from .services import ServiceManager
-
-
-def _resource_id(value: object) -> bool:
-    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value) is not None
 
 
 def configure(distribution: Distribution, path: Path | str) -> tuple[Distribution, str]:
