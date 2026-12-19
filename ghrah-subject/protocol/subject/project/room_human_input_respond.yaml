@@ -1,0 +1,122 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: room_human_input_respond
+kind: command
+description: 答复原室的等待请求。
+semantics: 向原 Room 成员的指定等待提交答复或操作批准。
+input:
+  $defs:
+    ApprovalAnswer:
+      properties:
+        approve: {title: Approve, type: boolean}
+      required: [approve]
+      title: ApprovalAnswer
+      type: object
+      additionalProperties: false
+    ApprovalWithReason:
+      properties:
+        approve: {title: Approve, type: boolean}
+        reason: {title: Reason, type: string}
+      required: [approve, reason]
+      title: ApprovalWithReason
+      type: object
+      additionalProperties: false
+    ChoiceAnswer:
+      properties:
+        id: {title: Id, type: string}
+        selected:
+          items: {type: string}
+          title: Selected
+          type: array
+      required: [id, selected]
+      title: ChoiceAnswer
+      type: object
+      additionalProperties: false
+    ChoiceWithOther:
+      properties:
+        id: {title: Id, type: string}
+        selected:
+          items: {type: string}
+          title: Selected
+          type: array
+        other: {title: Other, type: string}
+      required: [id, selected, other]
+      title: ChoiceWithOther
+      type: object
+      additionalProperties: false
+    TextAnswer:
+      properties:
+        id: {title: Id, type: string}
+        text: {title: Text, type: string}
+      required: [id, text]
+      title: TextAnswer
+      type: object
+      additionalProperties: false
+  properties:
+    project_id: {title: Project Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    room_id: {title: Room Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    agent_id: {title: Agent Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    request_id: {title: Request Id, type: string, pattern: '^[A-Za-z0-9_.-]{1,128}$', maxLength: 128}
+    answers:
+      anyOf:
+      - items:
+          anyOf:
+          - {$ref: '#/$defs/TextAnswer'}
+          - {$ref: '#/$defs/ChoiceWithOther'}
+          - {$ref: '#/$defs/ChoiceAnswer'}
+        type: array
+      - {$ref: '#/$defs/ApprovalWithReason'}
+      - {$ref: '#/$defs/ApprovalAnswer'}
+      - {type: 'null'}
+      title: Answers
+    kind:
+      default: ask
+      enum: [ask, workspace_write, workspace_shell, operation_request]
+      title: Kind
+      type: string
+  required: [project_id, room_id, agent_id, request_id, answers]
+  title: RoomHumanInputRespondInputDTO
+  type: object
+  additionalProperties: false
+  if:
+    properties:
+      kind: {const: ask}
+  then:
+    properties:
+      answers:
+        type: [array, 'null']
+  else:
+    properties:
+      answers: {type: object}
+constraints: [ask 接受答案列表或以 null 取消。操作批准提交 approve 和可选原因。, 浏览器须传项目和室标识。单室句柄可省略路径已提供的标识。]
+http:
+- {feature: abilities, route: room-human-input-respond, resource: /browser, method: POST, path: /api/project-room/respond,
+  action: room_human_input_respond}
+example:
+  project_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  room_id: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  agent_id: cccccccccccccccccccccccccccccccc
+  request_id: ask-1
+  answers:
+  - {id: q, text: 继续}
+output:
+  properties:
+    request_id: {title: Request Id, type: string, pattern: '^[A-Za-z0-9_.-]{1,128}$', maxLength: 128}
+    status:
+      enum: [responded, cancelled, expired, orphaned]
+      title: Status
+      type: string
+  required: [request_id, status]
+  title: AnswerReceipt
+  type: object
+  additionalProperties: false
+  examples:
+  - {request_id: ask-1, status: responded}
+  - {request_id: ask-1, status: cancelled}
+  - {request_id: ask-1, status: expired}
+  - {request_id: ask-1, status: orphaned}
+errors: {INVALID_ARGUMENT: 请求参数无效。, NOT_FOUND: 目标不存在。, ROOM_READ_ONLY: 当前室或成员不可写。, CORE_UNAVAILABLE: 无法核对
+    Core 结果，请保留原参数。, IDEMPOTENCY_CONFLICT: 原等待已按其他答案结算。, ACCESS_DENIED: 未开放答复或成员无权答复。}
+retry: 先核对原等待状态，重试须保持原等待号、种类和答案。

@@ -1,0 +1,195 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: room_chat_send
+kind: command
+description: 向原室的一个成员投递文本或内容块。
+semantics: 向 Room 的一个成员发送消息，按原请求号和投递地址重放。
+input:
+  $defs:
+    AttachmentBlock:
+      properties:
+        type:
+          enum: [image, file]
+          title: Type
+          type: string
+        attachment_id: {title: Attachment Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+      required: [type, attachment_id]
+      title: AttachmentBlock
+      type: object
+      additionalProperties: false
+    Purpose:
+      enum: [task, supplement, targeted]
+      type: string
+    TextBlock:
+      properties:
+        type: {const: text, title: Type, type: string}
+        text: {title: Text, type: string, pattern: \S}
+      required: [type, text]
+      title: TextBlock
+      type: object
+      additionalProperties: false
+  properties:
+    project_id: {title: Project Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    room_id: {title: Room Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    agent_id: {title: Agent Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    client_request_id: {title: Client Request Id, type: string, pattern: '^[A-Za-z0-9_-]{1,128}$', maxLength: 128}
+    branch_id:
+      anyOf:
+      - {type: string}
+      - {type: 'null'}
+      default: null
+      title: Branch Id
+      pattern: ^[0-9a-f]{32}$
+      maxLength: 32
+    text: {default: '', title: Text, type: string}
+    blocks:
+      anyOf:
+      - items:
+          anyOf:
+          - {$ref: '#/$defs/TextBlock'}
+          - {$ref: '#/$defs/AttachmentBlock'}
+        type: array
+      - {type: 'null'}
+      default: null
+      title: Blocks
+    purpose: {$ref: '#/$defs/Purpose', default: task}
+    target_turn_id:
+      anyOf:
+      - {type: string}
+      - {type: 'null'}
+      default: null
+      title: Target Turn Id
+      pattern: ^[A-Za-z0-9_.-]{1,128}$
+      maxLength: 128
+  required: [project_id, room_id, agent_id, client_request_id]
+  title: RoomChatSendInputDTO
+  type: object
+  additionalProperties: false
+  allOf:
+  - if:
+      required: [blocks]
+      properties:
+        blocks: {type: array}
+    then:
+      properties:
+        text: {const: ''}
+        blocks: {minItems: 1, maxItems: 8}
+    else:
+      required: [text]
+      properties:
+        text: {pattern: \S}
+  - if:
+      required: [purpose]
+      properties:
+        purpose: {const: targeted}
+    then:
+      required: [target_turn_id]
+      properties:
+        target_turn_id: {type: string}
+    else:
+      properties:
+        target_turn_id: {type: 'null'}
+constraints: [文本与一至八个内容块二选一。仅 targeted 用途需要指定轮次。, 原请求不得改变项目、室、成员、显式分支选择或消息内容。, 浏览器须传项目和室标识。单室句柄可省略路径已提供的标识。]
+http:
+- {feature: abilities, route: room-chat-send, resource: /browser, method: POST, path: /api/project-room/messages,
+  action: room_chat_send, request_body_bytes: 393216}
+example: {project_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, room_id: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, agent_id: cccccccccccccccccccccccccccccccc,
+  client_request_id: message-1, text: 请概括本次讨论。}
+output:
+  $defs:
+    BranchHead:
+      properties:
+        branch_id: {title: Branch Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        head_node_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Head Node Id
+      required: [branch_id, head_node_id]
+      title: BranchHead
+      type: object
+      additionalProperties: false
+    Delivery:
+      properties:
+        sequence: {title: Sequence, type: string, pattern: '^[0-9]{1,19}$'}
+        purpose: {$ref: '#/$defs/Purpose'}
+        target_turn_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Target Turn Id
+          pattern: ^[A-Za-z0-9_.-]{1,128}$
+          maxLength: 128
+        iteration:
+          anyOf:
+          - {type: integer}
+          - {type: 'null'}
+          title: Iteration
+        position:
+          anyOf:
+          - {type: integer}
+          - {type: 'null'}
+          title: Position
+        error:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Error
+        delivery_id: {title: Delivery Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        agent_id: {title: Agent Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        branch_id: {title: Branch Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        turn_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Turn Id
+          pattern: ^[0-9a-f]{32}$
+          maxLength: 32
+        state: {title: State, type: string}
+      required: [sequence, purpose, target_turn_id, iteration, position, error, delivery_id, agent_id,
+        branch_id, turn_id, state]
+      title: Delivery
+      type: object
+      additionalProperties: false
+    Purpose:
+      enum: [task, supplement, targeted]
+      type: string
+  properties:
+    created: {title: Created, type: boolean}
+    message_id: {title: Message Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    client_request_id: {title: Client Request Id, type: string, pattern: '^[A-Za-z0-9_-]{1,128}$', maxLength: 128}
+    deliveries:
+      maxItems: 1
+      minItems: 1
+      prefixItems:
+      - {$ref: '#/$defs/Delivery'}
+      title: Deliveries
+      type: array
+    branch_head: {$ref: '#/$defs/BranchHead'}
+  required: [created, message_id, client_request_id, deliveries, branch_head]
+  title: SendReceipt
+  type: object
+  additionalProperties: false
+  examples:
+  - created: true
+    message_id: ffffffffffffffffffffffffffffffff
+    client_request_id: message-1
+    deliveries:
+    - {delivery_id: dddddddddddddddddddddddddddddddd, agent_id: cccccccccccccccccccccccccccccccc, branch_id: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee,
+      turn_id: null, sequence: '1', purpose: task, target_turn_id: null, iteration: null, position: null,
+      error: null, state: pending}
+    branch_head: {branch_id: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee, head_node_id: null}
+  - created: false
+    message_id: ffffffffffffffffffffffffffffffff
+    client_request_id: message-1
+    deliveries:
+    - {delivery_id: dddddddddddddddddddddddddddddddd, agent_id: cccccccccccccccccccccccccccccccc, branch_id: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee,
+      turn_id: null, sequence: '1', purpose: task, target_turn_id: null, iteration: null, position: null,
+      error: null, state: pending}
+    branch_head: {branch_id: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee, head_node_id: null}
+errors: {INVALID_ARGUMENT: 请求参数无效。, NOT_FOUND: 目标不存在。, ROOM_READ_ONLY: 当前室或成员不可写。, CORE_UNAVAILABLE: 无法核对
+    Core 结果，请保留原参数。, TURN_NOT_FOUND: 指定补充的轮次不存在。, TOO_LARGE: 消息超过传输上限。, IDEMPOTENCY_CONFLICT: 请求号已用于其他目标或内容。,
+  ACCESS_DENIED: 目标不是室成员。, STORAGE_UNAVAILABLE: 预留或回执未能保存。}
+retry: 结果不明或保存失败时，用原号和完全相同的参数核对。已确认投递只查证。

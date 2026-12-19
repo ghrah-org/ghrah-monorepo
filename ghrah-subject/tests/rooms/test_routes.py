@@ -192,6 +192,9 @@ def test_project_export_includes_only_migrated_room_dtos(monkeypatch):
     project = runpy.run_path(str(TOOLS / "project_handlers.py"))["handlers"]
     reads = {"room_list", "room_get", "room_member_list", "room_attachment_read", "room_chat_read"}
     names = reads | {
+        "room_chat_send",
+        "room_human_input_respond",
+        "room_chat_archive_history",
         "room_create",
         "room_update",
         "room_archive",
@@ -203,7 +206,7 @@ def test_project_export_includes_only_migrated_room_dtos(monkeypatch):
     }
     assert room_handlers.handlers().keys() == names
     exported = project()
-    assert len(exported) == 33
+    assert len(exported) == 36
     assert len(template_handlers.handlers()) == 9
     assert not names.intersection(template_handlers.handlers())
     index = dispatch.index_routes(routes.ROUTES)
@@ -350,7 +353,7 @@ def test_partial_migration_still_checks_legacy_coverage(tmp_path):
                 *protocol.room_attachments.ACTIONS,
             }
     legacy = validation.legacy_actions(old, agent_enabled=False)
-    assert len(legacy) == 71
+    assert len(legacy) == 68
     assert not set(Action).intersection(legacy)
 
     def check(old):

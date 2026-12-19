@@ -13,10 +13,12 @@ from ghrah_subject.entity.room_attachments import (
     RESERVATION_SECONDS,
 )
 from ghrah_subject.entity.room_directory import PREVIEW_SIZE
+from ghrah_subject.entity.room_dispatch import ChatResult
 from ghrah_subject.routing.actions import Action
 from ghrah_subject.routing.dispatch import index_routes
 from ghrah_subject.routing.routes import ROUTES
 from pydantic import TypeAdapter
+from room_chat_handlers import chat_handler
 
 _ID = {"pattern": "^[0-9a-f]{32}$", "maxLength": 32}
 _SEMANTICS = {
@@ -176,6 +178,9 @@ def handlers() -> dict[str, dict]:
     result = {}
     for name, route in index_routes(ROUTES).items():
         if name not in ROOM_ACTIONS:
+            continue
+        if issubclass(route.output, ChatResult):
+            result[name] = chat_handler(route)
             continue
         command = issubclass(route.output, CommandResult)
         output = get_type_hints(route.output)["value"] if command else route.output

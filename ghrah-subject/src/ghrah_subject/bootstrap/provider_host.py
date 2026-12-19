@@ -5,6 +5,7 @@ from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from ..entity.common import CallContext, CommandResult, QueryResult, SubjectError
 from ..entity.creation import CreationError
+from ..entity.room_dispatch import ChatError, ChatResult
 from ..entity.room_members import BranchError
 from ..results import Write
 from ..routing.dispatch import Dispatcher
@@ -53,12 +54,14 @@ async def invoke_template(
 
 async def invoke_project(
     dispatcher: Dispatcher, ctx: CallContext, action: str, arguments: dict
-) -> dict | Write:
+) -> dict | Write | ProviderResult:
     """各域共用分派出口，显式拆开命令结果和效果，保留受理后异常的证据。"""
     try:
         result = await dispatcher.invoke(ctx, action, arguments)
-    except (CreationError, BranchError) as exc:
+    except (CreationError, BranchError, ChatError) as exc:
         raise ProviderFault(exc.code, str(exc), effect=exc.effect) from exc
+    if isinstance(result, ChatResult):
+        return ProviderResult(encode(result.value), result.effect)
     if isinstance(result, CommandResult):
         return Write(encode(result.value), result.changed)
     return encode(result.value if isinstance(result, QueryResult) else result)

@@ -42,7 +42,7 @@ from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import COLLECTION, MEMBER, USAGE, AgentControl, ProjectAgents
 from .projects import Projects
 from .room_chat import ACTIONS as CHAT_ACTIONS
-from .room_chat import ARCHIVE, RESPOND, SEND, SET_DEFAULT, RoomChat
+from .room_chat import ARCHIVE, RESPOND, SEND, SET_DEFAULT
 from .rooms import Rooms
 from .routing.actions import Action
 from .routing.dispatch import Dispatcher
@@ -248,14 +248,6 @@ class ProjectProtocol:
             groups.append(("ProjectAgents", agents.handlers().items()))
             self.agent_deletions = agents.deletions(db, self.workspaces)
             groups.append(("AgentDeletions", [(DELETE, self.agent_deletions.delete)]))
-            chat = RoomChat(
-                caller,
-                self._projects.queries,
-                self._rooms,
-                queries.members,
-                queries.attachments,
-                human_input_enabled=human_input_enabled,
-            )
             messages = agent_messages.AgentMessages(
                 caller,
                 self.agent_access,
@@ -264,11 +256,8 @@ class ProjectProtocol:
             )
             groups.append(
                 (
-                    "RoomChat/AgentMessages",
+                    "AgentMessages",
                     (
-                        (SEND, chat.send),
-                        (ARCHIVE, chat.archive),
-                        (RESPOND, chat.respond),
                         (agent_messages.SEND, messages.send),
                         (agent_messages.GET, messages.get),
                         (agent_messages.MANAGED_SEND, messages.send_managed),
@@ -359,7 +348,7 @@ class ProjectProtocol:
             (context.principal,)
             if action in REQUEST_ACTIONS
             else (context,)
-            if action in (*CHAT_ACTIONS, *agent_messages.ACTIONS)
+            if action in agent_messages.ACTIONS
             else ()
         )
         try:

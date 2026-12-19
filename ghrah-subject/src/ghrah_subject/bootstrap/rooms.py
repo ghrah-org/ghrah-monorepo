@@ -8,21 +8,24 @@ from uuid import uuid4
 from ghrah_kernel.kernel_client import KernelClient
 
 from ..adapters.kernel.agent_management import KernelAgentManagement
+from ..adapters.kernel.room_dispatch import KernelRoomMessages
 from ..adapters.kernel.room_history import KernelTranscriptReader
 from ..adapters.persistence.attachments import SQLiteAttachmentWriter
 from ..adapters.persistence.member_writer import SQLiteMemberWriter
-from ..adapters.persistence.room_history import SQLiteConfirmationWriter
+from ..adapters.persistence.room_dispatch import SQLiteDispatchWriter
 from ..adapters.persistence.room_writer import SQLiteRoomWriter
 from ..adapters.temporary_uploads import TemporaryUpload
 from ..routing.dispatch import Dispatcher
 from ..routing.facades.project_agents import ProjectAgentFacade
 from ..routing.facades.room_attachments import RoomAttachmentFacade
+from ..routing.facades.room_chat import RoomChatFacade
 from ..routing.facades.room_directory import RoomDirectoryFacade
 from ..routing.facades.room_history import RoomHistoryFacade
 from ..routing.facades.room_members import RoomMemberFacade
 from ..routing.facades.templates import TemplateFacade
 from ..service.room_attachments.commands import RoomAttachmentCommands
 from ..service.room_directory.commands import RoomDirectoryCommands
+from ..service.room_dispatch.chat import RoomChatCommands
 from ..service.room_dispatch.commands import RoomDispatchCommands
 from ..service.room_history.queries import RoomHistoryQueries
 from ..service.room_members.commands import RoomMemberCommands
@@ -32,7 +35,7 @@ from .room_queries import RoomQueries, room_queries
 
 def dispatch_commands(db: sqlite3.Connection) -> RoomDispatchCommands:
     """轮次确认沿用受信发送回执的主库事务。"""
-    return RoomDispatchCommands(SQLiteConfirmationWriter(db))
+    return RoomDispatchCommands(SQLiteDispatchWriter(db))
 
 
 def room_commands(db: sqlite3.Connection) -> RoomDirectoryCommands:
@@ -67,6 +70,17 @@ def room_bindings(
     """目录独立可用，成员页沿用项目 Agent 控制条件。"""
     reads = queries or room_queries(db)
     return {
+        RoomChatFacade: RoomChatFacade(
+            RoomChatCommands(
+                dispatch_commands(db),
+                reads.origins.reader,
+                reads.members,
+                KernelRoomMessages(agent_channel[0]),
+                human_input_enabled,
+            )
+        )
+        if agent_channel
+        else None,
         RoomHistoryFacade: RoomHistoryFacade(
             RoomHistoryQueries(
                 reads.origins,

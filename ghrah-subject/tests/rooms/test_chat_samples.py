@@ -125,7 +125,6 @@ async def test_queued_send_retry_supplement_and_history(host, sample, core):
         await host.request(
             "room_chat_send",
             {**body, "client_request_id": "bad", "text": ""},
-            calls=APPEND,
             error="INVALID_ARGUMENT",
         )
         assert host.rows("SELECT client_request_id FROM room_turns") == [("first",)]

@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from ..entity import room_attachments as attachments
+from ..entity import room_dispatch as chat
 from ..entity import template_dto as dto
 from ..entity.common import CallContext
 from ..entity.project_agents import ProjectAgentCreateInputDTO, ProjectAgentCreateOutputDTO
@@ -36,6 +37,7 @@ from ..serialization import strict_decode
 from .actions import Action
 from .facades.project_agents import ProjectAgentFacade
 from .facades.room_attachments import RoomAttachmentFacade
+from .facades.room_chat import RoomChatFacade
 from .facades.room_directory import RoomDirectoryFacade
 from .facades.room_history import RoomHistoryFacade
 from .facades.room_members import RoomMemberFacade
@@ -263,6 +265,30 @@ _ROOM_HISTORY = (
     ),
 )
 
+_ROOM_CHAT = (
+    RouteSpec(
+        Action.ROOM_CHAT_SEND,
+        chat.RoomChatSendInputDTO,
+        chat.RoomChatSendOutputDTO,
+        RoomChatFacade,
+        RoomChatFacade.send,
+    ),
+    RouteSpec(
+        Action.ROOM_HUMAN_INPUT_RESPOND,
+        chat.RoomHumanInputRespondInputDTO,
+        chat.RoomHumanInputRespondOutputDTO,
+        RoomChatFacade,
+        RoomChatFacade.respond,
+    ),
+    RouteSpec(
+        Action.ROOM_CHAT_ARCHIVE_HISTORY,
+        chat.RoomChatArchiveInputDTO,
+        chat.RoomChatArchiveOutputDTO,
+        RoomChatFacade,
+        RoomChatFacade.archive_history,
+    ),
+)
+
 ROUTES = (
     *_TEMPLATES,
     *_PROJECT_AGENTS,
@@ -270,4 +296,5 @@ ROUTES = (
     *_ROOM_MEMBERS,
     *_ROOM_ATTACHMENTS,
     *_ROOM_HISTORY,
+    *_ROOM_CHAT,
 )

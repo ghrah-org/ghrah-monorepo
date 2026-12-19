@@ -1,24 +1,36 @@
 """已确认投递可只读定位，确认写入只信原地址和完整回执。"""
 
-import sqlite3
 from dataclasses import replace
 
 import pytest
 from ghrah_kernel.provider import ProviderFault
 from ghrah_subject.bootstrap.room_queries import room_queries
 from ghrah_subject.bootstrap.rooms import dispatch_commands
-from ghrah_subject.entity.common import SubjectError
-from ghrah_subject.rooms import Rooms
+from ghrah_subject.entity.common import StorageError, SubjectError
+from ghrah_subject.entity.room_dispatch import Address
+from ghrah_subject.service.room_dispatch.commands import RoomDispatchCommands
 from ghrah_subject.storage import open_database
 
 from .conftest import Sample
 from .host import BROWSER, SubjectHarness
 
 
-def _reserve(rooms: Rooms, sample: Sample, request: str) -> None:
-    rooms.prepare_turn(
-        request, sample.room, sample.agent, sample.branch, explicit=False, allow_new=True
+def _reserve(commands: RoomDispatchCommands, sample: Sample, request: str) -> None:
+    with commands.writer.transaction() as tx:
+        tx.reserve(
+            Address(
+                **sample.target, client_request_id=request, branch_id=sample.branch, explicit=False
+            )
+        )
+
+
+def _record(
+    commands: RoomDispatchCommands, sample: Sample, key: str, message: str, delivery: dict
+) -> None:
+    address = Address(
+        **sample.target, client_request_id=key, branch_id=sample.branch, explicit=False
     )
+    commands.record(address, message, delivery["delivery_id"], delivery.get("turn_id"))
 
 
 def _delivery(sample: Sample) -> dict:
@@ -29,10 +41,10 @@ def test_first_turn_lookup_on_read_only_connection(sample: Sample) -> None:
     """首次、重复、重启后定位均零写入，只有预留时不能授权控制。"""
     delivery = _delivery(sample)
     with open_database(sample.path) as db:
-        rooms = Rooms(db)
+        commands = dispatch_commands(db)
         for key in ("reserved", "confirmed"):
-            _reserve(rooms, sample, key)
-        rooms.record_turn("confirmed", "c" * 32, delivery, **sample.scope)
+            _reserve(commands, sample, key)
+        _record(commands, sample, "confirmed", "c" * 32, delivery)
     with open_database(sample.path) as db:
         origins = room_queries(db).origins
         db.execute("PRAGMA query_only=ON")
@@ -65,13 +77,12 @@ def test_first_turn_lookup_on_read_only_connection(sample: Sample) -> None:
 def test_confirm_checks_original_address_and_replays_without_update(sample: Sample) -> None:
     """拒绝错室和过期快照，允许相同轮次的多个独立投递。"""
     with open_database(sample.path) as db:
-        rooms = Rooms(db)
         commands = dispatch_commands(db)
         origins = room_queries(db).origins
         delivery = _delivery(sample)
-        _reserve(rooms, sample, "saved")
-        _reserve(rooms, sample, "reserved")
-        rooms.record_turn("saved", "c" * 32, delivery, **sample.scope)
+        _reserve(commands, sample, "saved")
+        _reserve(commands, sample, "reserved")
+        _record(commands, sample, "saved", "c" * 32, delivery)
         original = origins.reader.origin(delivery["delivery_id"])
         assert original and original.turn_id is None
         before = db.total_changes
@@ -85,14 +96,14 @@ def test_confirm_checks_original_address_and_replays_without_update(sample: Samp
         with pytest.raises(SubjectError):
             commands.confirm(original, "3" * 32)
         with pytest.raises(SubjectError):
-            rooms.record_turn("saved", "c" * 32, {**delivery, "turn_id": "3" * 32}, **sample.scope)
-        rooms.record_turn("saved", "c" * 32, {**delivery, "turn_id": "2" * 32}, **sample.scope)
+            _record(commands, sample, "saved", "c" * 32, {**delivery, "turn_id": "3" * 32})
+        _record(commands, sample, "saved", "c" * 32, {**delivery, "turn_id": "2" * 32})
         assert db.total_changes == before + 1
         assert (
             origins.lookup(sample.project, sample.agent, {**delivery, "turn_id": "3" * 32}) is None
         )
         other = {**delivery, "delivery_id": "a" * 32, "turn_id": "2" * 32}
-        rooms.record_turn("reserved", "b" * 32, other, **sample.scope)
+        _record(commands, sample, "reserved", "b" * 32, other)
         assert origins.lookup(sample.project, sample.agent, other) == sample.room
         assert (
             db.execute("SELECT COUNT(*) FROM room_turns WHERE turn_id=?", ("2" * 32,)).fetchone()[0]
@@ -104,13 +115,13 @@ def test_confirm_checks_original_address_and_replays_without_update(sample: Samp
 def test_receipt_and_confirmation_roll_back_together(sample: Sample) -> None:
     """写入轮次失败时不能单独留下投递回执。"""
     with open_database(sample.path) as db:
-        rooms = Rooms(db)
-        _reserve(rooms, sample, "request")
+        commands = dispatch_commands(db)
+        _reserve(commands, sample, "request")
         db.execute("""CREATE TRIGGER fail_confirm BEFORE UPDATE OF turn_id ON room_turns
                        BEGIN SELECT RAISE(ABORT,'confirmation failed'); END""")
         delivery = {**_delivery(sample), "turn_id": "e" * 32}
-        with pytest.raises(sqlite3.IntegrityError, match="confirmation failed"):
-            rooms.record_turn("request", "c" * 32, delivery, **sample.scope)
+        with pytest.raises(StorageError, match="投递事务"):
+            _record(commands, sample, "request", "c" * 32, delivery)
         assert not db.in_transaction
     with open_database(sample.path) as db:
         assert tuple(

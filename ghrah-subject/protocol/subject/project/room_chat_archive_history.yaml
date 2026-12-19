@@ -1,0 +1,34 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: room_chat_archive_history
+kind: command
+description: 归档原室已完成的早期消息。
+semantics: 推进 Core 中本室的聊天历史归档位置。
+input:
+  properties:
+    project_id: {title: Project Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    room_id: {title: Room Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+  required: [project_id, room_id]
+  title: RoomChatArchiveInputDTO
+  type: object
+  additionalProperties: false
+constraints: [不改变 Room 目录状态和修订。, 浏览器须传项目和室标识。单室句柄可省略路径已提供的标识。]
+http:
+- {feature: abilities, route: room-chat-archive-history, resource: /browser, method: POST, path: /api/project-room/transcript/archive,
+  action: room_chat_archive_history}
+example: {project_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, room_id: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}
+output:
+  properties:
+    changed: {title: Changed, type: boolean}
+  required: [changed]
+  title: ArchiveReceipt
+  type: object
+  additionalProperties: false
+  examples:
+  - {changed: true}
+  - {changed: false}
+errors: {INVALID_ARGUMENT: 请求参数无效。, NOT_FOUND: 目标不存在。, ROOM_READ_ONLY: 当前室或成员不可写。, CORE_UNAVAILABLE: 无法核对
+    Core 结果，请保留原参数。}
+retry: 先回读归档位置，确认仍需归档后再提交。
