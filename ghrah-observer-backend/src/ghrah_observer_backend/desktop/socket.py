@@ -11,7 +11,7 @@ from ..registry import Registry
 from .adapter import Adapters, Bindings
 from .display import Displays
 from .native import NativeFact, NativeSession, Signal
-from .protocol import dispatch, encode
+from .protocol import MissingRequestError, dispatch, encode
 from .state import Desktop
 
 
@@ -29,6 +29,7 @@ async def serve_desktop(
         raise web.HTTPForbidden()
     socket = web.WebSocketResponse(heartbeat=20, max_msg_size=4096)
     await socket.prepare(request)
+    close_code = 1000
     catalog = replace(registry.catalog(), programs=programs)
     native = frozenset(catalog.roots.intersection(adapters))
     desktop = Desktop(catalog, lenders=lenders, native_entries=native)
@@ -79,13 +80,18 @@ async def serve_desktop(
                 try:
                     async for message in socket:
                         if message.type != WSMsgType.TEXT:
+                            close_code = 1008
                             break
-                        await update(message=message.data)
+                        try:
+                            await update(message=message.data)
+                        except MissingRequestError:
+                            close_code = 1008
+                            break
                 finally:
                     watcher.cancel()
                     bindings.close()
         except* ConnectionError:
             pass
         finally:
-            await socket.close()
+            await socket.close(code=close_code)
     return socket

@@ -426,3 +426,27 @@ test("来源服务撤回会移除借入项，重新发布不会接管旧绑定",
     await expect(text).toHaveValue("编辑器独立存活");
   });
 });
+
+test("协议错误中断待确认操作，确认重开不会重放命令", async ({ page }) => {
+  await page.addInitScript(() => {
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) {
+      if (!this.url.endsWith("/observer/desktop/v1")) return send.call(this, data);
+      const count = Number(sessionStorage.getItem("commands")) + 1;
+      sessionStorage.setItem("commands", String(count));
+      send.call(this, count === 1 ? "{}" : data);
+    };
+  });
+  await withDesktop(page, "project", async () => {
+    await dock(page, "Subject").click();
+    const notice = page.locator(".obs-notice");
+    await expect(notice).toContainText("协议");
+    await expect(notice).toContainText("结果未确认");
+    page.once("dialog", dialog => dialog.accept());
+    await notice.getByRole("button", { name: "新建桌面" }).click();
+    await expect(dock(page, "Subject")).toBeEnabled();
+    expect(await page.evaluate(() => sessionStorage.getItem("commands"))).toBe("1");
+    await dock(page, "Subject").click();
+    await expect(page.locator(".subject-project")).toBeVisible();
+  });
+});

@@ -1,7 +1,7 @@
 import { computed, onUnmounted, shallowReadonly, shallowRef } from "vue";
 import { connection } from "../connection.ts";
 import { accepts, type Rejection } from "./protocol.ts";
-import { decodeTopology, type DesktopSnapshot, type Operation } from "./topology.ts";
+import { decodeTopology, encodeCommand, type DesktopSnapshot, type Operation } from "./topology.ts";
 
 type Action = Operation["action"];
 
@@ -26,8 +26,7 @@ export function useSession(confirmRestart: () => boolean) {
     const next = decodeTopology(data);
     const previous = status.value === "connected" ? snapshot.value : undefined;
     if (!next || !accepts(previous, next, pending.value?.request)) {
-      disconnect();
-      report("invalid");
+      stop("invalid");
       return;
     }
     if (next.receipt && pending.value) {
@@ -40,12 +39,14 @@ export function useSession(confirmRestart: () => boolean) {
     report("connected");
   }
 
-  function disconnect() {
+  function disconnect() { stop("disconnected"); }
+
+  function stop(state: "disconnected" | "invalid") {
     socket?.close();
     socket = undefined;
     if (pending.value) notice.value = { action: pending.value.action, error: "INTERRUPTED" };
     pending.value = undefined;
-    report("disconnected");
+    report(state);
   }
 
   function connect() {
@@ -55,15 +56,16 @@ export function useSession(confirmRestart: () => boolean) {
     const next = new WebSocket(url);
     socket = next;
     next.onmessage = event => { if (socket === next) receive(event.data); };
-    next.onclose = () => { if (socket === next) disconnect(); };
+    next.onclose = event => {
+      if (socket === next) stop(event.code === 1008 ? "invalid" : "disconnected");
+    };
   }
 
   function send(operation: Operation) {
     if (!writable.value || socket?.readyState !== WebSocket.OPEN || !snapshot.value) return;
-    const { desktop, catalog, revision } = snapshot.value;
     pending.value = { request: ++sequence, action: operation.action };
     notice.value = undefined;
-    socket.send(JSON.stringify({ request: sequence, desktop, catalog, revision, ...operation }));
+    socket.send(encodeCommand(snapshot.value, sequence, operation));
   }
   connect();
   onUnmounted(disconnect);

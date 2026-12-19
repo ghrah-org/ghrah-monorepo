@@ -24,7 +24,7 @@ function statusMessage(session: Session) {
   const text = notice ? t[notice.action] + " · " + t[notice.error]
     : status === "connecting" ? t.connecting : status === "invalid" ? t.invalid : t.disconnected;
   return h("div", { class: "obs-notice", role: "status" }, [
-    text,
+    status === "invalid" && notice ? t.protocolError + " · " + text : text,
     status === "connected" && h("button", { onClick: session.dismiss }, t.dismiss),
     status !== "connected" && status !== "connecting" && h("button", { onClick: session.connect }, t.newDesktop),
   ]);

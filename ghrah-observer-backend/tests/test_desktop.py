@@ -143,9 +143,9 @@ async def test_socket_origin_empty_desktop_invalid_commands_and_push(tmp_path):
             initial = await socket.receive_json()
             assert initial["apps"] == initial["directory"]["nodes"] == []
             for invalid in [
-                None,
-                [],
-                {},
+                {"request": 1},
+                {"request": 2, "desktop": []},
+                {"request": 3, "desktop": None},
                 _command(initial, "launch", "@preferences") | {"revision": False},
             ]:
                 await socket.send_json(invalid)
@@ -170,7 +170,7 @@ def test_snapshot_does_not_run_commands_or_mutate_previous_state():
     assert first.topology.windows_of(app.id) == (window,)
     closed = desktop.snapshot()
     assert closed.revision == 2 and not closed.topology.windows_of(app.id)
-    for extra in ({"unknown": True}, {"catalog": -1}, {"request": 2**53}, {"action": []}):
+    for extra in ({"unknown": True}, {"catalog": -1}, {"action": []}):
         cmd = _command(encode(closed), "show", app.id) | extra
         assert dispatch(desktop, json.dumps(cmd)).error == "INVALID_COMMAND"
         assert desktop.snapshot() == closed

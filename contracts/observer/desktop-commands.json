@@ -1,0 +1,13 @@
+[
+  {"action":"launch","target":"11111111111111111111111111111111"},
+  {"action":"launch","target":"@editor"},
+  {"action":"lend","target":"55555555555555555555555555555555","source":{"parent":"44444444444444444444444444444444","slot":"tabs"},"destination":{"parent":"77777777777777777777777777777777","slot":"guest"},"expectedOccupant":null},
+  {"action":"return","target":"55555555555555555555555555555555","binding":"99999999999999999999999999999999"},
+  {"action":"newTab","target":"44444444444444444444444444444444"},
+  {"action":"split","target":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","source":{"parent":"44444444444444444444444444444444","slot":"tabs"}},
+  {"action":"move","target":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","source":{"parent":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","slot":"content"},"destination":{"parent":"44444444444444444444444444444444","slot":"tabs"},"before":null},
+  {"action":"close","target":"44444444444444444444444444444444"},
+  {"action":"show","target":"33333333333333333333333333333333"},
+  {"action":"newWindow","target":"33333333333333333333333333333333"},
+  {"action":"exit","target":"33333333333333333333333333333333"}
+]

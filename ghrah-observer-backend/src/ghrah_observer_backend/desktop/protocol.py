@@ -15,8 +15,12 @@ from .tree import Location
 class Receipt:
     """请求标识只用于关联当前连接上的一次命令。"""
 
-    request: int | None
+    request: int
     error: str | None
+
+
+class MissingRequestError(ValueError):
+    """无法关联本连接上的请求，宿主必须终止协议会话。"""
 
 
 def _counter(value: object) -> TypeGuard[int]:
@@ -86,7 +90,7 @@ def dispatch(desktop: Desktop, message: str) -> Receipt:
     except ValueError, RecursionError:
         data = None
     if not isinstance(data, dict) or not _counter(request := data.pop("request", None)):
-        return Receipt(None, "INVALID_COMMAND")
+        raise MissingRequestError
     try:
         root = data.pop("desktop")
         if not isinstance(root, str):
