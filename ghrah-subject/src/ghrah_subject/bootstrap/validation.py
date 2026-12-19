@@ -43,9 +43,7 @@ def browser_templates(config: dict, allowed: Collection[str]) -> tuple[str, ...]
     return tuple(selected)
 
 
-def legacy_actions(
-    project: Collection[str], commands: Collection[str], agent_enabled: bool
-) -> tuple[str, ...]:
+def legacy_actions(project: Collection[str], agent_enabled: bool) -> tuple[str, ...]:
     """清点旧处理器。未装配 Agent 控制时仍核对条件注册的声明，不据此授权。"""
     disabled = (
         ()
@@ -60,7 +58,6 @@ def legacy_actions(
     return (
         *project,
         *disabled,
-        *commands,
         ABILITY_CHOICES,
         storage_settings.ACTION,
         *HOST_SCHEME["actions"],
@@ -92,12 +89,11 @@ def _same(scope: str, actual: Collection[str], expected: Collection[str]) -> Non
 def validate_contract(
     contract: dict,
     schemes: list[dict],
-    queries: Collection[str],
-    commands: Collection[str],
+    actions: Collection[str],
     legacy: Collection[str],
     payloads: dict,
 ) -> None:
-    """核对发布定义、显式查询和旧实现集合，禁用能力由宿主单独过滤。"""
+    """核对发布定义、显式模板动作和旧实现集合，禁用能力由宿主单独过滤。"""
     declared = contract["schemes"]
     _same("Scheme", [s["name"] for s in schemes], declared.keys())
     for spec in schemes:
@@ -106,17 +102,18 @@ def validate_contract(
         if spec["contract"] != expected["contract"]:
             raise ValueError(f"{name} 契约不一致")
         _same(name, spec["actions"], expected["actions"])
-        _same(name, expected["actions"], spec["actions"])
+        if spec["actions"] != expected["actions"]:
+            raise ValueError(f"{name} 动作顺序不一致 {spec['actions']}")
     templates = declared["agent-templates"]["actions"]
-    _same("模板查询", queries, Action)
-    _same("模板", [*queries, *commands], templates)
+    _same("模板分派", actions, Action)
+    _same("模板", actions, templates)
     _same(
         "Project 模板",
         [a for a in declared["project"]["actions"] if a.startswith("template_")],
         templates,
     )
     all_actions = {a for item in declared.values() for a in item["actions"]}
-    _same("新旧分派", [*queries, *legacy], all_actions)
+    _same("新旧分派", [*actions, *legacy], all_actions)
     if contract["scheme"] != "project" or contract["resource"] != "/browser":
         raise ValueError("模板浏览器绑定不一致")
     for name, path in (

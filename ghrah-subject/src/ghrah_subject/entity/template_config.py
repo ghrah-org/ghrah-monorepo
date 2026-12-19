@@ -1,4 +1,4 @@
-"""模板配置的不可变读模型。"""
+"""模板配置的不可变值对象与写入参数。"""
 
 from dataclasses import dataclass
 from typing import Literal
@@ -25,15 +25,15 @@ def ability_package(namespace: str, name: str) -> str:
 class SummaryMetadata:
     namespace: str
     name: str
-    title: str
-    tags: tuple[str, ...]
-    deprecated: bool
+    title: str = ""
+    tags: tuple[str, ...] = ()
+    deprecated: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class Metadata(SummaryMetadata):
-    description: str
-    icon: str
+    description: str = ""
+    icon: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,59 +45,59 @@ class JsonObject:
 
 @dataclass(frozen=True, slots=True)
 class Model:
-    endpoint_name: str | None
-    model_overrides: JsonObject | None
+    endpoint_name: str | None = None
+    model_overrides: JsonObject | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class Prompt:
-    system_prompt: str
+    system_prompt: str = ""
 
 
 @dataclass(frozen=True, slots=True)
 class Persistence:
-    type: str | None
-    compress: bool | None
-    auto_persist: bool | None
+    type: str | None = None
+    compress: bool | None = None
+    auto_persist: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class Overrides:
-    current_time_at: Literal["user_turn_start"] | None
-    include_turn_number: bool
-    persistence: Persistence | None
+    current_time_at: Literal["user_turn_start"] | None = None
+    include_turn_number: bool = False
+    persistence: Persistence | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class ContextPolicy:
-    max_iterations: int
-    communication_timeout: float
-    window: JsonObject | None
-    overrides: Overrides | None
+    max_iterations: int = -1
+    communication_timeout: float = 300.0
+    window: JsonObject | None = None
+    overrides: Overrides | None = None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Member:
     namespace: str
     name: str
     member: str
-    type: Literal["operation", "skill", "mcp"]
+    type: Literal["operation", "skill", "mcp"] = "operation"
     version: str
-    ability_type: Literal["kernel", "external"]
+    ability_type: Literal["kernel", "external"] = "external"
 
 
 @dataclass(frozen=True, slots=True)
 class PermissionRequest:
-    auto_approve: tuple[str, ...]
-    require_approval_by_default: bool
-    safe_extra_commands: tuple[str, ...]
-    safe_extra_sub_commands: tuple[tuple[str, tuple[str, ...]], ...] | None
+    auto_approve: tuple[str, ...] = ()
+    require_approval_by_default: bool = True
+    safe_extra_commands: tuple[str, ...] = ()
+    safe_extra_sub_commands: tuple[tuple[str, tuple[str, ...]], ...] | None = None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class PathRequest:
     scope: Literal["agent", "package"]
-    package: str | None
+    package: str | None = None
     workspace_role: str
     subpath: str
     access: Literal["read", "write"]
@@ -138,3 +138,41 @@ class MemberSnapshot:
     revision: int
     is_latest: bool
     available_members: tuple[Member, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class CreateConfig:
+    """保持原始创建请求的缺省语义，不能用补齐的快照计算幂等键。"""
+
+    metadata: Metadata
+    model: Model | None = None
+    prompt: Prompt | None = None
+    context_policy: ContextPolicy | None = None
+    available_members: tuple[Member, ...] | None = None
+    permission_request: PermissionRequest | None = None
+    path_request: tuple[PathRequest, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateConfig:
+    """元数据按字段更新，其他配置按组替换。"""
+
+    title: str | None = None
+    description: str | None = None
+    tags: tuple[str, ...] | None = None
+    icon: str | None = None
+    deprecated: bool | None = None
+    model: Model | None = None
+    prompt: Prompt | None = None
+    context_policy: ContextPolicy | None = None
+    available_members: tuple[Member, ...] | None = None
+    permission_request: PermissionRequest | None = None
+    path_request: tuple[PathRequest, ...] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateWrite:
+    """本次是否产生写入与返回的业务详情相互独立。"""
+
+    value: TemplateDetail
+    changed: bool

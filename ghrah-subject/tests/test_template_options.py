@@ -4,8 +4,8 @@ from typing import Any
 
 import pytest
 from ghrah_kernel.kernel_client import CallResult
-from ghrah_subject.bootstrap.composition import compose_queries
-from ghrah_subject.bootstrap.provider_host import read_template
+from ghrah_subject.bootstrap.composition import compose_templates
+from ghrah_subject.bootstrap.provider_host import invoke_template
 from ghrah_subject.entity.common import CallContext, SubjectError
 from ghrah_subject.entity.template_catalog import FORMAT
 
@@ -13,10 +13,10 @@ CONTEXT = CallContext("observer", "agent-templates", None, None)
 
 
 async def read_member_options(caller, target, ctx, arguments):
-    dispatcher = compose_queries(
+    dispatcher = compose_templates(
         None, caller, database=None, agentconf=None, formats=None, abilities=target
     )
-    return await read_template(dispatcher, ctx, "template_member_options", arguments)
+    return await invoke_template(dispatcher, ctx, "template_member_options", arguments)
 
 
 def _entry(package: str, version: str, member: str, kind: str, source: str = "builtin"):

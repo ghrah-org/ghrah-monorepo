@@ -1,10 +1,12 @@
-"""两个模板入口共享授权检查和只读回执封装。"""
+"""两个模板入口共享授权检查和效果回执封装。"""
 
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.provider import ProviderResult
 
 from ..entity.common import CallContext, SubjectError
+from ..entity.template_config import TemplateWrite
 from ..routing.dispatch import Dispatcher
+from ..routing.template_models import encode
 from ..template_protocol import RESOURCE
 
 
@@ -30,8 +32,13 @@ def template_context(
     return CallContext(context.principal, resource, context.invocation_id, context.deadline)
 
 
-async def read_template(
+async def invoke_template(
     dispatcher: Dispatcher, ctx: CallContext, action: str, arguments: dict
 ) -> ProviderResult:
-    """查询的业务内容和内核效果证据分开交付。"""
-    return ProviderResult(await dispatcher.invoke(ctx, action, arguments), "NO_EFFECT")
+    """业务内容和内核效果证据分开交付。"""
+    result = await dispatcher.invoke(ctx, action, arguments)
+    if isinstance(result, TemplateWrite):
+        return ProviderResult(
+            encode(result.value), "EFFECT_OCCURRED" if result.changed else "NO_EFFECT"
+        )
+    return ProviderResult(result, "NO_EFFECT")

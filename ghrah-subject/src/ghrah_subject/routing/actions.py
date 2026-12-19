@@ -9,5 +9,8 @@ class Action(StrEnum):
     GET = "template_get"
     REVISIONS = "template_revisions"
     MEMBERS = "template_members"
+    CREATE = "template_create"
+    UPDATE = "template_update"
+    ARCHIVE = "template_archive"
     ENDPOINTS = "template_endpoints"
     MEMBER_OPTIONS = "template_member_options"

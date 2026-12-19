@@ -6,7 +6,8 @@ from contextlib import asynccontextmanager, closing
 
 import pytest
 from aiohttp import web
-from ghrah_subject.template_models import AgentTemplateConfig
+from ghrah_subject.storage import open_database
+from ghrah_subject.template_store import Templates
 from project_execution_fixture import model_edition
 from test_project_execution import _create_agent, _edition, _wait_delivery, _wait_state
 from test_project_managed_tools import _READ_REF, _function, _reply
@@ -16,7 +17,7 @@ _SEND = "/api/project-room/messages"
 _READ = "/api/project-room/transcript"
 
 
-def test_template_retains_all_distinct_members():
+def test_template_retains_all_distinct_members(tmp_path):
     members = [
         {
             "namespace": "example",
@@ -28,10 +29,16 @@ def test_template_retains_all_distinct_members():
         }
         for i in range(65)
     ]
-    template = AgentTemplateConfig.model_validate(
-        {"metadata": {"namespace": "example", "name": "group"}, "available_members": members}
-    )
-    assert template.model_dump()["available_members"] == members
+    with open_database(tmp_path / "subject.db") as db:
+        template = Templates(db).create(
+            "observer",
+            request_id="all",
+            config={
+                "metadata": {"namespace": "example", "name": "group"},
+                "available_members": members,
+            },
+        )
+        assert template.value["available_members"] == members
 
 
 @asynccontextmanager

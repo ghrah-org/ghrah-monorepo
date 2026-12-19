@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 from ghrah_subject.adapters.persistence.template_reader import SQLiteTemplateReader
-from ghrah_subject.bootstrap.provider_host import read_template
+from ghrah_subject.bootstrap.provider_host import invoke_template
 from ghrah_subject.entity.common import CallContext, SubjectError
 from ghrah_subject.entity.persistence import SummaryPage, TemplateFilter
 from ghrah_subject.entity.template_config import MemberSnapshot, TemplateDetail
@@ -107,7 +107,7 @@ def queries(tmp_path, request):
 
 async def test_queries_preserve_exact_revision_and_public_contract(queries):
     ref, service = queries
-    dispatcher = Dispatcher(TemplateFacade(service, None))
+    dispatcher = Dispatcher(TemplateFacade(service, None, None))
     old = {"template_id": ref, "revision": 1}
     results = {}
     for action, body in (
@@ -116,7 +116,7 @@ async def test_queries_preserve_exact_revision_and_public_contract(queries):
         ("template_get", old),
         ("template_members", old),
     ):
-        first = await read_template(dispatcher, CTX, action, body)
+        first = await invoke_template(dispatcher, CTX, action, body)
         assert first.reported_effect == "NO_EFFECT"
         assert await dispatcher.invoke(CTX, action, body) == first.value
         path = Path(__file__).resolve().parents[2] / "protocol/subject/project" / f"{action}.yaml"

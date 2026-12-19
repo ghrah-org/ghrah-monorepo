@@ -46,4 +46,22 @@ ROUTES = (
         dto.TemplateMemberOptionsOutputDTO,
         TemplateFacade.member_options,
     ),
+    RouteSpec(
+        Action.CREATE,
+        dto.TemplateCreateInputDTO,
+        dto.TemplateCreateOutputDTO,
+        TemplateFacade.create,
+    ),
+    RouteSpec(
+        Action.UPDATE,
+        dto.TemplateUpdateInputDTO,
+        dto.TemplateUpdateOutputDTO,
+        TemplateFacade.update,
+    ),
+    RouteSpec(
+        Action.ARCHIVE,
+        dto.TemplateArchiveInputDTO,
+        dto.TemplateArchiveOutputDTO,
+        TemplateFacade.archive,
+    ),
 )

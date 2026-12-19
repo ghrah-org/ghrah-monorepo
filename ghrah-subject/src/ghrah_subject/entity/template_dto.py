@@ -1,10 +1,16 @@
-"""六个模板查询各自的外部输入与输出。"""
+"""模板动作各自的外部输入与输出。"""
 
 from dataclasses import dataclass
 
 from .persistence import SummaryPage, TemplateCursor, TemplateFilter
 from .template_catalog import EndpointPage, OptionPage
-from .template_config import MemberSnapshot, TemplateDetail
+from .template_config import (
+    CreateConfig,
+    MemberSnapshot,
+    TemplateDetail,
+    TemplateWrite,
+    UpdateConfig,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,3 +74,37 @@ class TemplateMemberOptionsInputDTO:
 @dataclass(frozen=True, slots=True)
 class TemplateMemberOptionsOutputDTO(OptionPage):
     """候选能力包页。"""
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateCreateInputDTO:
+    request_id: str
+    config: CreateConfig
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateCreateOutputDTO(TemplateWrite):
+    """首次创建回执及本次写入证据。"""
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateUpdateInputDTO:
+    template_id: str
+    expected_revision: int
+    config: UpdateConfig
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateUpdateOutputDTO(TemplateWrite):
+    """追加的修订及本次写入证据。"""
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateArchiveInputDTO:
+    template_id: str
+    expected_revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateArchiveOutputDTO(TemplateWrite):
+    """最新修订及本次归档证据。"""

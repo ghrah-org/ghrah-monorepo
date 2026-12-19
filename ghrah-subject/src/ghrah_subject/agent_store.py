@@ -5,10 +5,12 @@ import sqlite3
 from collections.abc import Sequence
 from uuid import uuid4
 
+from .adapters.persistence.template_reader import SQLiteTemplateReader
+from .entity.template_config import ability_package
 from .projects import require_project
+from .routing.template_models import encode
+from .service.templates.queries import TemplateQueries
 from .storage import SubjectError, Write, transaction
-from .template_models import ability_package
-from .template_store import Templates
 from .validation import PAGE_SIZE, page, page_args, request_key, resource_id, revision, text
 
 _NEW_MEMBER_KEYS = {"namespace", "name", "member", "type", "version", "ability_type"}
@@ -83,7 +85,7 @@ class AgentStore:
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
         db.create_function("ghrah_casefold", 1, str.casefold, deterministic=True)
-        self._templates = Templates(db)
+        self._templates = TemplateQueries(SQLiteTemplateReader(db))
 
     def get(self, *, project_id: str, agent_id: str) -> dict:
         """校验项目归属，读取本地记录。"""
@@ -184,7 +186,7 @@ class AgentStore:
             ).fetchone()
             if old is None or old["agent_id"] is None:
                 require_project(self._db, project_id, writable=True)
-            snapshot = self._templates.get(template_id=template_id, revision=template_revision)
+            snapshot = encode(self._templates.get(template_id, template_revision))
             selected = _selected_members(snapshot["available_members"], abilities)
             visible = _selected_members(snapshot["available_members"], None)
             identity = {

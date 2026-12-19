@@ -7,7 +7,7 @@ from sqlite3 import connect
 import pytest
 from agentconf import AgentsConfig
 from ghrah_subject.adapters.persistence import template_reader
-from ghrah_subject.bootstrap.composition import compose_queries
+from ghrah_subject.bootstrap.composition import compose_templates
 from ghrah_subject.entity.common import CallContext
 from ghrah_subject.storage import APPLICATION_ID, SCHEMA_VERSION, SubjectError, open_database
 from ghrah_subject.template_store import Templates
@@ -448,8 +448,8 @@ async def test_template_protocol_queries_members_of_latest_or_specified_revision
         ).value
         template_id = created["template_id"]
         store.update(template_id=template_id, expected_revision=1, config={"available_members": []})
-        conn = compose_queries(
-            store.queries, None, database=None, agentconf=None, formats=None, abilities=None
+        conn = compose_templates(
+            db, None, database=None, agentconf=None, formats=None, abilities=None
         )
         ctx = CallContext("observer", "agent-templates", None, None)
         assert await conn.invoke(
@@ -487,8 +487,8 @@ async def test_agentconf_port_only_returns_llm_endpoint_names(tmp_path):
         )
     with open_database(tmp_path / "project.sqlite3") as db:
         store = Templates(db)
-        conn = compose_queries(
-            store.queries, None, database=path, agentconf=None, formats=None, abilities=None
+        conn = compose_templates(
+            db, None, database=path, agentconf=None, formats=None, abilities=None
         )
         ctx = CallContext("observer", "agent-templates", None, None)
         assert await conn.invoke(ctx, "template_endpoints", {}) == {
@@ -499,8 +499,8 @@ async def test_agentconf_port_only_returns_llm_endpoint_names(tmp_path):
             "items": ["default"],
             "next_cursor": None,
         }
-        filtered = compose_queries(
-            store.queries,
+        filtered = compose_templates(
+            db,
             None,
             database=path,
             agentconf=None,

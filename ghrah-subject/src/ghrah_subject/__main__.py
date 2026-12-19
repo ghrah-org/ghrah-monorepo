@@ -35,8 +35,8 @@ from .agent_access import project_scope
 from .agent_deletion import DELETE
 from .agent_manager_contract import manager_browser_grants
 from .agent_runtime.endpoint_options import endpoint_profile
-from .bootstrap.composition import compose_queries
-from .bootstrap.provider_host import read_template, template_context
+from .bootstrap.composition import compose_templates
+from .bootstrap.provider_host import invoke_template, template_context
 from .bootstrap.validation import (
     browser_templates,
     legacy_actions,
@@ -56,8 +56,7 @@ from .storage import open_database
 from .template_protocol import ACTIONS as TEMPLATE_ACTIONS
 from .template_protocol import CONTRACT as TEMPLATE_CONTRACT
 from .template_protocol import RESOURCE as TEMPLATE_RESOURCE
-from .template_protocol import TemplateProtocol, template_route_path
-from .template_store import Templates
+from .template_protocol import template_route_path
 from .workspace_effects import DEFAULT_TIMEOUT
 from .workspace_tools import workspace_hosts
 from .workspaces import WorkspacePathError
@@ -261,22 +260,20 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 if storage_enabled
                 else None
             )
-            store = Templates(db, check_write=check_write_result)
-            templates = TemplateProtocol(store)
-            dispatcher = compose_queries(
-                store.queries,
+            dispatcher = compose_templates(
+                db,
                 worker.caller,
                 database=subject_config.agentconf_db_path,
                 agentconf=agentconf_catalog,
                 formats=agentconf_formats,
                 abilities=ability_catalog,
+                check_write=check_write_result,
             )
             validate_contract(
                 load_contract(),
                 SCHEMES,
                 dispatcher.routes.keys(),
-                templates.actions,
-                legacy_actions(protocol.actions, templates.actions, bool(agent_routes)),
+                legacy_actions(protocol.actions, bool(agent_routes)),
                 TEMPLATE_PAYLOADS,
             )
 
@@ -501,9 +498,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                             observer_principal,
                             template_routes,
                         )
-                        if action in dispatcher.routes:
-                            return await read_template(dispatcher, ctx, action, arguments)
-                        result = templates.invoke(ctx.principal, action, arguments)
+                        return await invoke_template(dispatcher, ctx, action, arguments)
                     else:
                         result = await protocol.invoke(
                             context.provider_object_id,

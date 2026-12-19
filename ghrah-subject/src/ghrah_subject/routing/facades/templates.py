@@ -6,6 +6,7 @@ from ...entity import template_dto as dto
 from ...entity.common import CallContext
 from ...entity.persistence import TemplateFilter
 from ...service.templates.catalog import TemplateCatalog
+from ...service.templates.commands import TemplateCommands
 from ...service.templates.queries import TemplateQueries
 
 
@@ -18,6 +19,7 @@ def _project[T](target: type[T], source: object) -> T:
 class TemplateFacade:
     queries: TemplateQueries
     catalog: TemplateCatalog
+    commands: TemplateCommands
 
     async def list(
         self, ctx: CallContext, request: dto.TemplateListInputDTO
@@ -68,4 +70,31 @@ class TemplateFacade:
         return _project(
             dto.TemplateMemberOptionsOutputDTO,
             await self.catalog.member_options(ctx, request.cursor),
+        )
+
+    async def create(
+        self, ctx: CallContext, request: dto.TemplateCreateInputDTO
+    ) -> dto.TemplateCreateOutputDTO:
+        """创建模板或读取同一主体的首次回执。"""
+        return _project(
+            dto.TemplateCreateOutputDTO,
+            self.commands.create(ctx.principal, request.request_id, request.config),
+        )
+
+    async def update(
+        self, ctx: CallContext, request: dto.TemplateUpdateInputDTO
+    ) -> dto.TemplateUpdateOutputDTO:
+        """按预期修订追加配置快照。"""
+        return _project(
+            dto.TemplateUpdateOutputDTO,
+            self.commands.update(request.template_id, request.expected_revision, request.config),
+        )
+
+    async def archive(
+        self, ctx: CallContext, request: dto.TemplateArchiveInputDTO
+    ) -> dto.TemplateArchiveOutputDTO:
+        """按预期修订归档模板。"""
+        return _project(
+            dto.TemplateArchiveOutputDTO,
+            self.commands.archive(request.template_id, request.expected_revision),
         )

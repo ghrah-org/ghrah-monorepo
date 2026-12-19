@@ -119,9 +119,24 @@ async def test_template_and_agent_resource_contracts(tmp_path: Path, reverse: bo
         created = await client.call(initial[0], CREATE, initial[1])
         assert created["project_id"] == pid and created["template_revision"] == 1
         assert await client.call(replay[0], CREATE, replay[1]) == created
+        for handle in (root, browser):
+            history = await client.call(handle, "template_revisions", ref)
+            assert [r["reference_count"] for r in history["items"]] == [0, 1]
+            assert await client.call(handle, "template_create", create) == first
+            await _reject(
+                client,
+                handle,
+                "template_create",
+                {**create, "config": {**config, "model": {}}},
+                "IDEMPOTENCY_CONFLICT",
+            )
         await _reject(client, browser, CREATE, {**full, "name": "另一个"}, "IDEMPOTENCY_CONFLICT")
         archive = {**ref, "expected_revision": 2}
         archived = await client.call(writer, "template_archive", archive)
         assert archived["archived_at"] and archived["revision"] == 2
         assert await client.call(other, "template_archive", archive) == archived
+        assert await client.call(other, "template_create", create) == first
+        await _reject(
+            client, other, "template_archive", {**ref, "expected_revision": 1}, "REVISION_CONFLICT"
+        )
         await _reject(client, scoped, CREATE, {**agent, "request_id": "other"}, "TEMPLATE_ARCHIVED")

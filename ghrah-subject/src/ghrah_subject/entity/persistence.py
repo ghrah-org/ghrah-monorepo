@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from .template_config import TemplateSummary
+from .template_config import CreateConfig, TemplateSummary
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,3 +24,10 @@ class TemplateFilter:
 class SummaryPage:
     items: tuple[TemplateSummary, ...]
     next_cursor: TemplateCursor | None
+
+
+@dataclass(frozen=True, slots=True)
+class CreationKey:
+    principal: str
+    request_id: str
+    arguments: CreateConfig

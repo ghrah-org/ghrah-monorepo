@@ -17,14 +17,13 @@ from ghrah_subject.bootstrap.validation import (
     validate_contract,
 )
 from ghrah_subject.entity.common import CallContext, SubjectError
+from ghrah_subject.entity.template_config import TemplateDetail, TemplateWrite
 from ghrah_subject.protocol import ProjectProtocol
 from ghrah_subject.routing.actions import Action
 from ghrah_subject.routing.dispatch import Dispatcher, index_routes
 from ghrah_subject.routing.facades.templates import TemplateFacade
 from ghrah_subject.routing.routes import ROUTES
 from ghrah_subject.storage import open_database
-from ghrah_subject.template_protocol import TemplateProtocol
-from ghrah_subject.template_store import Templates
 from jsonschema import Draft202012Validator
 
 PACKAGE = Path(__file__).resolve().parents[2]
@@ -34,7 +33,7 @@ REF = {"template_id": "a" * 32}
 
 def test_index_is_exhaustive_unique_and_read_only():
     index = index_routes(ROUTES)
-    assert set(index) == set(Action) and len(index) == 6
+    assert set(index) == set(Action) and len(index) == 9
     with pytest.raises(TypeError):
         index["template_get"] = ROUTES[0]
     first, other = ROUTES[:2]
@@ -55,21 +54,24 @@ def test_packaged_contract_covers_old_and_new_handlers_without_overlap(tmp_path)
     contract = load_contract()
     assert contract == runpy.run_path(str(PACKAGE / "tools/template_contract.py"))["contract"]()
     with open_database(tmp_path / "subject.db") as db:
-        commands = TemplateProtocol(Templates(db)).actions
         project = ProjectProtocol(db, data_dir=tmp_path)
         try:
-            legacy = legacy_actions(project.actions, commands, agent_enabled=False)
+            legacy = legacy_actions(project.actions, agent_enabled=False)
         finally:
             project.appearance.close()
             project.attachments.close()
-    assert commands == {"template_create", "template_update", "template_archive"}
-    queries = index_routes(ROUTES).keys()
-    assert len(legacy) == 92
+    actions = index_routes(ROUTES).keys()
+    assert len(legacy) == 89
 
     def check(old=legacy, payloads=TEMPLATE_PAYLOADS):
-        validate_contract(contract, SCHEMES, queries, commands, old, payloads)
+        validate_contract(contract, SCHEMES, actions, old, payloads)
 
     check()
+    ordered = contract["schemes"]["agent-templates"]["actions"]
+    ordered.reverse()
+    with pytest.raises(ValueError, match="agent-templates.*顺序"):
+        check()
+    ordered.reverse()
     with pytest.raises(ValueError, match="template_list"):
         check([*legacy, "template_list"])
     with pytest.raises(ValueError, match="project_agent_create"):
@@ -106,7 +108,10 @@ def test_protocol_exposes_flat_public_shapes_from_same_routes():
     for name, route in index_routes(ROUTES).items():
         spec = handlers[name]
         assert spec["handler"] is route.handler
-        for direction, model in [("input", route.input), ("output", route.output)]:
+        command = issubclass(route.output, TemplateWrite)
+        assert spec["kind"] == ("command" if command else "query")
+        output = TemplateDetail if command else route.output
+        for direction, model in [("input", route.input), ("output", output)]:
             schema = spec[direction]
             Draft202012Validator.check_schema(schema)
             assert set(schema["properties"]) == {field.name for field in fields(model)}
@@ -118,6 +123,7 @@ def test_protocol_exposes_flat_public_shapes_from_same_routes():
                     "dto",
                     "encoded",
                     "reported_effect",
+                    "changed",
                     "deadline",
                 }
                 if "properties" in obj:
@@ -171,7 +177,7 @@ def test_reject_wrong_principal_resource_and_permissions(
 )
 async def test_invalid_input_never_reaches_business_service(action, body):
     queries, catalog = Mock(), Mock()
-    dispatcher = Dispatcher(TemplateFacade(queries, catalog))
+    dispatcher = Dispatcher(TemplateFacade(queries, catalog, Mock()))
     with pytest.raises(SubjectError) as exc:
         await dispatcher.invoke(CTX, action, body)
     assert exc.value.code == "INVALID_ARGUMENT"

@@ -1,41 +1,16 @@
-"""严格解码公开输入，只序列化查询返回的数据对象。"""
+"""严格解码公开输入，将命令的写入证据与业务回包分离。"""
 
-import json
-from dataclasses import fields, is_dataclass
-from functools import cache
+from dataclasses import is_dataclass
 from inspect import iscoroutinefunction, signature
 from types import MappingProxyType
 from typing import get_type_hints
 
-from pydantic import TypeAdapter
-
 from ..entity.common import CallContext, SubjectError
-from ..entity.template_config import JsonObject
+from ..entity.template_config import TemplateWrite
 from .actions import Action
 from .facades.templates import TemplateFacade
 from .routes import ROUTES, RouteSpec
-
-
-def _value(value: object) -> object:
-    if isinstance(value, JsonObject):
-        return json.loads(value.encoded)
-    if isinstance(value, tuple):
-        return [_value(item) for item in value]
-    if is_dataclass(value):
-        return encode(value)
-    if value is None or type(value) in (str, int, float, bool):
-        return value
-    raise TypeError("输出包含未声明的业务类型")
-
-
-def encode(result: object) -> dict:
-    """只沿声明字段展开，两个兼容扩展还原原 JSON。"""
-    return {field.name: _value(getattr(result, field.name)) for field in fields(result)}
-
-
-@cache
-def _adapter(model: type) -> TypeAdapter:
-    return TypeAdapter(model)
+from .template_models import _adapter, decode, encode
 
 
 def index_routes(routes: tuple[RouteSpec, ...]) -> MappingProxyType:
@@ -48,7 +23,7 @@ def index_routes(routes: tuple[RouteSpec, ...]) -> MappingProxyType:
         if not all(isinstance(t, type) and is_dataclass(t) for t in (route.input, route.output)):
             raise ValueError(f"{route.action} 缺少类型化输入输出")
         if not iscoroutinefunction(route.handler) or route not in ROUTES:
-            raise ValueError(f"{route.action} 未绑定对应的查询门面")
+            raise ValueError(f"{route.action} 未绑定对应的模板门面")
         hints = get_type_hints(route.handler)
         params = tuple(signature(route.handler).parameters.values())
         if (
@@ -71,20 +46,13 @@ class Dispatcher:
         self.routes = index_routes(routes)
         self._facade = facade
 
-    async def invoke(self, ctx: CallContext, action: str, arguments: dict) -> dict:
+    async def invoke(self, ctx: CallContext, action: str, arguments: dict) -> dict | TemplateWrite:
         """递归拒绝额外字段和宽松类型转换。"""
         route = self.routes.get(action)
         if route is None:
-            raise SubjectError("INVALID_ARGUMENT", "未知查询动作")
-        if not isinstance(arguments, dict):
-            raise SubjectError("INVALID_ARGUMENT", "请求参数必须为对象")
-        try:
-            request = _adapter(route.input).validate_json(
-                json.dumps(arguments, allow_nan=False), strict=True, extra="forbid"
-            )
-        except (ValueError, TypeError, RecursionError) as exc:
-            raise SubjectError("INVALID_ARGUMENT", "查询参数无效") from exc
+            raise SubjectError("INVALID_ARGUMENT", "未知模板动作")
+        request = decode(route.input, arguments)
         result = await route.handler(self._facade, ctx, request)
         if type(result) is not route.output:
             raise TypeError(f"{action} 门面返回类型不符")
-        return encode(result)
+        return result if isinstance(result, TemplateWrite) else encode(result)

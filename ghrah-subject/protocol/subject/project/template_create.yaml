@@ -1,0 +1,443 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: template_create
+kind: command
+description: 创建模板或读取同一主体的首次回执。
+semantics: 在当前实例创建修订 1，命名空间和名称在归档后仍被保留。返回首次创建详情。
+input:
+  $defs:
+    ContextPolicy:
+      properties:
+        max_iterations: {default: -1, title: Max Iterations, type: integer}
+        communication_timeout: {default: 300.0, title: Communication Timeout, type: number}
+        window:
+          anyOf:
+          - {$ref: '#/$defs/JsonObject'}
+          - {type: 'null'}
+          default: null
+        overrides:
+          anyOf:
+          - {$ref: '#/$defs/Overrides'}
+          - {type: 'null'}
+          default: null
+      title: ContextPolicy
+      type: object
+      additionalProperties: false
+    CreateConfig:
+      description: 保持原始创建请求的缺省语义，不能用补齐的快照计算幂等键。
+      properties:
+        metadata: {$ref: '#/$defs/Metadata'}
+        model:
+          anyOf:
+          - {$ref: '#/$defs/Model'}
+          - {type: 'null'}
+          default: null
+        prompt:
+          anyOf:
+          - {$ref: '#/$defs/Prompt'}
+          - {type: 'null'}
+          default: null
+        context_policy:
+          anyOf:
+          - {$ref: '#/$defs/ContextPolicy'}
+          - {type: 'null'}
+          default: null
+        available_members:
+          anyOf:
+          - items: {$ref: '#/$defs/Member'}
+            type: array
+          - {type: 'null'}
+          default: null
+          title: Available Members
+        permission_request:
+          anyOf:
+          - {$ref: '#/$defs/PermissionRequest'}
+          - {type: 'null'}
+          default: null
+        path_request:
+          default: []
+          items: {$ref: '#/$defs/PathRequest'}
+          title: Path Request
+          type: array
+      required: [metadata]
+      title: CreateConfig
+      type: object
+      additionalProperties: false
+    JsonObject: {type: object, additionalProperties: true}
+    Member:
+      properties:
+        namespace: {title: Namespace, type: string}
+        name: {title: Name, type: string}
+        member: {title: Member, type: string}
+        type:
+          default: operation
+          enum: [operation, skill, mcp]
+          title: Type
+          type: string
+        version:
+          title: Version
+          type: [string, 'null']
+        ability_type:
+          default: external
+          enum: [kernel, external]
+          title: Ability Type
+          type: string
+      required: [namespace, name, member]
+      title: Member
+      type: object
+      if:
+        required: [ability_type]
+        properties:
+          ability_type: {const: kernel}
+      else:
+        required: [version]
+        properties:
+          version: {type: string}
+      additionalProperties: false
+    Metadata:
+      properties:
+        namespace: {title: Namespace, type: string}
+        name: {title: Name, type: string}
+        title: {default: '', title: Title, type: string}
+        tags:
+          default: []
+          items: {type: string}
+          title: Tags
+          type: array
+        deprecated: {default: false, title: Deprecated, type: boolean}
+        description: {default: '', title: Description, type: string}
+        icon: {default: '', title: Icon, type: string}
+      required: [namespace, name]
+      title: Metadata
+      type: object
+      additionalProperties: false
+    Model:
+      properties:
+        endpoint_name:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          default: null
+          title: Endpoint Name
+        model_overrides:
+          anyOf:
+          - {$ref: '#/$defs/JsonObject'}
+          - {type: 'null'}
+          default: null
+      title: Model
+      type: object
+      additionalProperties: false
+    Overrides:
+      properties:
+        current_time_at:
+          anyOf:
+          - {const: user_turn_start, type: string}
+          - {type: 'null'}
+          default: null
+          title: Current Time At
+        include_turn_number: {default: false, title: Include Turn Number, type: boolean}
+        persistence:
+          anyOf:
+          - {$ref: '#/$defs/Persistence'}
+          - {type: 'null'}
+          default: null
+      title: Overrides
+      type: object
+      additionalProperties: false
+    PathRequest:
+      properties:
+        scope:
+          enum: [agent, package]
+          title: Scope
+          type: string
+        package:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          default: null
+          title: Package
+        workspace_role: {title: Workspace Role, type: string}
+        subpath: {title: Subpath, type: string}
+        access:
+          enum: [read, write]
+          title: Access
+          type: string
+        deny: {title: Deny, type: boolean}
+      required: [scope, workspace_role, subpath, access, deny]
+      title: PathRequest
+      type: object
+      additionalProperties: false
+    PermissionRequest:
+      properties:
+        auto_approve:
+          default: []
+          items: {type: string}
+          title: Auto Approve
+          type: array
+        require_approval_by_default: {default: true, title: Require Approval By Default, type: boolean}
+        safe_extra_commands:
+          default: []
+          items: {type: string}
+          title: Safe Extra Commands
+          type: array
+        safe_extra_sub_commands:
+          anyOf:
+          - items:
+              maxItems: 2
+              minItems: 2
+              prefixItems:
+              - {type: string}
+              - items: {type: string}
+                type: array
+              type: array
+            type: array
+          - {type: 'null'}
+          default: null
+          title: Safe Extra Sub Commands
+      title: PermissionRequest
+      type: object
+      additionalProperties: false
+    Persistence:
+      properties:
+        type:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          default: null
+          title: Type
+        compress:
+          anyOf:
+          - {type: boolean}
+          - {type: 'null'}
+          default: null
+          title: Compress
+        auto_persist:
+          anyOf:
+          - {type: boolean}
+          - {type: 'null'}
+          default: null
+          title: Auto Persist
+      title: Persistence
+      type: object
+      additionalProperties: false
+    Prompt:
+      properties:
+        system_prompt: {default: '', title: System Prompt, type: string}
+      title: Prompt
+      type: object
+      additionalProperties: false
+  properties:
+    request_id: {title: Request Id, type: string, pattern: '^[A-Za-z0-9_-]{1,128}$', maxLength: 128}
+    config: {$ref: '#/$defs/CreateConfig'}
+  required: [request_id, config]
+  title: TemplateCreateInputDTO
+  type: object
+  additionalProperties: false
+constraints: [主体与资源由句柄确定。, 缺省配置组使用默认值。path_request 可省略，不能传 null。]
+http:
+- {feature: abilities, route: template-create, resource: /browser, method: POST, path: /api/subject/agent-templates/create,
+  action: template_create}
+example:
+  request_id: new-template-1
+  config:
+    metadata: {namespace: demo, name: writer}
+output:
+  $defs:
+    ContextPolicy:
+      properties:
+        max_iterations: {title: Max Iterations, type: integer}
+        communication_timeout: {title: Communication Timeout, type: number}
+        window:
+          anyOf:
+          - {$ref: '#/$defs/JsonObject'}
+          - {type: 'null'}
+        overrides:
+          anyOf:
+          - {$ref: '#/$defs/Overrides'}
+          - {type: 'null'}
+      required: [max_iterations, communication_timeout, window, overrides]
+      title: ContextPolicy
+      type: object
+      additionalProperties: false
+    JsonObject: {type: object, additionalProperties: true}
+    Member:
+      properties:
+        namespace: {title: Namespace, type: string}
+        name: {title: Name, type: string}
+        member: {title: Member, type: string}
+        type:
+          enum: [operation, skill, mcp]
+          title: Type
+          type: string
+        version: {title: Version, type: string}
+        ability_type:
+          enum: [kernel, external]
+          title: Ability Type
+          type: string
+      required: [namespace, name, member, type, version, ability_type]
+      title: Member
+      type: object
+      additionalProperties: false
+    Metadata:
+      properties:
+        namespace: {title: Namespace, type: string}
+        name: {title: Name, type: string}
+        title: {title: Title, type: string}
+        tags:
+          items: {type: string}
+          title: Tags
+          type: array
+        deprecated: {title: Deprecated, type: boolean}
+        description: {title: Description, type: string}
+        icon: {title: Icon, type: string}
+      required: [namespace, name, title, tags, deprecated, description, icon]
+      title: Metadata
+      type: object
+      additionalProperties: false
+    Model:
+      properties:
+        endpoint_name:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Endpoint Name
+        model_overrides:
+          anyOf:
+          - {$ref: '#/$defs/JsonObject'}
+          - {type: 'null'}
+      required: [endpoint_name, model_overrides]
+      title: Model
+      type: object
+      additionalProperties: false
+    Overrides:
+      properties:
+        current_time_at:
+          anyOf:
+          - {const: user_turn_start, type: string}
+          - {type: 'null'}
+          title: Current Time At
+        include_turn_number: {title: Include Turn Number, type: boolean}
+        persistence:
+          anyOf:
+          - {$ref: '#/$defs/Persistence'}
+          - {type: 'null'}
+      required: [current_time_at, include_turn_number, persistence]
+      title: Overrides
+      type: object
+      additionalProperties: false
+    PathRequest:
+      properties:
+        scope:
+          enum: [agent, package]
+          title: Scope
+          type: string
+        package:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Package
+        workspace_role: {title: Workspace Role, type: string}
+        subpath: {title: Subpath, type: string}
+        access:
+          enum: [read, write]
+          title: Access
+          type: string
+        deny: {title: Deny, type: boolean}
+      required: [scope, package, workspace_role, subpath, access, deny]
+      title: PathRequest
+      type: object
+      additionalProperties: false
+    PermissionRequest:
+      properties:
+        auto_approve:
+          items: {type: string}
+          title: Auto Approve
+          type: array
+        require_approval_by_default: {title: Require Approval By Default, type: boolean}
+        safe_extra_commands:
+          items: {type: string}
+          title: Safe Extra Commands
+          type: array
+        safe_extra_sub_commands:
+          anyOf:
+          - items:
+              maxItems: 2
+              minItems: 2
+              prefixItems:
+              - {type: string}
+              - items: {type: string}
+                type: array
+              type: array
+            type: array
+          - {type: 'null'}
+          title: Safe Extra Sub Commands
+      required: [auto_approve, require_approval_by_default, safe_extra_commands, safe_extra_sub_commands]
+      title: PermissionRequest
+      type: object
+      additionalProperties: false
+    Persistence:
+      properties:
+        type:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Type
+        compress:
+          anyOf:
+          - {type: boolean}
+          - {type: 'null'}
+          title: Compress
+        auto_persist:
+          anyOf:
+          - {type: boolean}
+          - {type: 'null'}
+          title: Auto Persist
+      required: [type, compress, auto_persist]
+      title: Persistence
+      type: object
+      additionalProperties: false
+    Prompt:
+      properties:
+        system_prompt: {title: System Prompt, type: string}
+      required: [system_prompt]
+      title: Prompt
+      type: object
+      additionalProperties: false
+  properties:
+    template_id: {title: Template Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    revision: {title: Revision, type: integer, minimum: 1, maximum: 9007199254740991}
+    is_latest: {title: Is Latest, type: boolean}
+    format: {title: Format, type: string}
+    reference_count: {title: Reference Count, type: integer}
+    created_at: {title: Created At, type: string}
+    updated_at: {title: Updated At, type: string}
+    archived_at:
+      anyOf:
+      - {type: string}
+      - {type: 'null'}
+      title: Archived At
+    metadata: {$ref: '#/$defs/Metadata'}
+    model: {$ref: '#/$defs/Model'}
+    prompt: {$ref: '#/$defs/Prompt'}
+    context_policy: {$ref: '#/$defs/ContextPolicy'}
+    available_members:
+      items: {$ref: '#/$defs/Member'}
+      title: Available Members
+      type: array
+    permission_request: {$ref: '#/$defs/PermissionRequest'}
+    path_request:
+      items: {$ref: '#/$defs/PathRequest'}
+      title: Path Request
+      type: array
+  required: [template_id, revision, is_latest, format, reference_count, created_at, updated_at, archived_at,
+    metadata, model, prompt, context_policy, available_members, permission_request, path_request]
+  title: TemplateDetail
+  type: object
+  additionalProperties: false
+errors: {INVALID_ARGUMENT: 模板身份、配置、修订或请求号无效。, ACCESS_DENIED: 没有该模板动作的许可。, STORAGE_UNAVAILABLE: 存储操作失败，请核对提交结果。,
+  MESSAGE_TOO_LARGE: 请求或结果超过消息上限。, MAPPING_QUOTA_EXCEEDED: 回执超过可用映射额度。, TEMPLATE_VERSION_CONFLICT: 同一能力包指定了多个版本。,
+  CONFLICT: 模板身份被占用或模板已归档。, IDEMPOTENCY_CONFLICT: 同一主体的请求号已用于不同输入。}
+idempotency: 同主体同号同输入返回首次回执，后续引用与归档不影响回执。
+retry: 复用原请求号和原输入。

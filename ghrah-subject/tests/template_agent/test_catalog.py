@@ -10,7 +10,7 @@ import pytest
 import yaml
 from ghrah_subject.adapters.agentconf import LocalEndpoints
 from ghrah_subject.adapters.kernel import ability_catalog
-from ghrah_subject.bootstrap.composition import compose_queries
+from ghrah_subject.bootstrap.composition import compose_templates
 from ghrah_subject.entity.common import CallContext, SubjectError
 from jsonschema import Draft202012Validator
 
@@ -27,7 +27,7 @@ def _remote(*values):
         else SimpleNamespace(error=None, delivery_status="DELIVERED", value=value)
         for value in values
     ]
-    dispatcher = compose_queries(
+    dispatcher = compose_templates(
         None, caller, database=None, agentconf="/remote", formats=["llm"], abilities="/core"
     )
     return caller, dispatcher

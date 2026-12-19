@@ -332,7 +332,7 @@ def test_registered_agent_reference_and_effective_config(tmp_path: Path) -> None
         assert created and store.finish(payload["request_id"], receipt["agent_id"]).changed
         assert _counts(db, core) == (1, 1, 1)
         saved = templates.get(template_id=template["template_id"], revision=1)
-        assert saved["reference_count"] == 0
+        assert saved["reference_count"] == 1
         assert saved["model"]["model_overrides"]["temperature"] == 0.28
         assert saved["context_policy"]["window"]["size"] == 256
         assert saved["path_request"][0]["deny"]

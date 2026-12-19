@@ -18,11 +18,16 @@ from .template_codec import check_format, decode_detail, decode_members
 _SELECT = """
 SELECT template_id, revision, is_latest, format, metadata, model, prompt,
        context_policy, available_members, permission_request, path_request,
-       reference_count, created_at, updated_at, archived_at
+       created_at, updated_at, archived_at,
+       (SELECT count(*) FROM project_agents AS a
+        LEFT JOIN agent_deletions AS d ON d.agent_id = a.agent_id
+        WHERE a.template_id = agent_templates.template_id
+          AND a.template_revision = agent_templates.revision
+          AND coalesce(d.finished, 0) = 0) AS reference_count
 FROM agent_templates
 """
 _SUMMARY = """
-SELECT template_id, revision, is_latest, format, reference_count, created_at, updated_at,
+SELECT template_id, revision, is_latest, format, created_at, updated_at,
        archived_at, json_extract(metadata, '$.namespace') AS namespace,
        json_extract(metadata, '$.name') AS name, metadata -> '$.title' AS title,
        metadata -> '$.tags' AS tags, json_extract(metadata, '$.deprecated') AS deprecated
@@ -34,9 +39,7 @@ _SINGLE_PAGE_BYTES = 40 * 1024
 
 _REFERENCE = " WHERE template_id = ? AND ((? IS NULL AND is_latest = 1) OR revision = ?)"
 _MEMBERS = """
-SELECT template_id, revision, is_latest, format, available_members,
-       json_extract(metadata, '$.namespace') AS namespace,
-       json_extract(metadata, '$.name') AS name
+SELECT template_id, revision, is_latest, format, available_members
 FROM agent_templates
 """
 
@@ -127,7 +130,8 @@ class SQLiteTemplateReader:
             raise SubjectError("NOT_FOUND", "模板或修订不存在")
         needle = filters.query
         rows = self._db.execute(
-            _SUMMARY
+            "WITH page AS MATERIALIZED ("
+            + _SUMMARY
             + """
             WHERE ((json_extract(metadata, '$.namespace'), json_extract(metadata, '$.name'))
                        > (?, ?)
@@ -144,6 +148,20 @@ class SQLiteTemplateReader:
                               WHERE instr(lower(value), ?) > 0))
             ORDER BY json_extract(metadata, '$.namespace'),
                      json_extract(metadata, '$.name'), revision DESC LIMIT ?
+            ), counts AS (
+                SELECT a.template_id, a.template_revision, count(*) AS refs
+                FROM project_agents AS a JOIN page AS p
+                  ON p.template_id = a.template_id AND p.revision = a.template_revision
+                LEFT JOIN agent_deletions AS d ON d.agent_id = a.agent_id
+                WHERE coalesce(d.finished, 0) = 0
+                GROUP BY a.template_id, a.template_revision
+            )
+            SELECT p.template_id, p.revision, p.is_latest, p.format, p.created_at, p.updated_at,
+                   p.archived_at, p.namespace, p.name, p.title, p.tags, p.deprecated,
+                   coalesce(c.refs, 0) AS reference_count
+            FROM page AS p LEFT JOIN counts AS c
+              ON p.template_id = c.template_id AND p.revision = c.template_revision
+            ORDER BY p.namespace, p.name, p.revision DESC
             """,
             (
                 namespace,

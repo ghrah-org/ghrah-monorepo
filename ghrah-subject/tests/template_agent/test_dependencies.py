@@ -22,6 +22,7 @@ COMMON = {
     "types",
     "typing",
     "json",
+    "math",
     "re",
 }
 
