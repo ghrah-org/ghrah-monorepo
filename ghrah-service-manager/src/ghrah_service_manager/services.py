@@ -14,8 +14,10 @@ from ghrah_kernel.process_reconciliation import supervision_snapshot
 from .activation import Instance, activate
 from .agent_intents import AgentIntents
 from .bindings import BindingPublisher
+from .lifecycle import check_receipt
 from .manifest import Service
 from .observer_publication import ServicePublications
+from .project_agent import agent_key
 from .reconciliation import Reconciliation
 from .recovery import StartIntent, start_job
 from .retirement import remove, shutdown
@@ -147,6 +149,7 @@ class ServiceManager:
         async with self._lock:
             if self._closing:
                 raise ValueError("系统正在关闭")
+            self._check_agent(key, None)
             if self._policy is None:
                 raise ValueError("当前实例没有开机策略库")
             changed = self._policy.set_enabled(key, enabled)
@@ -157,13 +160,13 @@ class ServiceManager:
     ) -> dict | None:
         scheme = self.services[key].lifecycle_scheme(action)
         if scheme is None:
+            if instance is not None or action == "check_agent_start":
+                raise ValueError(f"服务 {key} 缺少管理动作 {action}")
             return None if action in ("admit", "admit_executor") else {}
         result = await self.client.call(
             (instance or self._running[key]).handles[scheme], action, arguments
         )
-        if not isinstance(result, dict):
-            raise ValueError(f"服务生命周期回执不是对象：{key}/{action}")
-        return result
+        return check_receipt(key, self.services[key], scheme, action, arguments, result)
 
     async def _bind(self, instance: Instance, path: str, scope: str, target: dict) -> None:
         instance.bound.append((path, scope))
@@ -173,8 +176,10 @@ class ServiceManager:
 
     def _check_agent(self, key: str, identity: dict | None) -> None:
         if identity is None:
-            if key == self.agent_template or key in self.agents:
+            if key == self.agent_template or key.startswith("project-agent:"):
                 raise ValueError("Project Agent 须使用受信项目入口")
+        elif self.agent_template is None or agent_key(identity) != key:
+            raise ValueError("Agent 服务与启动身份不匹配")
         elif self.agents.get(key, identity) != identity:
             raise ValueError("Agent 已登记到其他 Project")
 
@@ -182,8 +187,10 @@ class ServiceManager:
         """先持久化意图，再由对应实例独立启动或停止。"""
         if self.agent_template is None or self.agent_intents is None:
             raise ValueError("发行版没有声明 Project Agent 启动模板")
+        if action not in ("start", "stop", "status"):
+            raise ValueError("Project Agent 控制请求无效")
+        key = agent_key(identity)
         identity = identity.copy()
-        key = "project-agent:" + identity["agent_id"]
         if action == "status":
             return self._view.agent(key, identity)
         self._check_agent(key, identity)
@@ -201,6 +208,8 @@ class ServiceManager:
 
     def project_agent_statuses(self, project: str, agent_ids: list[str]) -> dict:
         """只返回一页 Agent 的阶段、意图和恢复状态。"""
+        if not isinstance(agent_ids, list) or not 1 <= len(agent_ids) <= 20:
+            raise ValueError("Project Agent 控制请求无效")
         return self._view.project_agent_statuses(project, agent_ids)
 
     async def _restore_agents(self, subject: str) -> None:
@@ -211,7 +220,7 @@ class ServiceManager:
                 return
             if not self.agent_intents.is_running(identity):
                 continue
-            key = "project-agent:" + identity["agent_id"]
+            key = agent_key(identity)
             try:
                 permission = await self._hook(subject, "check_agent_start", identity)
                 if (

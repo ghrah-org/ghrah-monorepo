@@ -510,8 +510,9 @@ async def test_startup_rechecks_agent_database_before_launch(tmp_path, capsys):
     from ghrah_service_manager.manifest import Distribution, ProjectAgentPolicy
     from ghrah_service_manager.runtime import run_system
 
+    subject = {"key": "app", "configuration": json.dumps({"service_id": "app"})}
     plan = Distribution(
-        "test", (), {}, {"launches": []}, ProjectAgentPolicy("app", "template", tmp_path)
+        "test", (), {}, {"launches": [subject]}, ProjectAgentPolicy("app", "template", tmp_path)
     )
     preflight_agent_intents(tmp_path)
     (tmp_path / FILE).write_bytes(b"invalid after check")

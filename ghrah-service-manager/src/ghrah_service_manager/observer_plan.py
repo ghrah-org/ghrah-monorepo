@@ -3,10 +3,9 @@
 
 import re
 
-from .manifest import LIFECYCLE_CONTRACT, _fields
+from .lifecycle import REGISTRY
+from .manifest import _fields
 from .release_files import ReleaseFiles
-
-REGISTRY = "ghrah.observer.registry/v1"
 
 
 def _depends_on(publisher: str, target: str, providers: dict) -> bool:
@@ -22,15 +21,6 @@ def _depends_on(publisher: str, target: str, providers: dict) -> bool:
     return False
 
 
-def _lifecycle(provider: dict) -> set[str]:
-    return {
-        action
-        for scheme in provider["schemes"].values()
-        if scheme["contract"] == LIFECYCLE_CONTRACT
-        for action in scheme["actions"]
-    }
-
-
 def install_publications(
     entries: dict, providers: dict, settings: dict, files: ReleaseFiles
 ) -> None:
@@ -41,10 +31,6 @@ def install_publications(
         if publisher == target or _depends_on(publisher, target, providers):
             raise ValueError(f"Observer 登记者不能硬依赖网关：{publisher}")
         source, observer = providers[publisher], providers[target]
-        if "publish_ui" not in _lifecycle(source) or not {"admit", "withdraw"} <= _lifecycle(
-            observer
-        ):
-            raise ValueError(f"Observer 发布者和目标缺少登记生命周期动作：{publisher}")
         binding = observer["bindings"][entry["binding"]]
         scheme = observer["schemes"][binding["scheme"]]
         if scheme["contract"] != REGISTRY or "register" not in scheme["actions"]:

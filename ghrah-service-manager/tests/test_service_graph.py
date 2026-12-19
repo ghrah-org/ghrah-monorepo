@@ -255,7 +255,7 @@ async def test_project_agent_reserves_host_and_can_be_stopped_during_ready(manag
         if action == "ready" and args.get("agent_id") == identity["agent_id"]:
             entered.set()
             await asyncio.Event().wait()
-        return args
+        return {**args, "config_revision": 0} if action == "ready" else args
 
     with open_agent_intents(tmp_path) as intents:
         manager = ServiceManager(manager.client, manager.services, "child", intents)

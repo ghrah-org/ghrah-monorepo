@@ -11,6 +11,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from .project_agent import agent_key
 from .recovery import Recovery
 
 if TYPE_CHECKING:
@@ -116,9 +117,8 @@ class ServiceStatus:
             raise ValueError("发行版没有声明 Project Agent 启动模板")
         result = {}
         for agent_id in agent_ids:
-            status = self.agent(
-                "project-agent:" + agent_id, {"project_id": project, "agent_id": agent_id}
-            )
+            identity = {"project_id": project, "agent_id": agent_id}
+            status = self.agent(agent_key(identity), identity)
             result[agent_id] = {
                 field: status[field] for field in ("phase", "desired_state", "recovery")
             }

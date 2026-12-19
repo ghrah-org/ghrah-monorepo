@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .agent_intents import FILE as INTENT_DATABASE
 from .agent_intents import protected_paths as agent_intent_paths
+from .agent_intents import resolve_data_dir
 
 PREFIX = "GHRAH_SUBJECT_"
 SUBJECT_MODULE = "ghrah_subject"
@@ -165,7 +166,17 @@ def _instance_paths(
     return paths
 
 
-def record_intents(provider: dict, intent_dir: Path, subject_dir: Path, explicit: bool) -> None:
+def intent_directory(provider: dict, settings: dict, database: Path | None, policy: dict) -> Path:
+    """按实际 Subject 数据库推导意图库位置，并保护两者共用的目录。"""
+    subject_dir = database.parent if database is not None else None
+    default = str(subject_dir) if subject_dir else settings.get("data_dir")
+    directory = resolve_data_dir(policy.get("data_dir", default), subject_dir)
+    if subject_dir is not None:
+        _record_intents(provider, directory, subject_dir, "data_dir" in policy)
+    return directory
+
+
+def _record_intents(provider: dict, intent_dir: Path, subject_dir: Path, explicit: bool) -> None:
     """投影 Init 运行意图的文件位置和自动保护项。"""
     from ghrah_subject.storage_settings import directory, manifest_source
 

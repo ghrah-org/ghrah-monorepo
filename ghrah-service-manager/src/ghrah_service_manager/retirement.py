@@ -43,7 +43,7 @@ async def remove(manager: ServiceManager, key: str, instance: Instance) -> None:
         instance.phase = "stopping"
         instance.withdrawals.extend(manager._publications.retire(key, instance))
     await _withdraw_paths(manager, instance)
-    errors = await withdraw_admissions(manager, key, instance)
+    errors = await withdraw_admissions(manager, instance)
     if manager.namespace is not None:
         for path, scope in reversed(instance.bound.copy()):
             try:
