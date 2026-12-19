@@ -1,4 +1,6 @@
-import { validateDirectory, nodeKey, type DirectoryNode } from "../directory.ts";
+import { counter, fields, nodeKey, publishedNodes, type PublishedNode } from "../directory.ts";
+export { fields, identity, type PublishedNode } from "../directory.ts";
+
 
 export const editor = "@editor";
 export const preferences = "@preferences";
@@ -6,10 +8,6 @@ export type Action = "launch" | "show" | "close" | "exit";
 const errors = ["STALE_REVISION", "STALE_TARGET", "ALREADY_VISIBLE", "INVALID_COMMAND"] as const;
 export type Rejection = typeof errors[number];
 
-export interface PublishedNode extends DirectoryNode {
-  readonly component: string;
-  readonly publication: string;
-}
 export interface Snapshot {
   readonly catalog: number;
   readonly revision: number;
@@ -17,39 +15,9 @@ export interface Snapshot {
   readonly receipt?: { readonly request: number; readonly error: Rejection | null };
 }
 
-export function fields(value: unknown, names: string[]): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value)
-    && Object.keys(value).every(key => names.includes(key));
-}
-function counter(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-export function identity(value: unknown): value is string {
-  return typeof value === "string" && /^[a-f0-9]{32}$/.test(value);
-}
-
-function published(node: DirectoryNode): node is PublishedNode {
-  if (!fields(node, ["id", "owner", "slot", "module", "parent", "component", "publication"])) return false;
-  if (!identity(node.publication) || typeof node.component !== "string") return false;
-  if (!/^[a-z][a-z0-9-]*$/.test(node.component) || !node.module.startsWith("/components/" + node.component + "/")) return false;
-  return node.parent ? fields(node.parent, ["id", "owner"]) : node.slot === "main";
-}
-
 function readNodes(input: unknown) {
-  if (!fields(input, ["schema", "nodes"])) return null;
-  const directory = validateDirectory(input);
-  if (directory.status !== "ready" || !directory.nodes.every(published)) return null;
-  const nodes = directory.nodes;
-  const slots = new Set<string>();
-  for (const node of nodes) {
-    if (!node.parent) continue;
-    const key = JSON.stringify([nodeKey(node.parent), node.slot]);
-    if (slots.has(key)) return null;
-    slots.add(key);
-  }
-  if (new Set(nodes.map(n => n.publication)).size !== nodes.length) return null;
-  if (new Set(nodes.map(n => n.component)).size !== nodes.length) return null;
-  return nodes;
+  if (!fields(input, ["schema", "nodes"]) || input.schema !== 1) return null;
+  return publishedNodes(input.nodes);
 }
 
 function validReceipt(value: unknown): value is NonNullable<Snapshot["receipt"]> {

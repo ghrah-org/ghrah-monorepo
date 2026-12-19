@@ -9,65 +9,114 @@ export interface DirectoryNode extends NodeIdentity {
   readonly parent?: NodeIdentity;
 }
 
-export type DirectoryResult =
-  | { readonly status: "ready"; readonly nodes: readonly DirectoryNode[] }
-  | { readonly status: "invalid" | "unsupported" };
+export interface PublishedNode extends DirectoryNode {
+  readonly component: string;
+  readonly publication: string;
+}
 
-function isRecord(input: unknown): input is Record<string, unknown> {
+export type Directory =
+  | { readonly status: "ready"; readonly schema: 1; readonly nodes: readonly DirectoryNode[] }
+  | { readonly status: "ready"; readonly schema: 2; readonly epoch: string; readonly revision: number;
+      readonly nodes: readonly PublishedNode[] };
+
+type DirectoryResult = Directory | { readonly status: "invalid" | "unsupported" };
+
+function record(input: unknown): input is Record<string, unknown> {
   return typeof input === "object" && input !== null && !Array.isArray(input);
 }
 
-function isIdentity(input: unknown): input is NodeIdentity & Record<string, unknown> {
-  return isRecord(input)
-    && typeof input.id === "string" && input.id.length > 0
-    && typeof input.owner === "string" && input.owner.length > 0;
+export function fields(input: unknown, names: readonly string[]): input is Record<string, unknown> {
+  return record(input) && Object.keys(input).every(key => names.includes(key));
 }
 
-function isNode(input: unknown): input is DirectoryNode {
-  return isIdentity(input)
-    && typeof input.slot === "string"
-    && typeof input.module === "string"
-    && /^\/components\/[a-z][a-z0-9-]*\/[a-zA-Z0-9_-]+\.js$/.test(input.module)
-    && (!("parent" in input) || isIdentity(input.parent));
+export function identity(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{32}$/.test(value);
+}
+
+export function counter(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function reference(value: unknown): NodeIdentity | null {
+  if (!record(value) || typeof value.id !== "string" || !/^[a-zA-Z0-9_.-]+$/.test(value.id)
+    || typeof value.owner !== "string" || !value.owner.trim()) return null;
+  return Object.freeze({ id: value.id, owner: value.owner });
+}
+
+/** 只投影旧协议的字段，不能将扩展字段当成可信发布身份。 */
+function base(input: unknown): DirectoryNode | null {
+  const ref = reference(input);
+  if (!ref || !record(input) || typeof input.slot !== "string" || !/^[a-z][a-z0-9-]*$/.test(input.slot)
+    || typeof input.module !== "string" || !/^\/components\/[a-z][a-z0-9-]*\/[a-zA-Z0-9_-]+\.js$/.test(input.module)) return null;
+  const parent = reference(input.parent);
+  if ("parent" in input ? !parent : input.slot !== "main") return null;
+  return Object.freeze({ ...ref, slot: input.slot, module: input.module, ...(parent && { parent }) });
 }
 
 export function nodeKey(node: NodeIdentity): string {
   return JSON.stringify([node.id, node.owner]);
 }
 
-function hasValidParentChains(nodes: readonly DirectoryNode[]): boolean {
-  const byKey = new Map(nodes.map((node) => [nodeKey(node), node]));
-  if (byKey.size !== nodes.length) return false;
-  for (const node of nodes) {
-    const visited = new Set([nodeKey(node)]);
-    let parent = node.parent;
-    while (parent) {
-      const key = nodeKey(parent);
-      const entry = byKey.get(key);
-      if (!entry || visited.has(key)) return false;
-      visited.add(key);
-      parent = entry.parent;
+function tree<T extends DirectoryNode>(input: unknown, decode: (raw: unknown) => T | null): readonly T[] | null {
+  if (!Array.isArray(input)) return null;
+  const nodes = new Map<string, T>();
+  const slots = new Set<string>();
+  for (const raw of input) {
+    const node = decode(raw);
+    if (!node || nodes.has(nodeKey(node))) return null;
+    nodes.set(nodeKey(node), node);
+    if (node.parent) {
+      const key = JSON.stringify([nodeKey(node.parent), node.slot]);
+      if (slots.has(key)) return null;
+      slots.add(key);
     }
   }
-  return true;
+  const checked = new Set<T>();
+  for (const node of nodes.values()) {
+    const path = new Set<T>();
+    let current = node;
+    while (!checked.has(current) && current.parent) {
+      const parent = nodes.get(nodeKey(current.parent));
+      if (!parent || path.has(current)) return null;
+      path.add(current);
+      current = parent;
+    }
+    for (const entry of path) checked.add(entry);
+  }
+  return Object.freeze([...nodes.values()]);
 }
 
-/** 校验目录协议和模块地址，再交给浏览器模块加载器。 */
+/** 仅桌面目录和明确选定的普通页新版目录允许发布字段。 */
+export function publishedNodes(input: unknown): readonly PublishedNode[] | null {
+  const publications = new Set<string>();
+  const components = new Set<string>();
+  return tree(input, raw => {
+    const node = base(raw);
+    if (!node || !fields(raw, ["id", "owner", "slot", "module", "parent", "component", "publication"])
+      || (node.parent && !fields(raw.parent, ["id", "owner"]))) return null;
+    const { component, publication } = raw;
+    if (typeof component !== "string" || component !== node.module.split("/")[2]
+      || !identity(publication) || publications.has(publication) || components.has(component)) return null;
+    publications.add(publication);
+    components.add(component);
+    return Object.freeze({ ...node, component, publication });
+  });
+}
+
+/** 解码完整快照，不从上次有效目录补全字段。 */
 export function decodeDirectory(data: string): DirectoryResult {
   let input: unknown;
-  try {
-    input = JSON.parse(data);
-  } catch {
-    return { status: "invalid" };
+  try { input = JSON.parse(data); }
+  catch { return { status: "invalid" }; }
+  if (!record(input)) return { status: "invalid" };
+  if (input.schema === 1) {
+    const nodes = tree(input.nodes, base);
+    return nodes ? Object.freeze({ status: "ready", schema: 1, nodes }) : { status: "invalid" };
   }
-  return validateDirectory(input);
-}
-
-export function validateDirectory(input: unknown): DirectoryResult {
-  if (!isRecord(input)) return { status: "invalid" };
-  if (input.schema !== 1) return { status: "unsupported" };
-  if (!Array.isArray(input.nodes) || !input.nodes.every(isNode) || !hasValidParentChains(input.nodes)) {
-    return { status: "invalid" };
-  }
-  return { status: "ready", nodes: input.nodes };
+  if (input.schema !== 2) return { status: "unsupported" };
+  const { epoch, revision } = input;
+  if (!fields(input, ["schema", "epoch", "revision", "nodes"])) return { status: "invalid" };
+  if (!identity(epoch) || !counter(revision)) return { status: "invalid" };
+  const nodes = publishedNodes(input.nodes);
+  return nodes ? Object.freeze({ status: "ready", schema: 2, epoch, revision, nodes }) : { status: "invalid" };
 }
