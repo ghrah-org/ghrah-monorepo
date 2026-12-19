@@ -46,6 +46,15 @@ class ExecutionCheckpoint:
     waiting_id: str | None = None
     skill_prompt: str | None = None
 
+    @property
+    def active_inputs(self) -> list[ModelInput]:
+        """仅本轮输入参与调用去重、续跑和结束回复选择。旧检查点没有历史工具。"""
+        return (
+            self.inputs[self.uncompressed_history[1] :]
+            if self.uncompressed_history
+            else self.inputs
+        )
+
     def model_inputs(self) -> tuple[ModelInput, ...]:
         """仅在本次请求末尾附加冻结的技能正文，避免写入对话历史。"""
         if self.skill_prompt is None:

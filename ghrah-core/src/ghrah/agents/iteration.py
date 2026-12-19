@@ -14,6 +14,7 @@ from ghrah.agents.branch_tools import default_bindings, require_selected_binding
 from ghrah.agents.configuration_updates import Update, adopt, pending
 from ghrah.agents.managed_compaction import record_selection
 from ghrah.agents.skill_catalog import bound_skills_message
+from ghrah.agents.tool_projection import prepare_history
 from ghrah.agents.turn_contracts import ModelCandidate, ModelToolSupport, TurnAdmission
 from ghrah.agents.turn_state import ExecutionCheckpoint, ToolCall, ToolResult
 from ghrah.chat.actor import Message, ModelError
@@ -286,6 +287,10 @@ async def prepare_request(
     if policy is None:
         raise CoreError("MODEL_CONFIGURATION_UNAVAILABLE", "缺少工具声明快照")
     tools = policy.managed if managed else policy.legacy
+    if selection is not None:
+        prepare_history(
+            state, structured=not managed or (supports and claim.turn.delivery.exclusive)
+        )
     if managed:
         if (
             selection is None

@@ -8,6 +8,7 @@ import logging
 import sqlite3
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from itertools import groupby
 from typing import TYPE_CHECKING
 
 from ghrah.agents.action_chain import ActionChains
@@ -18,9 +19,10 @@ from ghrah.agents.compaction_input import BATCH_SIZE, KEEP_RECENT, summary_promp
 from ghrah.agents.directory import require_run
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.retirement import require_live_agent
+from ghrah.agents.tool_projection import HistoryTools, text_history
 from ghrah.agents.turn_contracts import ModelInputBudget
 from ghrah.chat.actor import Message, ModelError
-from ghrah.communication.queries import adopted_summary, summary_history, summary_inputs
+from ghrah.communication.queries import adopted_summary, summary_history, turn_record
 from ghrah.communication.records import DeliveryClaim, TurnRecord
 from ghrah.communication.turn_control import require_claim, require_head
 from ghrah.errors import CoreError
@@ -162,16 +164,31 @@ class BranchCompactions:
             KEEP_RECENT,
             BATCH_SIZE,
         )
+        if not rows:
+            return None
+        # 只读取已选前缀，摘要和文本端点看到相同的工具记录。
+        context = context_at(
+            self._db, lease.run.agent_id, lease.expected_head, turns=[r["turn_id"] for r in rows]
+        )
+        tools = HistoryTools(self._db, lease.run.agent_id, lease.branch_id, context)
+        groups = {key: tuple(g) for key, g in groupby(context.entries, key=lambda e: e.turn_id)}
         turns = []
         prompt = None
         replaced = [Message("user", "此前对话摘要：\n" + previous)] if previous is not None else []
         first, last = None, None
         for row in rows:
-            turn, inputs = summary_inputs(self._db, row)
+            turn = turn_record(row)
+            group = groups[turn.turn_id]
+            projected = tools.turn(group)
+            if not projected:
+                break
+            if tools.completion(group[-1]) is not None:
+                projected.append(Message("assistant", row["reply_text"]))
+            inputs = text_history(projected)
             if any(block.type != "text" for item in inputs for block in item.blocks):
                 break
             turns.append(
-                {"input": "\n".join(item.text for item in inputs), "reply": row["reply_text"]}
+                {"input": "\n".join(item.text for item in inputs[:-1]), "reply": inputs[-1].text}
             )
             candidate = summary_prompt(model, turns, previous=previous or "")
             if candidate is None:
@@ -180,7 +197,7 @@ class BranchCompactions:
             prompt = candidate
             first = first or turn
             last = turn
-            replaced.extend((*inputs, Message("assistant", row["reply_text"])))
+            replaced.extend(inputs)
         if first is None or last is None or prompt is None:
             return None
         size = encoded_size(previous or "") + sum(

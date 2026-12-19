@@ -39,10 +39,12 @@ def test_quarter_output_reserve_at_soft_and_hard_boundaries(tmp_path, name, wind
     with AgentsConfig(database) as config:
         config.create_provider("test-provider", "openai", "http://127.0.0.1/v1")
     endpoint = _register_model(database, name, window)
-    assert EndpointTokenLimits.resolve(endpoint) == EndpointTokenLimits(window, 2_048)
+    assert EndpointTokenLimits.resolve(endpoint) == EndpointTokenLimits(
+        window, 2_048, responses=True
+    )
     output = window // 4
     limits = EndpointTokenLimits.resolve(endpoint, output_override=output)
-    assert limits == EndpointTokenLimits(window, output)
+    assert limits == EndpointTokenLimits(window, output, responses=True)
     message = {"role": "user", "text": ""}
     request = {"messages": [message]}
     overhead = limits.measure(request, None).estimated_input_tokens

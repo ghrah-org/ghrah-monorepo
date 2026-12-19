@@ -16,11 +16,10 @@ from aiohttp import ClientConnectionError, ClientError, ClientSession, ClientTim
 from ghrah.agents.model_options import ModelOptions
 from ghrah.agents.model_tool_wire import (
     ToolDefinition,
-    chat_dialogue,
     input_wire,
     read_chat_calls,
     read_responses_calls,
-    responses_dialogue,
+    tool_body,
 )
 from ghrah.agents.turn_state import ModelInput
 from ghrah.chat.actor import Message, ModelError, TextModel
@@ -228,25 +227,19 @@ class EndpointModel:
         """在已验证的 Chat Completions 或 Responses 端点续跑工具对话。"""
         if not self.supports_tool_calls:
             raise ModelError("MODEL_TOOLS_UNSUPPORTED")
+        body = {"model": self.model, **tool_body(inputs, tools, responses=self.format == RESPONSES)}
         if self.format == RESPONSES:
-            dialogue, instructions = responses_dialogue(inputs)
+            dialogue = body["input"]
+            body["store"] = False
             # 仅用户消息携带附件。函数调用的可见文本会额外生成一条助手消息。
             sources = (item for item in inputs if isinstance(item, Message) and item.role == "user")
             targets = (item for item in dialogue if item.get("role") == "user")
-            body = {"model": self.model, "input": dialogue, "store": False}
-            if instructions:
-                body["instructions"] = instructions
-            if tools:
-                body["tools"] = [{"type": "function", **tool} for tool in tools]
         else:
-            dialogue = chat_dialogue(inputs)
+            dialogue = body["messages"]
             sources = (item for item in inputs if isinstance(item, Message))
             targets = (
                 item for item in dialogue if item["role"] != "tool" and "tool_calls" not in item
             )
-            body = {"model": self.model, "messages": dialogue}
-            if tools:
-                body["tools"] = [{"type": "function", "function": tool} for tool in tools]
         await self._attach_assets(list(zip(targets, sources, strict=True)), token, read)
         return await self._send(body)
 

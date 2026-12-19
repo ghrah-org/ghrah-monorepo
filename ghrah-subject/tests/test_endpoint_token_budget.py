@@ -33,12 +33,14 @@ def _endpoint(window, cap, *, api_format="openai.chat_completions", stale=False)
 def test_model_capacity_defaults_and_input_boundary(window, cap, expected, api_format):
     endpoint = _endpoint(window, cap, api_format=api_format)
     limits = EndpointTokenLimits.resolve(endpoint)
-    assert limits == EndpointTokenLimits(window, expected)
+    responses = api_format == "openai.responses"
+    assert limits == EndpointTokenLimits(window, expected, responses)
+    assert EndpointTokenLimits.from_wire(limits.wire()) == limits
     assert EndpointTokenLimits.resolve(endpoint, output_override=cap) == EndpointTokenLimits(
-        window, cap
+        window, cap, responses
     )
     assert EndpointTokenLimits.resolve(endpoint, output_override=cap + 1) == EndpointTokenLimits(
-        window, cap
+        window, cap, responses
     )
 
     # 按本地 UTF-8 估算器构造恰好用尽输入余量的请求，包含消息封装开销。

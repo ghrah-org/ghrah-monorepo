@@ -6,7 +6,8 @@ from typing import NotRequired, TypedDict
 
 from ghrah.agents.agent_state import context_at, context_references
 from ghrah.agents.branch_fork import dialogue
-from ghrah.chat.actor import Message
+from ghrah.agents.tool_projection import HistoryTools
+from ghrah.agents.turn_state import ModelInput
 from ghrah.chat.content import content_blocks
 from ghrah.communication.records import (
     BranchTarget,
@@ -165,14 +166,21 @@ def turn_record(row: sqlite3.Row) -> TurnRecord:
     return turn
 
 
-def turn_context(db: sqlite3.Connection, turn: TurnRecord) -> tuple[tuple[Message, ...], int]:
+def turn_context(
+    db: sqlite3.Connection, turn: TurnRecord, *, structured: bool = True
+) -> tuple[tuple[ModelInput, ...], int]:
     """只读领取时的基点，之后的回复、结算和摘要均不可见。"""
     with read_snapshot(db):
         parent = turn_parent(db, turn.turn_id)
         if parent is None:
             raise CoreError("STALE_DELIVERY", "领取尚未关联轮次起点")
         context = context_at(db, turn.delivery.agent_id, parent)
-        return dialogue(context), int(context.summary is not None)
+        tools = (
+            HistoryTools(db, turn.delivery.agent_id, turn.delivery.branch_id, context)
+            if structured
+            else None
+        )
+        return dialogue(context, tools), int(context.summary is not None)
 
 
 def turn_has_attachments(db: sqlite3.Connection, turn: DeliveryView) -> bool:
@@ -208,21 +216,6 @@ def adopted_summary(db: sqlite3.Connection, agent_id: str, head: str | None) -> 
         return None
     with read_snapshot(db):
         return context_references(db, agent_id, head)[0]
-
-
-def summary_inputs(
-    db: sqlite3.Connection, row: sqlite3.Row
-) -> tuple[TurnRecord, tuple[Message, ...]]:
-    """按轮内采用顺序返回触发消息与补充，供正式摘要逐条比对。"""
-    turn = turn_record(row)
-    extras = db.execute(
-        TURN_VIEW + " WHERE c.turn_id=? AND c.position>0 ORDER BY c.position",
-        (turn.turn_id,),
-    )
-    return turn, (
-        turn.message.prompt(),
-        *(delivery_view(extra).message.prompt() for extra in extras),
-    )
 
 
 def summary_history(

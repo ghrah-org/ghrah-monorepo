@@ -83,7 +83,20 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
                     ]
                 )
             return _reply(text="查询会话", calls=[_function("call_a"), _function("call_b")])
-        ids = [item["tool_call_id"] for item in messages if item["role"] == "tool"]
+        start = max(i for i, item in enumerate(messages) if item["role"] == "user")
+        ids = [item["tool_call_id"] for item in messages[start:] if item["role"] == "tool"]
+        if ids == ["bad", "effect"]:
+            assert messages[start - 1] == {"role": "assistant", "content": "已读取"}
+            assert [item["tool_call_id"] for item in messages[start - 3 : start - 1]] == [
+                "call_a",
+                "call_b",
+            ]
+            assert messages[start - 4]["content"] == "查询会话"
+            assert [c["id"] for c in messages[start - 4]["tool_calls"]] == ["call_a", "call_b"]
+            assert all(
+                json.loads(i["content"])["agent"]["branch_id"]
+                for i in messages[start - 3 : start - 1]
+            )
         if ids == ["revoked"]:
             assert json.loads(messages[-1]["content"]) == {"error": "ABILITY_DENIED"}
         elif ids == ["bad", "effect"]:

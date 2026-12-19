@@ -85,7 +85,11 @@ class TurnBudget:
             texts = tuple(item for item in state.inputs if isinstance(item, Message))
             structured = bool(tools) or len(texts) != len(state.inputs)
             if (structured or changing) and managed and state.uncompressed_history is not None:
-                budget = await self._compact_managed(execution, signal, factory, measure, budget)
+                start, end = state.uncompressed_history
+                if start < end or state.iterations == 0:
+                    budget = await self._compact_managed(
+                        execution, signal, factory, measure, budget
+                    )
             elif (
                 not structured
                 and not changing
@@ -192,6 +196,8 @@ class TurnBudget:
         observations = self._compactions.observations
         observations.record_automatic(claim, "running")
         prefix = HistoryPrefix(*state.uncompressed_history)
+        # 压缩停止后仍保留本轮起点，避免把旧工具当成本轮已执行的调用。
+        exhausted = (prefix.end, prefix.end)
         inputs = state.inputs
         previous = budget
         replacements = []
@@ -216,27 +222,29 @@ class TurnBudget:
                         else "SUMMARY_OVER_BUDGET"
                     )
                     observations.record_automatic(claim, "unchanged", reason)
-                    state.uncompressed_history = None
+                    state.uncompressed_history = exhausted
                     return budget
                 candidate, prefix, replacement = result
                 replacements.append(replacement)
                 revised = measure(candidate)
                 if revised.encoded_bytes >= previous.encoded_bytes:
                     observations.record_automatic(claim, "unchanged", "SUMMARY_NOT_SHORTER")
-                    state.uncompressed_history = None
+                    state.uncompressed_history = exhausted
                     return budget
                 if revised.fits_ipc and revised.fits_model_context is not False:
                     break
                 previous, inputs = revised, list(candidate)
         except (CoreError, ModelError) as exc:
             self._messages.require_claim(claim)
-            state.uncompressed_history = None
+            state.uncompressed_history = exhausted
             observations.record_automatic(claim, "failed", exc.code)
             return budget
         state.inputs = list(candidate)
         state.replacements += tuple(replacements)
         state.uncompressed_history = (
-            (prefix.start, prefix.end) if prefix.summarizable(state.inputs) is not None else None
+            (prefix.start, prefix.end)
+            if prefix.summarizable(state.inputs)
+            else (prefix.end, prefix.end)
         )
         observations.record_budget(claim, revised)
         observations.record_automatic(claim, "compacted")

@@ -11,6 +11,7 @@ from ghrah.agents.directory import AgentRun, require_agent, require_run
 from ghrah.agents.execution_policy import SlotLimits
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.turn_contracts import BranchAdmission, ModelCandidate, TurnAdmission
+from ghrah.agents.turn_state import ModelInput
 from ghrah.agents.turn_tool_policies import TurnToolPolicies
 from ghrah.chat.actor import MAX_REPLY_BYTES, Message
 from ghrah.communication.acceptance import (
@@ -402,9 +403,10 @@ class MessageService:
 
     def context(self, claim: DeliveryClaim) -> tuple[Message, ...]:
         """读取本轮基点可见的近期对话。"""
-        return self.history_inputs(claim)[0]
+        items, _ = turn_context(self._db, self.require_claim(claim), structured=False)
+        return tuple(item for item in items if isinstance(item, Message))
 
-    def history_inputs(self, claim: DeliveryClaim) -> tuple[tuple[Message, ...], int]:
+    def history_inputs(self, claim: DeliveryClaim) -> tuple[tuple[ModelInput, ...], int]:
         """同时读取历史与原文起点，避免把独立摘要算作某一轮的用户补充。"""
         return turn_context(self._db, self.require_claim(claim))
 

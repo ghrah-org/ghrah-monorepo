@@ -184,6 +184,9 @@ async def test_write_full_arguments_and_fold_tool_history(tmp_path, monkeypatch)
 
     async def model(request):
         messages = (await request.json())["messages"]
+        if messages[-1].get("content") == "核对历史":
+            captured.append(messages)
+            return _reply(text="核对完成")
         if messages[-1]["role"] != "tool":
             return _reply(calls=[_function("write1", "write_file", json.dumps(args))])
         captured.append(messages)
@@ -223,6 +226,14 @@ async def test_write_full_arguments_and_fold_tool_history(tmp_path, monkeypatch)
             await call(_RESPOND, {**params, "answers": {"approve": True}})
             await _wait_state(database, turn, "completed")
             assert (workspace / "large.txt").read_text() == content
+            sent = await call(_SEND, {**scope, "client_request_id": "verify", "text": "核对历史"})
+            follow = await _wait_delivery(database, sent["deliveries"][0]["delivery_id"])
+            await _wait_state(database, follow, "completed")
+            assert captured[2] == [
+                *captured[1],
+                {"role": "assistant", "content": "已完成"},
+                {"role": "user", "content": "核对历史"},
+            ]
             projected = json.loads(captured[0][-2]["tool_calls"][0]["function"]["arguments"])
             result = json.loads(captured[1][-1]["content"])
             with closing(sqlite3.connect(database)) as db:

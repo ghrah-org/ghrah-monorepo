@@ -46,9 +46,9 @@ class Model:
                 self.during()
             return MeteredReply(call_id, "test", "model", None, None, None, self.calls)
         assert self.results is not None
-        assert {item.call_id: item.value for item in inputs if isinstance(item, ToolResult)} == (
-            self.results
-        )
+        current = inputs[-len(self.calls) :]
+        assert all(isinstance(item, ToolResult) for item in current)
+        assert {item.call_id: item.value for item in current} == self.results
         return "已结算"
 
 
@@ -192,6 +192,15 @@ async def test_managed_end_task_settles_once_and_skips_remaining_calls(tmp_path,
                 ("late", "pending"),
             ]
             assert json.loads(rows[0][2]) == {"response": "原始结算文本"}
+            core.messages.accept_external("viewer", target, Submission("next", "继续"))
+            next_run = core.agents.attach_run(agent, "next")
+            inputs, _ = core.messages.history_inputs(core.claim_next(next_run, 1))
+            assert inputs == (
+                Message("user", "结束任务"),
+                end,
+                ToolResult("finish", {"response": "原始结算文本"}),
+                Message("assistant", "原始结算文本"),
+            )
         assert db.execute(
             "SELECT count(*) FROM messages WHERE sender_turn_id = ?", (result.turn_id,)
         ).fetchone() == (1,)

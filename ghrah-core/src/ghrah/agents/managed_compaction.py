@@ -1,4 +1,4 @@
-"""只压缩受管轮次已完成的纯文本历史。"""
+"""按完整问答压缩受管轮次历史，保留调用和结果的相对顺序。"""
 
 import json
 import sqlite3
@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ghrah.agents.compaction_input import BATCH_SIZE, KEEP_RECENT, summary_prompt, summary_text
+from ghrah.agents.model_tool_wire import input_wire
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.turn_state import ModelInput
 from ghrah.chat.actor import Message, ModelError
@@ -28,7 +29,12 @@ class HistoryPrefix:
         prompts = []
         for index in range(self.start, self.end):
             item = inputs[index]
-            if not isinstance(item, Message) or any(b.type != "text" for b in item.blocks):
+            if not isinstance(item, Message):
+                if not prompts:
+                    break
+                prompts.append(json.dumps(input_wire(item), ensure_ascii=False))
+                continue
+            if any(b.type != "text" for b in item.blocks):
                 break
             if item.role == "user":
                 prompts.append(item.text)

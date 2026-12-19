@@ -275,8 +275,7 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
 
                     async def step_for_turn(self, inputs, tools, call_id):
                         assert [tool.ref for tool in tools] == [EXECUTE_TOOL]
-                        results = [item for item in inputs if isinstance(item, ToolResult)]
-                        if not results:
+                        if not isinstance(inputs[-1], ToolResult):
                             return MeteredReply(
                                 call_id,
                                 "test",
@@ -295,7 +294,12 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
                                     ),
                                 ),
                             )
-                        assert results[-1] == ToolResult("mcp-origin", {"content": "managed"})
+                        assert inputs[-1] == ToolResult("mcp-origin", {"content": "managed"})
+                        ids = [item.call_id for item in inputs if isinstance(item, ToolCall)]
+                        assert len(ids) == len(set(ids))
+                        assert ids == [
+                            item.call_id for item in inputs if isinstance(item, ToolResult)
+                        ]
                         return "完成"
 
                 core.messages.accept_external("viewer", target, Submission("mcp", "MCP"))

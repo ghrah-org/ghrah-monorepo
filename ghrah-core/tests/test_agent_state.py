@@ -4,6 +4,7 @@ import json
 import sqlite3
 from contextlib import closing
 from dataclasses import asdict
+from unittest.mock import AsyncMock
 
 import pytest
 from ghrah.ability.builtin.core_tools import core_tools
@@ -45,6 +46,8 @@ class _TwoTools:
 class _Summary:
     async def step(self, inputs, tools):
         assert not tools and "初始请求" in inputs[-1].text
+        reply = json.loads(inputs[-1].text)["turns"][0]["reply"]
+        assert '"tool_call"' in reply and "甲" in reply and "乙" in reply
         return "摘要"
 
 
@@ -306,3 +309,47 @@ def test_fork_keeps_attachment_origin_and_requires_fresh_lease(tmp_path):
         with pytest.raises(CoreError, match="其他项目"):
             with assets.lease(denied, "domain", core.messages.context(denied)):
                 pytest.fail("跨项目引用不得领取附件")
+
+
+@pytest.mark.parametrize("structured", [True, False])
+async def test_completed_tool_history_is_reconstructed_after_restart(tmp_path, structured):
+    from ghrah.agents.model_tool_wire import chat_dialogue, responses_dialogue
+    from ghrah.chat.actor import Message
+
+    path = tmp_path / "state.db"
+    model = _TwoTools()
+    with (
+        open_core(path, templates=(AgentTemplate("worker"),)) as core,
+        closing(AbilityLibrary(core, None, core_tools)),
+    ):
+        target, run, host, *_ = _prepare(core)
+        agent, branch = target.agent_id, target.branch_id
+        core.messages.accept_external("viewer", target, Submission("first", "初始请求"))
+        assert (await core.run_next(run, model)).reply.text == "原轮结尾"
+        assert core.archives.seal_branch(agent, branch, "archive")
+        assert len(host.calls) == 2
+        core.agents.detach_run(run)
+
+    with open_core(path) as core, closing(AbilityLibrary(core, None, core_tools)):
+        registry = core.abilities.component_tools
+        registry.register_definition(SOURCE, DEFINITION)
+        registry.admit(FIRST)
+        registry.register(FIRST, SOURCE.contract, (REF,), host.execute)
+        run = core.agents.attach_run(agent, "new")
+        model.supports_tool_calls = structured
+        model.prepare = AsyncMock(return_value="rev")
+        core.messages.accept_external("viewer", target, Submission("follow", "继续"))
+        turn = await core.run_next(run, model)
+        assert turn.reply.text == "另一个回答"
+        assert len(host.calls) == 2
+        previous, follow = model.requests[-2:]
+        if structured:
+            assert follow == (*previous, Message("assistant", "原轮结尾"), Message("user", "继续"))
+            assert chat_dialogue(follow)[2]["content"] == "检查\n预览"
+            assert responses_dialogue(follow)[0][1]["content"] == "检查\n预览"
+        else:
+            assert all(isinstance(item, Message) for item in follow)
+            assert follow[-1].text == "继续"
+            evidence = follow[-2].text
+            assert evidence.endswith("原轮结尾")
+            assert all(s in evidence for s in ["检查", "预览", "one", "two", "甲", "乙"])

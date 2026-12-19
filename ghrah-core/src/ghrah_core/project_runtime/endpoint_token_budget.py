@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from json import dumps
 
 from agentconf.models.resolved import ResolvedModelEndpoint
+from ghrah.agents.model_tool_wire import read_inputs, tool_body
 from ghrah.agents.turn_contracts import ModelInputBudget
 from ghrah_kernel.payloads import encode_payload
 
@@ -24,6 +24,7 @@ class EndpointTokenLimits:
 
     window: int | None
     output: int
+    responses: bool = False
 
     @classmethod
     def resolve(
@@ -56,7 +57,11 @@ class EndpointTokenLimits:
             output = min(output, cap)
         if window is not None:
             output = min(output, window - 1)
-        return cls(window, output) if output >= minimum else None
+        return (
+            cls(window, output, endpoint.connection.api_format == "openai.responses")
+            if output >= minimum
+            else None
+        )
 
     @classmethod
     def from_wire(cls, value: object) -> EndpointTokenLimits | None:
@@ -70,12 +75,16 @@ class EndpointTokenLimits:
             and output > 0
             and (window is None or (type(window) is int and output < window))
         ):
-            return cls(window, output)
+            return cls(window, output, value.get("responses") is True)
         return None
 
     def wire(self) -> dict[str, int | None]:
         """返回不含凭证的有效 Token 预算。"""
-        return {"window": self.window, "output": self.output}
+        return {
+            "window": self.window,
+            "output": self.output,
+            **({"responses": True} if self.responses else {}),
+        }
 
     def cap_response(self, api_format: str, body: dict) -> None:
         """将预留输出上限传给实际模型接口。"""
@@ -92,47 +101,14 @@ class EndpointTokenLimits:
                 context_window_tokens=self.window,
                 reserved_output_tokens=self.output,
             )
-        messages = [_visible_message(item) for item in request["messages"]]
-        tools = request.get("tools")
-        content: dict = {"messages": messages}
-        if isinstance(tools, list) and tools:
-            content["tools"] = [{"type": "function", "function": item} for item in tools]
-        # 预留服务端消息角色与协议包裹开销。
-        framing = 16 + 8 * (len(messages) + len(content.get("tools", ())))
+        messages = request["messages"]
+        tools = request.get("tools") or ()
+        content = tool_body(read_inputs(messages), tuple(tools), responses=self.responses)
+        # 按实际分组后的消息计入角色与协议包裹开销，系统指令独立计一条。
+        count = len(content["input" if self.responses else "messages"])
+        framing = 16 + 8 * (count + int("instructions" in content) + len(tools))
         estimate = len(encode_payload(content)) + framing
         return ModelInputBudget(encoded_bytes, ipc_limit, estimate, self.window, self.output)
-
-
-def _visible_message(value: object) -> object:
-    """覆盖工具参数和结果在模型协议中的 JSON 字符串表示。"""
-    if not isinstance(value, dict):
-        return value
-    call = value.get("tool_call")
-    if isinstance(call, dict):
-        return {
-            "role": "assistant",
-            "content": call.get("visible_text"),
-            "tool_calls": [
-                {
-                    "id": call.get("call_id"),
-                    "type": "function",
-                    "function": {
-                        "name": call.get("name"),
-                        "arguments": dumps(
-                            call.get("arguments"), ensure_ascii=False, separators=(",", ":")
-                        ),
-                    },
-                }
-            ],
-        }
-    result = value.get("tool_result")
-    if isinstance(result, dict):
-        return {
-            "role": "tool",
-            "tool_call_id": result.get("call_id"),
-            "content": dumps(result.get("value"), ensure_ascii=False, separators=(",", ":")),
-        }
-    return {"role": value.get("role"), "content": value.get("text")}
 
 
 def _declared(value: object, source: str | None) -> int | None:

@@ -224,10 +224,23 @@ def context_references(
     return row, retained + [item["node_id"] for item in path[1:]]
 
 
-def context_at(db: sqlite3.Connection, agent_id: str, node_id: str) -> Context:
+def context_at(
+    db: sqlite3.Connection, agent_id: str, node_id: str, *, turns: list[str] | None = None
+) -> Context:
     """从最近的完整内容按顺序应用增量。纯配置提交不改变 Context。"""
     with read_snapshot(db):
         row, ids = context_references(db, agent_id, node_id)
+        if turns is not None:
+            # 摘要只读取本批原文，不能回到旧分支头越过已采用的摘要检查点。
+            ids = [
+                item[0]
+                for item in db.execute(
+                    """SELECT ids.value FROM json_each(?) ids
+                       JOIN agent_events e ON e.node_id=ids.value
+                       WHERE e.turn_id IN (SELECT value FROM json_each(?)) ORDER BY ids.key""",
+                    (json.dumps(ids), json.dumps(turns)),
+                )
+            ]
         summary = (
             Summary(
                 row["node_id"],
