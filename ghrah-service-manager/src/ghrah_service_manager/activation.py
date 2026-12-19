@@ -52,12 +52,14 @@ async def activate(
     """完成一次域登记、业务就绪和有条件的命名发布。"""
     record = await manager.client.register(instance.domain_id, service.schemes, "initial")
     instance.handles = record["scheme_handles"]
+    manager._check_start_intent(key)
     for scheme in service.schemes:
         if scheme["contract"] == NAMESPACE_CONTRACT:
             manager.namespace = instance.handles[scheme["name"]]
             manager._publisher.handle = manager.namespace
     identity = {**agent, "instance_id": secrets.token_hex(16)} if agent else {}
     instance.ready = await manager._hook(key, "ready", identity)
+    manager._check_start_intent(key)
     if agent and any(instance.ready.get(field) != value for field, value in identity.items()):
         raise RuntimeError("Agent 就绪回执与启动身份不一致")
     model_binding = {}

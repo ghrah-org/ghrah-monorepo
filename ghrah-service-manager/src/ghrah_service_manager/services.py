@@ -7,7 +7,6 @@
 import asyncio
 import secrets
 from copy import deepcopy
-from dataclasses import dataclass
 from itertools import count
 
 from ghrah_kernel.client import RemoteError
@@ -18,17 +17,10 @@ from .agent_intents import AgentIntents
 from .bindings import BindingPublisher, PublicationConflictError
 from .manifest import Service
 from .observer_publication import ServicePublications
-from .recovery import Recovery, retryable, start_job
+from .recovery import StartIntent, retryable, start_job
 from .service_policy import BootPolicy
+from .service_status import ServiceSnapshot, ServiceStatus
 from .timeout_policy import acknowledge_timeouts, finish_timeouts
-
-
-@dataclass(frozen=True, slots=True)
-class ServiceSnapshot:
-    """同一时点的受管实例数及旧管理协议使用的服务视图。"""
-
-    count: int
-    services: dict
 
 
 class ServiceManager:
@@ -61,10 +53,10 @@ class ServiceManager:
         self._enabled: set[str] = set()
         self._desired: dict[str, str] = {}
         self._starting: set[str] = set()
-        self._starts: dict[str, asyncio.Task] = {}
+        self._intents: dict[str, StartIntent] = {}
         self._activation: dict[str, asyncio.Task] = {}
         self._unconfirmed: set[str] = set()
-        self._recovery: dict[str, Recovery] = {}
+        self._view = ServiceStatus(self)
         self._publications = ServicePublications(services, self._hook)
         self._booting = True
         self._closing = False
@@ -97,13 +89,7 @@ class ServiceManager:
 
     async def snapshot(self) -> ServiceSnapshot:
         """在变更边界读取服务状态及实例数量。"""
-        async with self._lock:
-            services = {
-                key: {**self._status(key), **self._publications.status(key)}
-                for key in self.services
-                if key != self.agent_template
-            }
-            return ServiceSnapshot(len(self._running), deepcopy(services))
+        return await self._view.snapshot()
 
     async def _reserve_paths(self) -> None:
         for service in self.services.values():
@@ -115,71 +101,40 @@ class ServiceManager:
             if paths:
                 await self._publisher.commit(self._publisher.batch(paths))
 
-    def _runtime_status(self, key: str) -> dict:
-        status = self._status(key)
-        phase = status["phase"]
-        if key in self._starting:
-            phase = "starting"
-        elif phase == "disabled":
-            phase = "stopped"
-        instance = self._running.get(key)
-        pending = (
-            any(
-                batch is not None and batch.requested and batch.receipt is None
-                for batch in (instance.publication, instance.withdrawal)
-            )
-            if instance
-            else False
-        )
-        enabled, source = (
-            self._policy.status(key) if self._policy else (key in self._enabled, "manifest")
-        )
-        recovery = self._recovery.get(key)
-        if (
-            recovery is not None
-            and recovery.next_at is not None
-            and self._desired.get(key) == "running"
-        ):
-            phase = "restart_wait"
-        return {
-            **status,
-            **(recovery or Recovery()).snapshot(),
-            **self._publications.status(key),
-            "phase": phase,
-            "enabled": enabled,
-            "enabled_source": source,
-            "desired_state": self._desired.get(
-                key, "running" if key in self._enabled else "stopped"
-            ),
-            "publication_pending": pending,
-        }
-
     def runtime_status(self) -> dict:
-        """在事件循环的一次读取中复制一致的运行期状态。"""
-        return deepcopy(
-            {
-                key: self._runtime_status(key)
-                for key in self.services
-                if key != self.agent_template and key not in self.agents
-            }
-        )
+        """读取普通服务的运行状态。"""
+        return self._view.runtime_status()
 
-    def _job(self, key: str, *, recovering: bool = False) -> asyncio.Task:
-        if key not in self._starts:
-            task = asyncio.create_task(start_job(self, key, recovering))
-            # 客户端可能先放弃等待，后台恢复也没有等待者。
-            task.add_done_callback(lambda job: None if job.cancelled() else job.exception())
-            self._starts[key] = task
-        return self._starts[key]
+    def _job(self, key: str, *, recovering: bool = False) -> asyncio.Task[dict]:
+        if self._closing:
+            raise ValueError("系统正在关闭")
+        self._check_agent(key, None)
+        if key not in self.services:
+            raise ValueError(f"未知服务：{key}")
+        intent = self._intents.get(key)
+        if intent is not None and intent.task is not None:
+            return intent.task
+        if intent is None or (not recovering and key not in self._running):
+            intent = self._intents[key] = StartIntent()
+        task = asyncio.create_task(start_job(self, key, intent, recovering), eager_start=False)
+        # 客户端可能先放弃等待，后台恢复也没有等待者。
+        task.add_done_callback(lambda job: None if job.cancelled() else job.exception())
+        intent.task = task
+        return task
+
+    def _retire_intent(self, key: str) -> None:
+        intent = self._intents.pop(key, None)
+        if intent is not None and intent.recovery.wake is not None:
+            intent.recovery.wake.set()
 
     async def start(self, key: str) -> dict:
         """启动服务，重复请求复用同一个正在执行或退避的作业。"""
-        return await asyncio.shield(self._job(key))
+        return deepcopy(await asyncio.shield(self._job(key)))
 
     async def stop(self, key: str) -> dict:
         """停止当前服务并返回协议 v2 状态。"""
-        result = await self.disable(key, modern=True)
-        return {**self._runtime_status(key), "changed": result["changed"]}
+        result = await self._stop_instance(key, modern=True)
+        return {**self._view.runtime(key), "changed": result["changed"]}
 
     async def set_boot_policy(self, key: str, enabled: bool) -> dict:
         """持久化下次开机选择并返回提交后的状态。"""
@@ -189,7 +144,7 @@ class ServiceManager:
             if self._policy is None:
                 raise ValueError("当前实例没有开机策略库")
             changed = self._policy.set_enabled(key, enabled)
-            return {**self._runtime_status(key), "changed": changed}
+            return {**self._view.runtime(key), "changed": changed}
 
     async def _hook(
         self, key: str, action: str, arguments: dict, instance: Instance | None = None
@@ -221,9 +176,10 @@ class ServiceManager:
         """串行处理期望状态和实际进程变更。"""
         if self.agent_template is None or self.agent_intents is None:
             raise ValueError("发行版没有声明 Project Agent 启动模板")
+        identity = identity.copy()
         key = "project-agent:" + identity["agent_id"]
         if action == "status":
-            return self._agent_status(key, identity)
+            return self._view.agent(key, identity)
         async with self.agent_commands:
             self._check_agent(key, identity)
             if self._closing:
@@ -238,28 +194,9 @@ class ServiceManager:
                 "changed": changed or result["changed"],
             }
 
-    def _agent_status(self, key: str, identity: dict) -> dict:
-        self._check_agent(key, identity)
-        running = self.agent_intents.is_running(identity)
-        return {
-            **self._status(key),
-            "desired_state": "running" if running else "stopped",
-            "recovery": self.agent_recovery.get(key),
-        }
-
     def project_agent_statuses(self, project: str, agent_ids: list[str]) -> dict:
-        """在同一次读取中返回项目内一页 Agent 的简要状态。"""
-        if self.agent_intents is None:
-            raise ValueError("发行版没有声明 Project Agent 启动模板")
-        result = {}
-        for agent_id in agent_ids:
-            status = self._agent_status(
-                "project-agent:" + agent_id, {"project_id": project, "agent_id": agent_id}
-            )
-            result[agent_id] = {
-                field: status[field] for field in ("phase", "desired_state", "recovery")
-            }
-        return result
+        """只返回一页 Agent 的阶段、意图和恢复状态。"""
+        return self._view.project_agent_statuses(project, agent_ids)
 
     async def _restore_agents(self, subject: str) -> None:
         if self.agent_intents is None:
@@ -280,30 +217,31 @@ class ServiceManager:
                 except (ValueError, RuntimeError, OSError) as exc:
                     self.failed.setdefault(key, str(exc) or type(exc).__name__)
 
-    def _status(self, key: str, *, changed: bool | None = None) -> dict:
-        instance = self._running.get(key)
-        phase = instance.phase if instance else "disabled"
-        if key in self.failed and not (self._lock.locked() and phase in ("starting", "stopping")):
-            phase = "failed"
-        return {
-            "phase": phase,
-            "instance_id": (
-                instance.ready.get("instance_id", instance.domain_id) if instance else None
-            ),
-            "pid": instance.status["pid"] if instance else None,
-            "details": instance.ready if instance else {},
-            "error": self.failed.get(key),
-            **({"changed": changed} if changed is not None else {}),
-        }
+    async def enable(self, key: str, *, agent: dict | None = None, modern: bool = False) -> dict:
+        """兼容原运行期启动入口，保持原有字段范围。"""
+        if agent is not None:
+            changed = await self._start_instance(key, agent=agent.copy())
+            return self._view.status(key, changed=changed)
+        result = await self.start(key)
+        fields = ("phase", "instance_id", "pid", "details", "error")
+        if modern:
+            fields += ("changed",)
+        return {field: result[field] for field in fields}
 
-    async def enable(
-        self, key: str, *, agent: dict | None = None, modern: bool = False, automatic: bool = False
-    ) -> dict:
-        """启动许可中的服务，完成就绪检查和发布。"""
+    async def _start_instance(
+        self,
+        key: str,
+        *,
+        agent: dict | None = None,
+        intent: StartIntent | None = None,
+        automatic: bool = False,
+    ) -> bool:
         async with self._lock:
             if self._closing:
                 raise ValueError("系统正在关闭")
             self._check_agent(key, agent)
+            if intent is not None:
+                intent.check(self, key)
             if automatic:
                 self._check_start_intent(key)
             if key in self._unconfirmed:
@@ -315,7 +253,7 @@ class ServiceManager:
                 raise ValueError(f"未知服务：{key}")
             if key in self._running:
                 if self._running[key].phase == "ready":
-                    return self._status(key, changed=False if agent or modern else None)
+                    return False
                 await self._remove(key)
             service = self.services[key]
             missing = {
@@ -335,7 +273,8 @@ class ServiceManager:
                 self._desired[key] = "running"
                 self._starting.add(key)
             if automatic:
-                self._recovery[key].attempts += 1
+                assert intent is not None
+                intent.recovery.attempts += 1
             spawn = asyncio.create_task(
                 self.client.spawn(
                     key, service.launch.kind, spawn_key=spawn_key, entry_key=service.launch.key
@@ -345,9 +284,11 @@ class ServiceManager:
                 async with asyncio.timeout(service.start_policy.timeout_ms / 1000):
                     instance = Instance(await asyncio.shield(spawn), generation=generation)
                     self._running[key] = instance
+                    self._check_start_intent(key)
                     operation = asyncio.create_task(activate(self, key, service, instance, agent))
                     self._activation[key] = operation
                     await operation
+                    self._check_start_intent(key)
             except (ValueError, RuntimeError, OSError, asyncio.CancelledError) as exc:
                 self.failed[key] = str(exc) or (
                     "服务启动超时" if isinstance(exc, TimeoutError) else "服务启动已取消"
@@ -367,7 +308,7 @@ class ServiceManager:
                 self._starting.discard(key)
             self.failed.pop(key, None)
             self._publications.ready(key, self._running[key])
-            return self._status(key, changed=True if agent or modern else None)
+            return True
 
     async def _recover_spawn(
         self, key: str, spawn_key: str, spawn: asyncio.Task, generation: int
@@ -401,9 +342,16 @@ class ServiceManager:
             raise RuntimeError(f"服务启动已取消：{key}")
 
     async def disable(self, key: str, *, agent: dict | None = None, modern: bool = False) -> dict:
-        """撤回发布并回收实例，拒绝仍有运行中依赖者的操作。"""
-        if agent is None and key in self._starting and key != self._names:
+        """兼容旧接口的 disabled 阶段和可选 changed 字段。"""
+        return await self._stop_instance(key, agent=agent, modern=modern)
+
+    async def _stop_instance(
+        self, key: str, *, agent: dict | None = None, modern: bool = False
+    ) -> dict:
+        interrupted = agent is None and key in self._starting and key != self._names
+        if interrupted:
             self._desired[key] = "stopped"
+            self._retire_intent(key)
             if operation := self._activation.get(key):
                 if not operation.done():
                     operation.cancel()
@@ -412,7 +360,7 @@ class ServiceManager:
                 raise ValueError("系统正在关闭")
             self._check_agent(key, agent)
             if agent is not None and key not in self.agents:
-                return self._status(key, changed=self.failed.pop(key, None) is not None)
+                return self._view.status(key, changed=self.failed.pop(key, None) is not None)
             if key not in self.services:
                 raise ValueError(f"未知服务：{key}")
             if key == self._names:
@@ -422,8 +370,8 @@ class ServiceManager:
                 raise ValueError(f"{key} 仍有运行中的依赖者：{', '.join(dependents)}")
             if agent is None:
                 self._desired[key] = "stopped"
-                if (recovery := self._recovery.get(key)) and recovery.wake is not None:
-                    recovery.wake.set()
+                if not interrupted:
+                    self._retire_intent(key)
             changed = key in self._running or key in self.failed
             if key in self._running:
                 try:
@@ -432,7 +380,7 @@ class ServiceManager:
                     self.failed[key] = str(exc)
                     raise
             self.failed.pop(key, None)
-            return self._status(key, changed=changed if agent or modern else None)
+            return self._view.status(key, changed=changed if agent or modern else None)
 
     async def _withdraw_paths(self, instance: Instance) -> None:
         if self._publisher.handle is None or instance.publication is None:
@@ -555,13 +503,14 @@ class ServiceManager:
                             raise
                         self.failed[key] += f"，撤回反馈：{exc}"
                     if (
-                        key in recoverable
+                        not self._closing
+                        and key in recoverable
                         and instance.status["exit_code"] != 0
                         and self._desired.get(key) == "running"
                     ):
                         policy = self.services[key].start_policy
                         if policy.max_attempts:
-                            recovery = self._recovery.setdefault(key, Recovery())
+                            recovery = self._intents.setdefault(key, StartIntent()).recovery
                             recovery.mark_failure(policy, self.failed[key])
                             if recovery.attempts < policy.max_attempts:
                                 self._job(key, recovering=True)
@@ -569,13 +518,14 @@ class ServiceManager:
     async def shutdown(self) -> list[str]:
         """按成功启动的反序收束所有服务。"""
         self._closing = True
-        await self._publications.close()
-        for recovery in self._recovery.values():
-            if recovery.wake is not None:
-                recovery.wake.set()
+        jobs = [intent.task for intent in self._intents.values() if intent.task is not None]
+        for key in tuple(self._intents):
+            self._retire_intent(key)
         for operation in self._activation.values():
             if not operation.done():
                 operation.cancel()
+        await self._publications.close()
+        await asyncio.gather(*jobs, return_exceptions=True)
         async with self._lock:
             if self._running:
                 snapshot = await self.client.process_snapshot()

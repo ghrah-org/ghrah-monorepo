@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from ghrah_kernel.client import RemoteError
@@ -108,31 +108,44 @@ class Recovery:
         }
 
 
-async def start_job(manager: ServiceManager, key: str, recovering: bool) -> dict:
+@dataclass(eq=False, slots=True)
+class StartIntent:
+    """一次运行意图跨越多次进程尝试，以对象身份区分停止前后的作业。"""
+
+    recovery: Recovery = field(default_factory=Recovery)
+    task: asyncio.Task[dict] | None = None
+
+    def check(self, manager: ServiceManager, key: str) -> None:
+        """未开始、退避中及等待图锁的旧作业均不得提交。"""
+        if manager._closing or manager._intents.get(key) is not self:
+            raise RuntimeError(f"服务启动已取消：{key}")
+
+
+async def start_job(
+    manager: ServiceManager, key: str, intent: StartIntent, recovering: bool
+) -> dict:
+    """同一意图下串行执行首次启动和后续重试。"""
+    recovery = intent.recovery
+    policy = manager.services[key].start_policy
+    automatic = recovering
     try:
-        manager._check_agent(key, None)
-        if key not in manager.services:
-            raise ValueError(f"未知服务：{key}")
-        recovery = manager._recovery.setdefault(key, Recovery())
-        policy = manager.services[key].start_policy
-        if not recovering and key not in manager._running:
-            recovery.attempts = 0
-        automatic = recovering
         while True:
+            intent.check(manager, key)
             if automatic:
                 if not await recovery.backoff(policy):
                     raise RuntimeError(recovery.last_error or f"服务恢复已取消：{key}")
-                manager._check_start_intent(key)
+                intent.check(manager, key)
             try:
-                result = await manager.enable(key, modern=True, automatic=automatic)
+                changed = await manager._start_instance(key, intent=intent, automatic=automatic)
             except (ValueError, RuntimeError, OSError) as exc:
+                if manager._intents.get(key) is not intent or manager._closing:
+                    raise
                 recovery.mark_failure(policy, manager.failed.get(key) or str(exc))
                 if (
                     not retryable(exc)
                     or key in manager._running
                     or key in manager._unconfirmed
                     or manager._desired.get(key) != "running"
-                    or manager._closing
                     or recovery.attempts >= policy.max_attempts
                 ):
                     if retryable(exc) and recovery.attempts:
@@ -143,8 +156,9 @@ async def start_job(manager: ServiceManager, key: str, recovering: bool) -> dict
                     raise
                 automatic = True
             else:
-                if result["changed"]:
+                if changed:
                     recovery.ready_at = asyncio.get_running_loop().time()
-                return {**manager._runtime_status(key), "changed": result["changed"]}
+                return {**manager._view.runtime(key), "changed": changed}
     finally:
-        manager._starts.pop(key, None)
+        if intent.task is asyncio.current_task():
+            intent.task = None
