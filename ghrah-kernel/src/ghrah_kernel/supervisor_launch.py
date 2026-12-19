@@ -22,10 +22,6 @@ async def resolve_launch(supervisor: Supervisor, state: ServiceState, snapshot: 
         state.phase = "Failed"
         return False
     state.kernel = domain
-    if domain["schemes"] and domain["state"] == "ready" and state.registration is None:
-        state.registration = await supervisor.client.register(
-            domain["domain_id"], supervisor.schemes[state.spec.kind], "initial"
-        )
     await supervisor._kill_current(state)
     state.unconfirmed = None
     return True

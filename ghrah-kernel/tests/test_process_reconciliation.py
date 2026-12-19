@@ -115,3 +115,23 @@ async def test_missing_history_only_retries_previously_submitted_exit():
     await exits.flush(missing)
     assert not exits.pending
     assert client.call.await_args_list == [client.call.await_args] * 3
+
+
+async def test_supervisor_recovers_registration_after_exit_and_retries_failed_close():
+    client = AsyncMock()
+    supervisor = Supervisor(
+        client, [ServiceSpec("names", "namespace")], {"namespace": [{"name": "ns"}]}
+    )
+    state = supervisor.states["names"]
+    state.unconfirmed = Launch("names", "start")
+    state.kernel = domain("names", "start", "original", True) | {"schemes": {"ns": "s"}}
+    client.register.return_value = {**state.kernel, "scheme_handles": {"ns": "r", "other": "t"}}
+    client.close.side_effect = [None, TimeoutError, None]
+    with pytest.raises(TimeoutError):
+        await supervisor._kill_current(state)
+    assert state.handled_exit is None
+    await supervisor._kill_current(state)
+    assert state.handled_exit == "original"
+    client.register.assert_awaited_once_with("original", [{"name": "ns"}], "initial")
+    assert [call.args[0] for call in client.close.await_args_list] == ["r", "t", "t"]
+    client.kill.assert_not_awaited()

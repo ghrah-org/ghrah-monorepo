@@ -169,15 +169,29 @@ class Supervisor:
             self._task = asyncio.create_task(self._run())
 
     async def _release_roots(self, state):
-        registration, state.registration = state.registration, None
+        if (
+            state.unconfirmed
+            and state.kernel
+            and state.kernel["reaped"]
+            and state.kernel.get("schemes")
+            and state.registration is None
+        ):
+            domain = state.kernel["domain_id"]
+            record = await self.client.register(domain, self.schemes[state.spec.kind], "initial")
+            state.registration = state.unconfirmed.check(record, domain)
+        registration = state.registration
         self.registrations.pop(state.spec.service_key, None)
         if registration:
-            for reference in registration["scheme_handles"].values():
+            handles = registration["scheme_handles"].copy()
+            state.registration = {**registration, "scheme_handles": handles}
+            for name, reference in tuple(handles.items()):
                 try:
                     await self.client.close(reference)
                 except RemoteError as exc:
                     if exc.code != "INVALID_HANDLE":
                         raise
+                del handles[name]
+            state.registration = None
 
     async def _kill_current(self, state, *, drain=False):
         try:

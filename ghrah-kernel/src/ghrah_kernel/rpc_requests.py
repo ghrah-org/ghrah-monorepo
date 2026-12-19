@@ -63,7 +63,11 @@ def mapped_limits(rpc: RpcClient, receipt: dict, limits: dict) -> dict:
 
 
 async def _exchange(rpc, operation, **meta):
-    reply = await rpc.exchange({**_COMMON, "operation": operation, **meta}, timeout=4)
+    reply = await rpc.exchange(
+        {**_COMMON, "operation": operation, **meta},
+        timeout=4,
+        creates_invocation=operation == "rpc_reserve",
+    )
     if reply.error:
         raise RemoteError(reply.error)
     return reply

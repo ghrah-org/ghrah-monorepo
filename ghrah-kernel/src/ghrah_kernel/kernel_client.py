@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
-from .client import RemoteError, RpcClient
+from .client import InvokeRejectedError, RemoteError, RpcClient
 from .mapping import MAX_MAPPING_BYTES, ReadOnlyMapping, receive_mapping
 from .mapping_contract import MAPPING_VERSION, SHARED_MAPPING, offer
 from .payloads import decode_payload, encode_payload
@@ -77,7 +77,7 @@ class KernelClient:
         self._budgets: dict[str, tuple[dict, dict]] = {}
 
     async def _request(self, op: str, *, payload: bytes | None = None, **parameters):
-        options = {}
+        options = {"creates_invocation": True} if op == "invoke" else {}
         if op == "invoke" and self._budgets:
             actions, mapped = self._budgets.get(parameters.get("handle"), ({}, {}))
             action = parameters.get("action")
@@ -88,13 +88,10 @@ class KernelClient:
                 options["downstream"] = limit
         reply = await self.rpc.exchange({"op": op, **parameters}, payload, timeout=4, **options)
         if reply.error is not None:
-            if op == "invoke" and reply.error.code in (
-                "INVALID_HANDLE",
-                "REVOKED",
-                "STALE_REFERENCE",
-                "EXPIRED",
-            ):
-                self._budgets.pop(parameters.get("handle"), None)
+            if op == "invoke" and reply.error.code in InvokeRejectedError.codes:
+                if reply.error.code in {"INVALID_HANDLE", "REVOKED", "STALE_REFERENCE", "EXPIRED"}:
+                    self._budgets.pop(parameters.get("handle"), None)
+                raise InvokeRejectedError(reply.error)
             raise RemoteError(reply.error)
         if op == "wait" and REFERENCE in reply.meta:
             selected = self.session.get(RPC_PAYLOAD, {})

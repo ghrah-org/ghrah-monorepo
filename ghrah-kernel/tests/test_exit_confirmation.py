@@ -289,3 +289,26 @@ async def test_frozen_page_stays_immutable_and_long_history_fits_shutdown(kernel
         report = await admin.shutdown()
         assert report["clean"] and report["domain_count"] == 2
         assert report["domains_truncated"] and len(report["domains"]) == 1
+
+
+async def test_registration_replay_tracks_owner_and_never_recreates_roots(kernel):
+    async with connected(kernel, exit_ack=True) as owner, connected(kernel) as other:
+        record = await owner.spawn("one", "ability", spawn_key="key")
+        domain = record["domain_id"]
+        specs = SERVICE_SCHEMES["ability"]
+        receipt = await owner.register(domain, specs, "initial")
+        await denied(other.register(domain, specs, "initial"), "REGISTRATION_CONFLICT")
+        terminal = await owner.kill(domain)
+        await denied(other.register(domain, specs, "initial"), "DOMAIN_RETIRED")
+        await denied(owner.register(domain, specs, "different"), "DOMAIN_RETIRED")
+        await denied(owner.register(domain, specs[:1], "initial"), "DOMAIN_RETIRED")
+        roots = receipt["scheme_handles"]
+        for handle in roots.values():
+            await owner.close(handle)
+        before = kernel.stats()["handles"]
+        replay = await owner.register(domain, specs, "initial")
+        assert replay["reaped"] and replay["state"] == terminal["state"]
+        assert replay["scheme_handles"] == roots
+        assert kernel.stats()["handles"] == before
+        await confirm(owner, identity(record))
+        await denied(owner.register(domain, specs, "initial"), "DOMAIN_RETIRED")

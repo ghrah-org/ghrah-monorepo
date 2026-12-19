@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from .client import RemoteError
+from .client import InvokeRejectedError, RemoteError
 
 if TYPE_CHECKING:
     from .kernel_client import KernelClient
@@ -36,6 +36,8 @@ async def supervision_snapshot(client: KernelClient) -> dict:
 
 def not_created(error: BaseException | None) -> bool:
     """本地等待结束不证明远端未创建，只接受明确的未派发或无效果回执。"""
+    if isinstance(error, InvokeRejectedError):
+        return True
     if not isinstance(error, RemoteError) or error.receipt is None:
         return False
     receipt = error.receipt
