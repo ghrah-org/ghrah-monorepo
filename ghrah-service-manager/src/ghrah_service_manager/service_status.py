@@ -35,9 +35,12 @@ class ServiceStatus:
         """生成旧接口及项目入口共用的实例字段。"""
         instance = self.manager._running.get(key)
         phase = instance.phase if instance else "disabled"
-        if key in self.manager.failed and not (
-            self.manager._lock.locked() and phase in ("starting", "stopping")
-        ):
+        graph = self.manager._graph
+        if key in graph.stops or (key in graph.retiring and instance is not None):
+            phase = "stopping"
+        elif key in graph.reservations:
+            phase = "starting"
+        elif key in self.manager.failed:
             phase = "failed"
         details = deepcopy(instance.ready) if instance else {}
         return {
@@ -53,9 +56,7 @@ class ServiceStatus:
         """返回普通服务的 v2 状态。"""
         status = self.status(key)
         phase = status["phase"]
-        if key in self.manager._starting:
-            phase = "starting"
-        elif phase == "disabled":
+        if phase == "disabled":
             phase = "stopped"
         instance = self.manager._running.get(key)
         pending = (

@@ -39,7 +39,7 @@ def test_watch_skips_transient_snapshot_timeouts():
     async def scenario():
         client = SnapshotClient(3)
         manager = ServiceManager(client, {}, names="names")
-        manager._running["registry"] = SimpleNamespace(domain_id="domain:1")
+        manager._graph.running["registry"] = SimpleNamespace(domain_id="domain:1")
         watch = asyncio.create_task(manager.watch())
         try:
             await asyncio.sleep(0.2)
@@ -57,7 +57,7 @@ def test_watch_still_fails_on_other_control_faults():
     async def scenario():
         client = SnapshotClient(1, code="CALL_FAILED")
         manager = ServiceManager(client, {}, names="names")
-        manager._running["registry"] = SimpleNamespace(domain_id="domain:1")
+        manager._graph.running["registry"] = SimpleNamespace(domain_id="domain:1")
         watch = asyncio.create_task(manager.watch())
         with pytest.raises(RemoteError) as caught:
             await asyncio.wait_for(watch, 1)
@@ -160,3 +160,41 @@ async def test_manager_confirms_only_cleaned_domains_even_without_notifications(
     assert report["clean"] and report["domain_count"] == 6
     assert report["stats"]["domains_confirmed"] == 5
     assert report["stats"]["domains_unconfirmed"] == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="机制夹具使用 POSIX 文件描述符")
+async def test_independent_domain_reaped_before_slow_ready_returns(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "ghrah-kernel/tests"))
+    from _mechanism.bootstrap import open_service_chain
+    from _mechanism.contracts import SERVICE_SCHEMES, mechanism_catalog
+
+    service = Service(
+        mechanism_catalog().select("ability", "ability"), (), SERVICE_SCHEMES["ability"], ()
+    )
+    entered, release = asyncio.Event(), asyncio.Event()
+    async with open_service_chain(assemble=False, exit_ack=True) as host:
+        manager = ServiceManager(host.control, {"slow": service, "other": service})
+        await manager.boot(("other",), agent_subject=None)
+        other = manager._running["other"].domain_id
+        original = manager._hook
+
+        async def hook(key, action, args):
+            if key == "slow" and action == "ready":
+                entered.set()
+                await release.wait()
+            return await original(key, action, args)
+
+        manager._hook = hook
+        slow = asyncio.create_task(manager.start("slow"))
+        try:
+            async with asyncio.timeout(4):
+                await entered.wait()
+                assert (await manager.stop("other"))["phase"] == "stopped"
+                assert (await host.control.status(other))["reaped"]
+                assert not slow.done()
+        finally:
+            release.set()
+            await slow
+            await manager.shutdown()
+    assert host.control.shutdown_report["clean"]
+    assert host.control.shutdown_report["domain_count"] == 2

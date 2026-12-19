@@ -420,3 +420,30 @@ async def test_restore_preserves_other_projects_after_paused_or_failed_start(man
         await manager.shutdown()
     with open_agent_intents(tmp_path) as reopened:
         assert reopened.running() == identities
+
+
+async def test_slow_ready_does_not_block_unrelated_stop(manager):
+    entered, release = asyncio.Event(), asyncio.Event()
+    manager.services["slow"] = manager.services["worker"]
+    await manager.start("worker")
+
+    async def hook(key, action, args):
+        if key == "slow" and action == "ready":
+            entered.set()
+            await release.wait()
+        return {}
+
+    manager._hook = hook
+    slow = asyncio.create_task(manager.start("slow"))
+    try:
+        async with asyncio.timeout(2):
+            await entered.wait()
+            stopped = await manager.stop("worker")
+            assert stopped["phase"] == "stopped"
+            manager.client.kill.assert_awaited_once_with("d1")
+            assert (await manager.snapshot()).services["slow"]["phase"] == "starting"
+            assert not slow.done()
+    finally:
+        release.set()
+        await slow
+    await manager.stop("slow")

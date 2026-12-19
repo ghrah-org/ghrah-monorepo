@@ -20,6 +20,7 @@ from ghrah_kernel.process_reconciliation import (
 )
 
 from .recovery import StartIntent
+from .retirement import remove
 from .timeout_policy import acknowledge_timeouts
 
 if TYPE_CHECKING:
@@ -65,20 +66,15 @@ class PendingLaunch:
 
 
 class Reconciliation:
-    """在服务图锁内提交对账结果。已对外报告失败的启动只能回收。"""
+    """按服务串行核对，不持图锁等待远端。已对外报告失败的启动只能回收。"""
 
     def __init__(self, manager: ServiceManager) -> None:
         self.manager = manager
         self.pending: dict[str, PendingLaunch] = {}
-        self.waiters: dict[str, asyncio.Future] = {}
         self.exits = ExitConfirmations(manager.client)
+        self.applying = asyncio.Lock()
 
-    def interrupt(self, key: str) -> None:
-        """停止只打断本地等待。原请求仍由对账记录持有。"""
-        if waiter := self.waiters.get(key):
-            waiter.cancel()
-
-    async def spawn(self, launch: Launch, generation: int, intent: StartIntent | None) -> dict:
+    async def spawn(self, launch: Launch, generation: int, intent: StartIntent) -> dict:
         """登记请求后等待原始回执，等待丢失时尝试在原期限内接续。"""
         manager = self.manager
         key = launch.service
@@ -89,12 +85,9 @@ class Reconciliation:
             )
         )
         request.add_done_callback(lambda task: None if task.cancelled() else task.exception())
-        pending = PendingLaunch(
-            launch, intent if intent is not None else StartIntent(), generation, request
-        )
-        self.waiters[key] = asyncio.shield(request)
+        pending = PendingLaunch(launch, intent, generation, request)
         try:
-            domain = launch.check(await self.waiters[key])
+            domain = launch.check(await asyncio.shield(request))
         except asyncio.CancelledError:
             self.pending[key] = pending
             raise
@@ -109,9 +102,7 @@ class Reconciliation:
             domain = pending.observe(snapshot)
             if not domain or domain["reaped"] or domain["state"] not in ("starting", "ready"):
                 raise
-            manager._check_start_intent(key)
-            if intent is not None:
-                pending.intent.check(manager, key)
+            manager._graph.check(key)
             by_id = {item["domain_id"]: item for item in snapshot["domains"]}
             for dependency in service.dependencies:
                 instance = manager._running[dependency]
@@ -123,51 +114,64 @@ class Reconciliation:
                     or not instance.matches(actual)
                 ):
                     raise RuntimeError(f"启动对账时依赖已失效：{dependency}") from exc
-        finally:
-            self.waiters.pop(key, None)
         self.pending.pop(key, None)
         return domain
 
     async def reconcile(self, snapshot: dict) -> None:
         """只清理已失去接续资格的旧启动，不向新实例写入任何记录。"""
         for key, pending in tuple(self.pending.items()):
-            domain = pending.observe(snapshot)
-            task = pending.request
-            if domain:
-                if not domain["reaped"]:
-                    domain = pending.launch.check(
-                        await self.manager.client.kill(domain["domain_id"]), pending.domain_id
-                    )
-                if not domain["reaped"]:
-                    self.manager.failed[key] = pending.diagnostic()
-                    continue
-                self.exits.cleaned(pending.launch, domain)
-                if not task.done():
-                    task.cancel()
-                    await asyncio.gather(task, return_exceptions=True)
-                reason = f"启动域 {domain['domain_id']} 已回收，退出码 {domain['exit_code']}"
-            elif task.done() and not task.cancelled() and not_created(task.exception()):
-                reason = "启动请求已明确拒绝，未创建进程域"
-            else:
-                self.manager.failed[key] = pending.diagnostic()
-                continue
-            del self.pending[key]
-            if self.manager._desired.get(key) == "stopped":
-                self.manager.failed.pop(key, None)
-            else:
-                self.manager.failed[key] = reason
+            lock = self.manager._graph.serial[key]
+            # 启动者仍可能用原请求接续，监督不能在它提交前抢先回收。
+            if not lock.locked():
+                async with lock:
+                    if self.pending.get(key) is pending:
+                        await self._settle(key, pending, snapshot)
 
-    async def refresh(self) -> None:
+    async def _settle(self, key: str, pending: PendingLaunch, snapshot: dict) -> None:
+        domain = pending.observe(snapshot)
+        task = pending.request
+        if domain:
+            if not domain["reaped"]:
+                domain = pending.launch.check(
+                    await self.manager.client.kill(domain["domain_id"]), pending.domain_id
+                )
+            if not domain["reaped"]:
+                self.manager.failed[key] = pending.diagnostic()
+                return
+            self.exits.cleaned(pending.launch, domain)
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            reason = f"启动域 {domain['domain_id']} 已回收，退出码 {domain['exit_code']}"
+        elif task.done() and not task.cancelled() and not_created(task.exception()):
+            reason = "启动请求已明确拒绝，未创建进程域"
+        else:
+            self.manager.failed[key] = pending.diagnostic()
+            return
+        del self.pending[key]
+        if self.manager._desired.get(key) == "stopped":
+            self.manager.failed.pop(key, None)
+        else:
+            self.manager.failed[key] = reason
+
+    async def refresh(self, service: str | None = None) -> None:
         """主动核对一次。暂时无法读取时保留责任，由后续监督继续核对。"""
         if not self.pending:
             return
         try:
             async with asyncio.timeout(1):
-                await self.reconcile(await supervision_snapshot(self.manager.client))
+                snapshot = await supervision_snapshot(self.manager.client)
+                if service is None:
+                    await self.reconcile(snapshot)
+                elif pending := self.pending.get(service):
+                    # 主动核对由持有该服务操作锁的调用方发起。
+                    await self._settle(service, pending, snapshot)
         except (RuntimeError, OSError) as exc:
             if not transient_snapshot(exc):
                 raise
             for key, pending in self.pending.items():
+                if service is not None and service != key:
+                    continue
                 pending.observation = f"对账超时或视图已过期，{exc}"
                 self.manager.failed[key] = pending.diagnostic()
 
@@ -208,72 +212,88 @@ class Reconciliation:
                 if not transient_snapshot(exc) or failures >= 3:
                     raise
                 continue
-            by_id = {domain["domain_id"]: domain for domain in snapshot["domains"]}
-            # 就绪钩子可能占着锁，命名根退出须能打断正在执行的引导。
-            root = manager._running.get(manager._names)
-            if root is not None and root.domain_id in by_id:
-                self._check_names_exit(root.launch.check(by_id[root.domain_id], root.domain_id))
-            # 通知可能溢出。引导期间或最后一个服务退出后仍以快照核对待办。
-            await acknowledge_timeouts(
-                manager.client,
-                snapshot["policy_requests"],
-                by_id,
-                manager._running,
-                manager._desired,
-            )
-            if manager._booting and not self.pending:
-                continue
-            async with manager._lock:
+            async with self.applying:
                 if manager._closing:
                     return
-                await self.reconcile(snapshot)
-                await self.exits.flush(snapshot)
-                if manager._booting:
-                    continue
-                await self._retire_exits(by_id)
+                await self._apply(snapshot)
+
+    async def _apply(self, snapshot: dict) -> None:
+        manager = self.manager
+        by_id = {domain["domain_id"]: domain for domain in snapshot["domains"]}
+        # 命名根退出与超时裁定优先于普通服务清理。
+        root = manager._running.get(manager._names)
+        if root is not None and root.domain_id in by_id:
+            self._check_names_exit(root.launch.check(by_id[root.domain_id], root.domain_id))
+        # 通知可能溢出。引导期间或最后一个服务退出后仍以快照核对待办。
+        await acknowledge_timeouts(
+            manager.client,
+            snapshot["policy_requests"],
+            by_id,
+            manager._running,
+            manager._desired,
+        )
+        if manager._closing or (manager._booting and not self.pending):
+            return
+        await self.reconcile(snapshot)
+        await self.exits.flush(snapshot)
+        if not manager._booting:
+            await self._retire_exits(by_id)
 
     async def _retire_exits(self, by_id: dict[str, dict]) -> None:
         manager = self.manager
-        retired = set()
-        recoverable = set()
-        for key, instance in manager._running.items():
-            domain = by_id.get(instance.domain_id)
-            if domain is not None:
+        graph = manager._graph
+        async with graph.lock:
+            if graph.closing:
+                return
+            lost = {}
+            for key, instance in graph.running.items():
+                domain = by_id.get(instance.domain_id)
+                if domain is None or instance.phase == "stopping":
+                    continue
                 instance.launch.check(domain, instance.domain_id)
-            if domain is None or (
-                not manager._lost(domain) and retired.isdisjoint(manager.services[key].dependencies)
-            ):
-                continue
-            instance.status = domain
-            if manager._lost(domain):
-                code = domain["exit_code"]
-                manager.failed[key] = (
-                    f"服务意外退出，退出码 {code}" if domain["reaped"] else "服务端点断开"
-                )
-                if code != 0 and retired.isdisjoint(manager.services[key].dependencies):
-                    recoverable.add(key)
-            else:
-                manager.failed[key] = "服务就绪依赖已退出"
-            retired.add(key)
-        for key in reversed(manager._running.copy()):
-            if key not in retired:
-                continue
-            instance = manager._running[key]
-            try:
-                await manager._remove(key)
-            except (RuntimeError, OSError) as exc:
-                if key in manager._running:
-                    raise
-                manager.failed[key] += f"，撤回反馈：{exc}"
-            if (
-                not manager._closing
-                and key in recoverable
-                and instance.status["exit_code"] != 0
-                and manager._desired.get(key) == "running"
-            ):
-                policy = manager.services[key].start_policy
-                if policy.max_attempts:
-                    recovery = manager._intents.setdefault(key, StartIntent()).recovery
-                    recovery.mark_failure(policy, manager.failed[key])
-                    if recovery.attempts < policy.max_attempts:
-                        manager._job(key, recovering=True)
+                if manager._lost(domain):
+                    lost[key] = domain
+            if not lost:
+                return
+            order = graph.retire_dependents(lost)
+            affected = set(order)
+            recoverable = set()
+            for key in affected:
+                if key in lost:
+                    domain = lost[key]
+                    code = domain["exit_code"]
+                    manager.failed[key] = (
+                        f"服务意外退出，退出码 {code}" if domain["reaped"] else "服务端点断开"
+                    )
+                    if code != 0 and affected.isdisjoint(manager.services[key].dependencies):
+                        recoverable.add(key)
+                else:
+                    manager.failed[key] = "服务就绪依赖已退出"
+        try:
+            for key in order:
+                async with graph.serial[key]:
+                    if graph.closing:
+                        return
+                    if instance := graph.running.get(key):
+                        try:
+                            await remove(manager, key, instance)
+                        except (RuntimeError, OSError) as exc:
+                            if key in graph.running:
+                                raise
+                            manager.failed[key] += f"，撤回反馈：{exc}"
+                        if key in recoverable and instance.status["exit_code"] != 0:
+                            self._recover(key)
+                    graph.retiring.discard(key)
+        finally:
+            graph.retiring.difference_update(affected)
+
+    def _recover(self, key: str) -> None:
+        manager = self.manager
+        if manager._closing or manager._desired.get(key) != "running":
+            return
+        policy = manager.services[key].start_policy
+        if policy.max_attempts:
+            recovery = manager._graph.intents.setdefault(key, StartIntent()).recovery
+            recovery.mark_failure(policy, manager.failed[key])
+            if recovery.attempts < policy.max_attempts:
+                manager._job(key, recovering=True)

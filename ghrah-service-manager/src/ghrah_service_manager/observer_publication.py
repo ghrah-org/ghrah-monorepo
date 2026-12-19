@@ -106,6 +106,9 @@ class ObserverPublications:
                 return
             try:
                 await self._call(job.target, self.admit_action, job.admission(), job.observer)
+                # 远端可能在取消后才返回，不能再借旧接纳启动发布。
+                if self._jobs.get(job.service) is not job or self._closing:
+                    return
                 await self._call(
                     job.service,
                     self.publish_action,
@@ -113,6 +116,8 @@ class ObserverPublications:
                     job.publisher,
                 )
             except (OSError, RuntimeError, ValueError) as exc:
+                if self._jobs.get(job.service) is not job or self._closing:
+                    return
                 if not retryable(exc) or attempt == 2:
                     job.error = str(exc) or "组件登记超时"
                     job.phase = "failed"
@@ -120,7 +125,8 @@ class ObserverPublications:
                     return
                 await asyncio.sleep(0.25 * (attempt + 1))
             else:
-                job.phase = "published"
+                if self._jobs.get(job.service) is job and not self._closing:
+                    job.phase = "published"
                 return
 
     def _publication_args(self, job: Registration) -> dict:

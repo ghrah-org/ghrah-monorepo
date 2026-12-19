@@ -31,7 +31,7 @@ class BindingBatch:
 
 
 class BindingPublisher:
-    """按服务批次管理命名修订，所有变更由 Manager 串行调用。"""
+    """按路径跟踪已确认的最高修订，同一操作始终使用原编号和条件。"""
 
     def __init__(self, client: KernelClient) -> None:
         self.client = client
@@ -92,7 +92,8 @@ class BindingPublisher:
         if "error" in receipt:
             raise ValueError(receipt["message"])
         revisions = receipt["revisions"]
-        self.revisions.update(revisions)
+        for path, revision in revisions.items():
+            self.revisions[path] = max(revision, self.revisions.get(path, 0))
         return revisions
 
     async def commit(
