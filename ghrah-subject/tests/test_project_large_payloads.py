@@ -4,10 +4,11 @@ import json
 import sqlite3
 import sys
 from contextlib import closing
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from aiohttp import web
+from aiohttp import ClientSession, web
 from ghrah.ability.records import encode_payload_json
 from ghrah.persistence.payload_files import saved_limit
 from ghrah_kernel.provider import ProviderFault
@@ -20,6 +21,63 @@ from test_project_managed_tools import _function
 from test_project_workspace_write import _REF, _RESPOND, _WORKSPACE
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux memfd")
+
+
+@pytest.mark.parametrize("size", [40_000, 80_000])
+async def test_large_template_list_and_archive_delivery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size: int
+) -> None:
+    """记录当前超大模板的分页失败和归档后交付失败，独立读回验证实际写入。"""
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING_LEGACY", "0")
+    runtime = {}
+    async with _edition(model_edition(tmp_path, 1), {}, runtime=runtime) as call:
+        text = "a" * size
+        path = "agent-templates/"
+        create = {
+            "request_id": "large-template",
+            "config": {
+                "metadata": {"namespace": "demo", "name": "writer"},
+                "prompt": {"system_prompt": text},
+            },
+        }
+        first = await call(path + "create", create)
+        ref = {"template_id": first["template_id"]}
+        assert (await call(path + "get", ref))["prompt"]["system_prompt"] == text
+        base = runtime["services"]["observer"]["details"]["observer_url"]
+        async with ClientSession(base_url=base + "/api/subject/agent-templates/") as session:
+
+            async def check_page(action: str, arguments: dict) -> None:
+                async with session.post(action, json=arguments) as response:
+                    body = await response.json()
+                    assert response.status == 503
+                    assert body["error"] == "RECORD_TOO_LARGE"
+                    assert body["effect"] == "PROVIDER_REPORTED_NO_EFFECT"
+
+            await check_page("list", {})
+            changed = await call(
+                path + "update", {**ref, "expected_revision": 1, "config": {"title": "新标题"}}
+            )
+            assert changed["revision"] == 2
+            await check_page("revisions", ref)
+            async with session.post("archive", json={**ref, "expected_revision": 2}) as response:
+                body = await response.json()
+                if size == 80_000:
+                    assert response.status == 413
+                    assert body["error"] == "MESSAGE_TOO_LARGE"
+                    assert body["effect"] == "PROVIDER_REPORTED_EFFECT"
+                else:
+                    assert response.status == 200 and body["archived_at"]
+        saved = await call(path + "get", ref)
+        assert saved["archived_at"] and saved["revision"] == 2
+        assert saved["prompt"]["system_prompt"] == text
+        assert await call(path + "create", create) == first
+        with closing(sqlite3.connect(tmp_path / "subject/project.sqlite3")) as db:
+            assert db.execute(
+                "SELECT revision FROM agent_templates WHERE template_id=? "
+                "AND archived_at IS NOT NULL ORDER BY revision",
+                (ref["template_id"],),
+            ).fetchall() == [(1,), (2,)]
 
 
 async def test_template_create_update_get_and_apply(tmp_path, monkeypatch):
