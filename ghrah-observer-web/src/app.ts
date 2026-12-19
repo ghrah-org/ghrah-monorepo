@@ -1,5 +1,6 @@
 import { createApp, defineComponent, h, onUnmounted, shallowRef } from "vue";
 import { Desktop } from "./desktop/shell.ts";
+import { t } from "./desktop/locale.ts";
 import { connection } from "./connection.ts";
 import type { DirectoryNode } from "./directory.ts";
 import { decodeDirectory } from "./directory.ts";
@@ -12,7 +13,7 @@ const Page = defineComponent({
     let source: EventSource | undefined;
     const url = new URL("/observer/events", location.href).href;
     const { api, report } = connection(url, connect, disconnect);
-    const views = useViews(createHost(api));
+    const views = useViews(createHost(api), t);
 
     function disconnect() {
       source?.close();

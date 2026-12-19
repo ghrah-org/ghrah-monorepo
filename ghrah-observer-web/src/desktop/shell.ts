@@ -32,11 +32,7 @@ function statusMessage(session: Session) {
 
 function useContent(session: Session, loans: ReturnType<typeof useLoans>) {
   const base = createHost(session.api);
-  const views = useViews(base, (node, retry) => retry
-    ? h("div", { class: "obs-error", role: "alert" }, [
-      t.loadFailed(node.id), h("button", { onClick: retry }, t.retry),
-    ])
-    : h("div", { role: "status" }, t.loading));
+  const views = useViews(base, t);
   watch(session.snapshot, snapshot => views.update(snapshot ? activeNodes(snapshot) : []),
     { immediate: true, flush: "sync" });
   // 移动外框或更新时钟时，应用的渲染依赖保持独立。
