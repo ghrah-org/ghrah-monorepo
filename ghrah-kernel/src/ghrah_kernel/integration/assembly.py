@@ -8,6 +8,7 @@ import json
 
 from ..context import CallerBinding
 from ..launch import LaunchCatalog, LaunchRecord
+from .contracts import require_namespace_provider
 from .identity import StaticIdentityConfig
 
 
@@ -41,14 +42,7 @@ def host_configuration(data: dict) -> tuple[LaunchCatalog, dict[str, CallerBindi
         if fields["module"] == "ghrah_kernel.integration.entry":
             if configuration.get("administrator") != callers["control"].principal:
                 raise ValueError("受管服务的管理主体必须与控制连接一致")
-            if configuration.get("provider") == "agent":
-                from .agent_provider import validate_configuration
-
-                validate_configuration(configuration)
-                if configuration["principal"] != fields["binding"].principal:
-                    raise ValueError("Agent 主体必须与预建连接绑定一致")
-            elif configuration.get("provider") != "namespace":
-                raise ValueError("未知的受管服务实现")
+            require_namespace_provider(configuration)
         fields["configuration"] = json.dumps(configuration)
         fields["arguments"] = tuple(fields.get("arguments", ()))
         fields["environment"] = tuple(tuple(pair) for pair in fields.get("environment", ()))

@@ -90,6 +90,32 @@ def test_service_administrator_cannot_drift_from_control_binding():
         host_configuration(data)
 
 
+@pytest.mark.parametrize("provider", ["agent", "unknown", None])
+def test_builtin_entry_requires_namespace_before_launch(provider):
+    data = configuration()
+    data["launches"][0]["configuration"] = json.dumps(
+        {"provider": provider, "administrator": U1.ref}
+    )
+    with pytest.raises(ValueError, match="仅支持 namespace"):
+        host_configuration(data)
+
+
+def test_custom_entry_keeps_its_own_provider_and_agent_identity():
+    data = configuration()
+    record = LaunchRecord(
+        "worker",
+        "agent",
+        "_integration_probe",
+        identities().bind(A1.ref, "s1"),
+        configuration=json.dumps({"provider": "agent"}),
+    )
+    data["launches"].append(asdict(record))
+    catalog, _ = host_configuration(data)
+    worker = catalog.select("worker", "agent")
+    assert worker.binding == record.binding
+    assert json.loads(worker.configuration)["provider"] == "agent"
+
+
 @pytest.mark.parametrize(
     "observer_fd,observer_token,error",
     [
