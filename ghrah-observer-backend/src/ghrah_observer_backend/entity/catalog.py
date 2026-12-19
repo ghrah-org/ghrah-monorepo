@@ -50,6 +50,18 @@ class Catalog:
 
     def directory(self, *, desktop: bool = False) -> dict[str, object]:
         """原目录只保留固定挂载字段，桌面协议另带精确发布和组件名。"""
+        return {"schema": 1, "nodes": self._nodes(published=desktop)}
+
+    def page(self, epoch: str) -> dict[str, object]:
+        """普通页的完整发布快照，修订只在同一登记进程中可比较。"""
+        return {
+            "schema": 2,
+            "epoch": epoch,
+            "revision": self.revision,
+            "nodes": self._nodes(published=True),
+        }
+
+    def _nodes(self, *, published: bool) -> list[dict[str, object]]:
         result = []
         for item in self.nodes:
             node: dict[str, object] = {
@@ -60,7 +72,7 @@ class Catalog:
             }
             if item.parent:
                 node["parent"] = {"id": item.parent.id, "owner": item.parent.owner}
-            if desktop:
+            if published:
                 node.update(publication=item.publication, component=item.component)
             result.append(node)
-        return {"schema": 1, "nodes": result}
+        return result
