@@ -34,6 +34,7 @@ async def connected(
     frames=None,
     paging=True,
     exit_ack=False,
+    diagnostics=False,
 ):
     own, peer = Pipe()
 
@@ -43,7 +44,9 @@ async def connected(
                 frames.append(data)
             super().send(data)
 
-    kernel.attach_caller(RecordingConnection(peer, limit), "test", role, principal="init")
+    kernel.attach_caller(
+        RecordingConnection(peer, limit), "test", role, principal="init", diagnostics=diagnostics
+    )
     client = KernelClient(RpcClient(AsyncEndpoint(MessageConnection(own, limit))))
     try:
         if legacy:

@@ -275,10 +275,9 @@ class Processes:
         inflight = sum(target == domain.domain_id for target in self._inflight_domains())
         return {**domain.snapshot(), "inflight": inflight}
 
-    async def wait(self, reference, timeout_ms=200):
+    async def wait(self, reference: str, timeout_ms: int = 200) -> dict:
+        """在已校验的预算内等待回收，返回当前状态。"""
         domain = self.get(reference)
-        if type(timeout_ms) is not int or not 0 <= timeout_ms <= 1000:
-            raise KernelFault("INVALID_ARGUMENT", "进程等待预算范围为 0..1000 ms")
         if not domain.reaped and timeout_ms:
             try:
                 await asyncio.wait_for(asyncio.shield(domain.monitor), timeout_ms / 1000)
@@ -286,10 +285,9 @@ class Processes:
                 pass
         return self.status(reference)
 
-    async def drain(self, reference, timeout_ms=50):
+    async def drain(self, reference: str, timeout_ms: int = 50) -> dict:
+        """停止接纳新工作，按已校验的预算等待已派发工作。"""
         domain = self.get(reference)
-        if type(timeout_ms) is not int or not 0 <= timeout_ms <= 500:
-            raise KernelFault("INVALID_ARGUMENT", "排空预算范围为 0..500 ms")
         if domain.state == "ready":
             domain.state = "draining"
         deadline = asyncio.get_running_loop().time() + timeout_ms / 1000
@@ -305,6 +303,16 @@ class Processes:
                 break
         result = self.status(reference)
         return {**result, "drained": result["inflight"] == 0}
+
+    def retire(self, reference: str) -> dict:
+        """停止接收新工作并关闭域资源，保留进程回收事实。"""
+        domain = self.get(reference)
+        if not domain.reaped:
+            domain.state = "stopped"
+        self.kernel.events.domain_closed(domain.domain_id)
+        self.kernel.streams.domain_closed(domain.domain_id)
+        self.kernel.mappings.invalidate()
+        return domain.snapshot()
 
     def get(self, reference: str) -> Domain | ExitedDomain:
         try:

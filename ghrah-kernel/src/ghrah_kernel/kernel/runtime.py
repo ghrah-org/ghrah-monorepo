@@ -17,6 +17,7 @@ from ..protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, en
 from ..rpc_payload import MAX_SEQUENCE, REQUESTS, RESULTS, RPC_PAYLOAD
 from ..snapshot_contract import SNAPSHOT_PAGES
 from ..wire import MAX_MESSAGE_BYTES, MessageTooLarge, message_wire
+from .builtins import bind_actions
 from .calls import Calls, encode_wait
 from .diagnostics import stats
 from .events import Events
@@ -71,35 +72,25 @@ class Kernel:
         self.proc_id = self.new_id("scheme")
         self.sys_id = self.new_id("scheme")
         self.time_id = self.new_id("scheme")
-        self.schemes[self.proc_id] = Scheme(
-            self.proc_id,
-            None,
-            "kernel.proc",
-            "kernel.proc/e1",
-            frozenset(
-                {
-                    "spawn",
-                    "kill",
-                    "status",
-                    "wait",
-                    "drain",
-                    "retire",
-                    "snapshot",
-                    "ack_policy",
-                    "ack_exit",
-                }
-            ),
-        )
-        self.schemes[self.sys_id] = Scheme(
-            self.sys_id, None, "kernel.sys", "kernel.sys/e1", frozenset({"info", "stats"})
-        )
-        self.schemes[self.time_id] = Scheme(
-            self.time_id,
-            None,
-            "kernel.time",
-            "kernel.time/e0",
-            frozenset({"now", "create_timer", "cancel_timer"}),
-        )
+        self.builtins = bind_actions(self)
+        for scheme_id, name, contract in (
+            (self.proc_id, "kernel.proc", "kernel.proc/e1"),
+            (self.sys_id, "kernel.sys", "kernel.sys/e1"),
+            (self.time_id, "kernel.time", "kernel.time/e0"),
+        ):
+            self.schemes[scheme_id] = Scheme(
+                scheme_id, None, name, contract, frozenset(self.builtins[name])
+            )
+
+    def supervision_facts(self, include_confirmed: bool) -> dict:
+        """在当前事件循环轮次读取同一修订的域与待裁定事实。"""
+        return {
+            "domains": self.processes.statuses(include_confirmed=include_confirmed),
+            "policy_requests": [
+                item for item in self.policy_requests.values() if item["status"] == "pending"
+            ],
+            "revision": self.fact_revision,
+        }
 
     def new_id(self, kind: str) -> str:
         return f"{kind}:{next(self._ids)}"
@@ -304,7 +295,9 @@ class Kernel:
                 if has_root
                 else None,
                 "sys_handle": self._root_handle(
-                    session, self.sys_id, {"info", "stats"} if diagnostics else {"info"}
+                    session,
+                    self.sys_id,
+                    self.schemes[self.sys_id].actions if diagnostics else {"info"},
                 ),
                 "time_handle": self._root_handle(
                     session, self.time_id, self.schemes[self.time_id].actions
