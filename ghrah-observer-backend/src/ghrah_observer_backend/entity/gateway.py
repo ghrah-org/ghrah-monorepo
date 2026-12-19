@@ -29,3 +29,14 @@ class ForwardError(Exception):
         super().__init__(code)
         self.code, self.effect, self.message = code, effect, message
         self.stage = stage
+
+
+@dataclass(frozen=True, slots=True)
+class UploadRoute:
+    """流式文件路由的写入、提交、取消动作及字节上限。"""
+
+    append: str
+    finish: str
+    abort: str
+    max_bytes: int
+    requires_upload_token: bool = False

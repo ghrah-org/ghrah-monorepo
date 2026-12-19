@@ -40,6 +40,8 @@ async def test_instance_appearance_replacement_and_restart(tmp_path: Path) -> No
             store.read_image(image_id=first, offset=0)
         saved = store.save(expected_revision=0, **CHOICES, replace_image=True, image_id=first)
         assert saved.changed and not saved.value["conflict"]
+        assert not store.abort(upload_id=first).changed
+        assert store.read() == saved.value["appearance"]
         assert saved.value["appearance"]["image"] == {
             "image_id": first,
             "filename": "背景.png",

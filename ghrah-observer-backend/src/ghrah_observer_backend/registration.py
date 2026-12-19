@@ -12,20 +12,11 @@ from ghrah_kernel.provider import ProviderFault
 from ghrah_kernel.rpc_requests import request_capacity
 from ghrah_kernel.wire import MAX_MESSAGE_BYTES
 
+from .entity.gateway import UploadRoute
+
 DEFAULT_REQUEST_BODY_BYTES = 16 * 1024
 # JSON 转义可能把单个字节展开为六个字符，内核消息仍由 wire 独立限制。
 MAX_REQUEST_BODY_BYTES = 6 * MAX_MESSAGE_BYTES
-
-
-@dataclass(frozen=True, slots=True)
-class UploadRoute:
-    """流式文件路由的写入、提交、取消动作及字节上限。"""
-
-    append: str
-    finish: str
-    abort: str
-    max_bytes: int
-    requires_upload_token: bool = False
 
 
 @dataclass(frozen=True, slots=True)

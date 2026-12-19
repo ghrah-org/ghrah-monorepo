@@ -1,15 +1,15 @@
 """将单文件 multipart 上传逐块交给已注册的组件。"""
 
-import base64
 import re
-from contextlib import suppress
+from collections.abc import AsyncIterator
 
 from aiohttp import BodyPartReader, MultipartReader, web
 
-from .entity.gateway import CallOutcome, ForwardError
+from .entity.gateway import CallOutcome, ForwardError, UploadRoute
 from .forward import invoke
-from .registration import Route, UploadRoute
+from .registration import Route
 from .registry import Publication, Registry
+from .service.upload import transfer
 
 CHUNK_BYTES = 32 << 10
 
@@ -47,43 +47,20 @@ async def upload(
     assert config is not None and handle is not None
     parts, part, arguments = await _read_file(request, config)
 
-    def ensure_live() -> None:
+    def live() -> bool:
         current = registry.route(request.method, request.path)
-        if current is None or current[0] is not publication or current[1] is not route:
-            raise ForwardError("ROUTE_UNAVAILABLE")
+        return current is not None and current[0] is publication and current[1] is route
 
-    ensure_live()
-    start = await invoke(registry.caller, handle, route.action, arguments)
-    receipt = start.value
-    if not isinstance(receipt, dict) or not isinstance(receipt.get("upload_id"), str):
-        raise ForwardError("PROVIDER_UNAVAILABLE", start.effect)
-    args = {"upload_id": receipt["upload_id"]}
-    total = 0
-    complete = False
-    try:
-        while block := await part.read_chunk(CHUNK_BYTES):
-            total += len(block)
-            if total > config.max_bytes:
-                raise ForwardError("TOO_LARGE")
-            ensure_live()
-            await invoke(
-                registry.caller,
-                handle,
-                config.append,
-                {
-                    **args,
-                    "data": base64.b64encode(block).decode("ascii"),
-                },
-            )
-        if total == 0 or await parts.next() is not None:
-            raise ForwardError("INVALID_PACKAGE")
-        ensure_live()
-        result = await invoke(registry.caller, handle, config.finish, args, timeout_ms=300_000)
-        complete = True
-        return result
-    except (ValueError, web.HTTPBadRequest) as exc:
-        raise ForwardError("INVALID_ARGUMENT") from exc
-    finally:
-        if not complete:
-            with suppress(ForwardError, ConnectionError, OSError):
-                await invoke(registry.caller, handle, config.abort, args)
+    async def call(action: str, args: dict[str, str], timeout_ms: int) -> CallOutcome:
+        return await invoke(registry.caller, handle, action, args, timeout_ms=timeout_ms)
+
+    async def blocks() -> AsyncIterator[bytes]:
+        try:
+            while block := await part.read_chunk(CHUNK_BYTES):
+                yield block
+            if await parts.next() is not None:
+                raise ForwardError("INVALID_PACKAGE", "NOT_DISPATCHED")
+        except (ValueError, web.HTTPBadRequest, OSError) as exc:
+            raise ForwardError("INVALID_ARGUMENT", "NOT_DISPATCHED") from exc
+
+    return await transfer(route.action, config, arguments, blocks(), live, call)
