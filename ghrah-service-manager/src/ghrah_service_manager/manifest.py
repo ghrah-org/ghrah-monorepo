@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from ghrah_kernel.binding_contract import ServiceBinding
 from ghrah_kernel.endpoint import managed_unix_ipc_default, unix_endpoint_factory
 from ghrah_kernel.integration.contracts import NAMESPACE_SCHEMES
 from ghrah_kernel.integration.grants import GrantLifetime
@@ -22,7 +23,6 @@ from ghrah_kernel.integration.identity import (
     Subject,
 )
 from ghrah_kernel.launch import LaunchRecord
-from ghrah_kernel.supervisor import ServiceBinding
 from ghrah_kernel.worker import CALLER_IPC_ENV
 
 from . import subject_environment

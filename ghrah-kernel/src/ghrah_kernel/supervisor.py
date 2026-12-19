@@ -10,19 +10,10 @@ from collections import deque
 from copy import deepcopy
 from dataclasses import dataclass, field
 
+from .binding_contract import ServiceBinding as ServiceBinding
 from .client import RemoteError
 from .process_reconciliation import ExitConfirmations, Launch, supervision_snapshot
 from .supervisor_launch import failed_launch, resolve_launch
-
-
-@dataclass(frozen=True)
-class ServiceBinding:
-    """显式指定挂载位置、解析 Scope 与资源所属命名空间。"""
-
-    path: str
-    scheme: str
-    scope: str
-    namespace: str
 
 
 @dataclass(frozen=True)
