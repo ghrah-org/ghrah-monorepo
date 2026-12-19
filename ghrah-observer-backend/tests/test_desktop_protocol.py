@@ -9,7 +9,7 @@ import pytest
 from aiohttp import WSServerHandshakeError
 from aiohttp.test_utils import TestClient, TestServer
 from ghrah_observer_backend.catalog import Catalog, Node, Parent
-from ghrah_observer_backend.desktop.protocol import MissingRequestError, dispatch, encode
+from ghrah_observer_backend.desktop.protocol import DECODERS, MissingRequestError, dispatch, encode
 from ghrah_observer_backend.desktop.state import Desktop
 from ghrah_observer_backend.desktop.topology import Topology
 from ghrah_observer_backend.desktop.tree import Location
@@ -176,7 +176,7 @@ def test_every_command_has_strict_shape_and_atomic_rejections(monkeypatch):
     root = Node("project", "a", "subject", "1" * 32, "/components/subject/project.js", "main", None)
     desktop = Desktop(Catalog(1, (root,)), lenders=frozenset({"subject"}))
     operations = json.loads((CONTRACTS / "desktop-commands.json").read_text())
-    assert len({op["action"] for op in operations}) == 10
+    assert {op["action"] for op in operations} == DECODERS.keys()
     for request, op in enumerate(operations):
         before = desktop.snapshot()
         cmd = _command(encode(before), **op) | {"request": request}
