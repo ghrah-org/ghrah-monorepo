@@ -164,6 +164,14 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(retry).toHaveCount(0);
     await uploads.getByRole("button", { name: "移除附件 重试.txt", exact: true }).click();
 
+    // 成品已提交后丢失回包，前端应只按原编号回读，不能重发文件。
+    let attempts = 0;
+    await page.route("**/attachment-upload?**", async (route) => {
+      attempts++;
+      const result = await route.fetch();
+      expect(result.ok()).toBe(true);
+      await route.fulfill({ status: 503 });
+    });
     const fileText = "附件中的实际内容\n" + "a".repeat(33_000);
     const dropped = await page.evaluateHandle((content) => {
       const data = new DataTransfer();
@@ -174,6 +182,9 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await dropped.dispose();
     await expect(uploads.getByText("说明.txt", { exact: true })).toBeVisible();
     await expect(uploads.getByRole("progressbar")).toHaveCount(0);
+    await expect(retry).toHaveCount(0);
+    expect(attempts).toBe(1);
+    await page.unroute("**/attachment-upload?**");
 
     await sidebar.locator(".room-list-row").filter({ hasText: "另一房间" }).click();
     await expect(uploads).toHaveCount(0);

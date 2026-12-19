@@ -12,8 +12,8 @@ from ghrah_kernel.wire import MAX_MESSAGE_BYTES
 from .agent_store import AgentStore
 from .message_port import call_message_port
 from .projects import ProjectQueries
-from .room_attachments import RoomAttachments
 from .rooms import Rooms
+from .service.room_attachments.queries import RoomAttachmentQueries
 from .service.room_members.queries import RoomMemberQueries
 from .storage import SubjectError
 from .validation import resource_id
@@ -69,7 +69,7 @@ class RoomChat:
         rooms: Rooms,
         members: RoomMemberQueries,
         agents: AgentStore,
-        attachments: RoomAttachments,
+        attachments: RoomAttachmentQueries,
         *,
         attachments_enabled: bool,
         human_input_enabled: bool = False,
@@ -113,7 +113,7 @@ class RoomChat:
                     attachment = self._attachments.describe(
                         project_id, room_id, block.get("attachment_id")
                     )
-                    kind = "image" if attachment["mime"].startswith("image/") else "file"
+                    kind = "image" if attachment.mime.startswith("image/") else "file"
                     if block["type"] != kind:
                         raise SubjectError("INVALID_ARGUMENT", "附件类型不符")
         allow_new = active and not (project["archived"] or room["archived"])

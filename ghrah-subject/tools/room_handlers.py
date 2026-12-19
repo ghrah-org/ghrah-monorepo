@@ -5,6 +5,13 @@ from typing import Literal, get_type_hints
 from ghrah_subject.bootstrap.declarations import ROOM_ACTIONS
 from ghrah_subject.entity.common import CommandResult
 from ghrah_subject.entity.paging import PAGE_BYTES, PAGE_SIZE
+from ghrah_subject.entity.room_attachments import (
+    CHUNK_BYTES,
+    ENCODED_CHUNK,
+    MAX_BYTES,
+    MAX_RESERVATIONS,
+    RESERVATION_SECONDS,
+)
 from ghrah_subject.entity.room_directory import PREVIEW_SIZE
 from ghrah_subject.routing.actions import Action
 from ghrah_subject.routing.dispatch import index_routes
@@ -13,6 +20,12 @@ from pydantic import TypeAdapter
 
 _ID = {"pattern": "^[0-9a-f]{32}$", "maxLength": 32}
 _SEMANTICS = {
+    Action.ROOM_ATTACHMENT_READ: "按原项目、Room 与附件编号读取成品分块。",
+    Action.ROOM_ATTACHMENT_RESERVE: "为可写 Room 预留上传令牌。",
+    Action.ROOM_ATTACHMENT_BEGIN: "以预留令牌和文件名开启临时上传。",
+    Action.ROOM_ATTACHMENT_APPEND: "向已开始的上传追加一个有界块。",
+    Action.ROOM_ATTACHMENT_FINISH: "核定原归属并原子提交附件。",
+    Action.ROOM_ATTACHMENT_ABORT: "撤销未完成上传并释放临时文件。",
     Action.ROOM_LIST: "按 Room ID 升序列出项目下的室，默认隐藏已归档室。",
     Action.ROOM_GET: "按项目与 Room 的组合身份读取详情，已归档室仍可读取。",
     Action.ROOM_CREATE: "按调用主体和请求号创建 Room，返回首次创建的修订 0 快照。",
@@ -40,6 +53,16 @@ def _schema(model: type, mode: Literal["validation", "serialization"]) -> dict:
         for name, field in fields.items():
             if name in {"project_id", "room_id", "agent_id", "default_branch_id"}:
                 field.update(_ID)
+            elif name in {"attachment_id", "upload_id", "upload_token"}:
+                field.update(_ID)
+            elif name == "offset":
+                field.update(minimum=0, maximum=MAX_BYTES - 1)
+            elif name == "next_offset":
+                field["anyOf"][0].update(minimum=1, maximum=MAX_BYTES - 1)
+            elif name == "data":
+                field.update(minLength=4, maxLength=ENCODED_CHUNK, contentEncoding="base64")
+            elif name == "size":
+                field.update(minimum=1, maximum=MAX_BYTES)
             elif name == "branch_id":
                 (field["anyOf"][0] if "anyOf" in field else field).update(_ID)
             elif name in {"cursor", "next_cursor"}:
@@ -59,6 +82,66 @@ def _schema(model: type, mode: Literal["validation", "serialization"]) -> dict:
     return schema
 
 
+def _attachment(action: Action) -> dict:
+    key = "c" * 32
+    scope = {"project_id": "a" * 32, "room_id": "b" * 32}
+    examples = {
+        Action.ROOM_ATTACHMENT_READ: {**scope, "attachment_id": key, "offset": 0},
+        Action.ROOM_ATTACHMENT_RESERVE: scope,
+        Action.ROOM_ATTACHMENT_BEGIN: {"upload_token": key, "filename": "说明.txt"},
+        Action.ROOM_ATTACHMENT_APPEND: {"upload_id": key, "data": "YWJj"},
+        Action.ROOM_ATTACHMENT_FINISH: {"upload_id": key},
+        Action.ROOM_ATTACHMENT_ABORT: {"upload_id": key},
+    }
+    errors = {"INVALID_ARGUMENT": "附件参数无效。", "ACCESS_DENIED": "入口或动作未获授权。"}
+    constraints = []
+    if action != Action.ROOM_ATTACHMENT_ABORT:
+        errors.update(
+            NOT_FOUND="原室、附件或上传不存在或已过期。",
+            STORAGE_UNAVAILABLE="临时文件或存储不可用。",
+        )
+    if action in (
+        Action.ROOM_ATTACHMENT_RESERVE,
+        Action.ROOM_ATTACHMENT_BEGIN,
+        Action.ROOM_ATTACHMENT_FINISH,
+    ):
+        errors.update(PROJECT_ARCHIVED="项目已归档。", ROOM_READ_ONLY="Room 已归档。")
+    retry = "取消后重新预留。"
+    if action == Action.ROOM_ATTACHMENT_READ:
+        constraints.append("浏览器提供完整标识，单室句柄可省略路径中的项目与室标识。")
+        constraints.append(
+            f"偏移从 0 开始且小于成品字节数，每块至多 {CHUNK_BYTES} 字节。next_offset 为空时结束。"
+        )
+        retry = "按相同归属、附件号和偏移重读。"
+    elif action == Action.ROOM_ATTACHMENT_RESERVE:
+        constraints.append(
+            f"仅浏览器入口。同时最多 {MAX_RESERVATIONS} 项，有效期 {RESERVATION_SECONDS} 秒。"
+        )
+        errors["BUSY"] = "并行上传已达上限。"
+        retry = "等待已有上传结束或过期后再预留。"
+    elif action == Action.ROOM_ATTACHMENT_BEGIN:
+        constraints.append("由 Observer 转交单文件和令牌，文件名最多 255 个 UTF-8 字节，不含路径。")
+        errors["CONFLICT"] = "该令牌已经开始上传。"
+    else:
+        constraints.append("仅由 Observer 通过浏览器句柄接续原上传，不提供独立 HTTP 地址。")
+        if action == Action.ROOM_ATTACHMENT_APPEND:
+            constraints.append(
+                f"Base64 解码后每块 1 至 {CHUNK_BYTES} 字节，总计至多 {MAX_BYTES} 字节。"
+                f"成功后续期 {RESERVATION_SECONDS} 秒。"
+            )
+            errors["TOO_LARGE"] = "附件超过上限。"
+        elif action == Action.ROOM_ATTACHMENT_FINISH:
+            retry = "结果不明时按原项目、Room 和上传编号作为附件编号回读成品，不能重复完成。"
+        else:
+            retry = "允许重复取消，已提交的成品不变。"
+    return {
+        "example": examples[action],
+        "errors": errors,
+        "constraints": constraints,
+        "retry": retry,
+    }
+
+
 def handlers() -> dict[str, dict]:
     """从显式路由读取一对输入输出类型，写入只导出业务值。"""
     result = {}
@@ -67,6 +150,16 @@ def handlers() -> dict[str, dict]:
             continue
         command = issubclass(route.output, CommandResult)
         output = get_type_hints(route.output)["value"] if command else route.output
+        if name.startswith("room_attachment_"):
+            result[name] = {
+                **_attachment(route.action),
+                "semantics": _SEMANTICS[route.action],
+                "handler": route.handler,
+                "input": _schema(route.input, "validation"),
+                "output": _schema(output, "serialization"),
+                "kind": "command" if command else "query",
+            }
+            continue
         example = {"project_id": "a" * 32}
         errors = {
             "INVALID_ARGUMENT": "标识、筛选条件或分页参数无效。",

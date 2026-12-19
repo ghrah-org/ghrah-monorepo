@@ -34,7 +34,7 @@ from .agent_manager_contract import (
 from .agent_store import AgentStore
 from .bootstrap.provider_host import invoke_project
 from .bootstrap.room_queries import RoomQueries, room_queries
-from .bootstrap.rooms import directory_dispatcher
+from .bootstrap.rooms import attachment_commands, directory_dispatcher
 from .entity.common import CallContext
 from .entity.room_directory import RoomGetInputDTO
 from .legacy_handlers import unique_handlers
@@ -46,6 +46,7 @@ from .room_chat import ARCHIVE, READ, RESPOND, SEND, SET_DEFAULT, RoomChat
 from .rooms import Rooms
 from .routing.actions import Action
 from .routing.dispatch import Dispatcher
+from .service.room_attachments.commands import RoomAttachmentCommands
 from .storage import SubjectError, Write
 from .workspace_effects import DEFAULT_TIMEOUT, WorkspaceEffects
 from .workspace_runs import WorkspaceRuns
@@ -194,6 +195,7 @@ class ProjectProtocol:
         lookup_endpoint: Callable[[str], Awaitable[dict | None]] | None = None,
         dispatcher: Dispatcher | None = None,
         queries: RoomQueries | None = None,
+        uploads: RoomAttachmentCommands | None = None,
         agent_management: tuple[KernelClient, str, dict] | None = None,
     ) -> None:
         if agent_management and (
@@ -204,7 +206,7 @@ class ProjectProtocol:
         self._projects = Projects(db)
         queries = queries or room_queries(db)
         self._rooms = Rooms(db, queries.directory)
-        self.attachments = room_attachments.RoomAttachments(db, data_dir, self._rooms.directory)
+        self.attachments = uploads or attachment_commands(db, data_dir)
         self.appearance = appearance.Appearance(db)
         self.workspaces = Workspaces(db, protected, project_data_root=project_data_root)
         runs = WorkspaceRuns(self.workspaces)
@@ -214,7 +216,6 @@ class ProjectProtocol:
         self.agent_deletions: AgentDeletions | None = None
         self.agent_access = ProjectAgentAccess(self._agents)
         groups = [
-            ("RoomAttachments", self.attachments.handlers().items()),
             ("Appearance", self.appearance.handlers().items()),
             ("Projects", self._projects.handlers().items()),
             (
@@ -231,7 +232,7 @@ class ProjectProtocol:
                 ),
             ),
         ]
-        self._dispatcher = dispatcher or directory_dispatcher(db, self._rooms.directory)
+        self._dispatcher = dispatcher or directory_dispatcher(db, queries, self.attachments)
         self._agent_enabled = agent_management is not None
         if agent_management:
             caller, target, control = agent_management
@@ -254,7 +255,7 @@ class ProjectProtocol:
                 self._rooms,
                 queries.members,
                 self._agents,
-                self.attachments,
+                queries.attachments,
                 attachments_enabled=attachments_enabled,
                 human_input_enabled=human_input_enabled,
             )

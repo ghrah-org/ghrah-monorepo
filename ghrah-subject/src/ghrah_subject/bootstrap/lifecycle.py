@@ -1,4 +1,4 @@
-"""管理创建查证的启动和停机，所有待确认事实都由主库保存。"""
+"""管理创建查证与临时上传清理的宿主任务。"""
 
 import asyncio
 import logging
@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 
 from ..entity.common import SubjectError
 from ..service.project_agents.recovery import CreationRecovery
+from ..service.room_attachments.commands import RoomAttachmentCommands
 
 _LOG = logging.getLogger(__name__)
 
@@ -41,3 +42,10 @@ async def recover_creations(
         if task is not None:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+
+
+async def expire_uploads(uploads: RoomAttachmentCommands) -> None:
+    """闲置期间也释放过期临时流。命令自身按单调时钟即时拒绝过期令牌。"""
+    while True:
+        await asyncio.sleep(30)
+        uploads.expire()

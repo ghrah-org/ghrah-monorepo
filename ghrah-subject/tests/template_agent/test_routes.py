@@ -27,6 +27,7 @@ from ghrah_subject.protocol import ProjectProtocol
 from ghrah_subject.routing.actions import Action
 from ghrah_subject.routing.dispatch import Dispatcher, index_routes
 from ghrah_subject.routing.facades.project_agents import ProjectAgentFacade
+from ghrah_subject.routing.facades.room_attachments import RoomAttachmentFacade
 from ghrah_subject.routing.facades.room_directory import RoomDirectoryFacade
 from ghrah_subject.routing.facades.room_members import RoomMemberFacade
 from ghrah_subject.routing.facades.templates import TemplateFacade
@@ -42,9 +43,9 @@ REF = {"template_id": "a" * 32}
 
 def test_index_is_exhaustive_unique_and_read_only():
     index = index_routes(ROUTES)
-    assert set(index) == set(Action) and len(index) == 20
-    assert len({route.handler for route in ROUTES}) == 20
-    assert len({dto for route in ROUTES for dto in (route.input, route.output)}) == 40
+    assert set(index) == set(Action) and len(index) == 26
+    assert len({route.handler for route in ROUTES}) == 26
+    assert len({dto for route in ROUTES for dto in (route.input, route.output)}) == 52
     with pytest.raises(TypeError):
         index["template_get"] = ROUTES[0]
     first, other = ROUTES[:2]
@@ -74,7 +75,7 @@ def test_packaged_contract_covers_old_and_new_handlers_without_overlap(tmp_path)
             project.appearance.close()
             project.attachments.close()
     actions = index_routes(ROUTES).keys()
-    assert len(legacy) == 78
+    assert len(legacy) == 72
 
     def check(old=legacy, payloads=TEMPLATE_PAYLOADS):
         validate_contract(contract, SCHEMES, actions, old, payloads, LARGE_PAYLOADS)
@@ -216,6 +217,7 @@ async def test_invalid_input_never_reaches_business_service(action, body):
             ProjectAgentFacade: None,
             RoomDirectoryFacade: None,
             RoomMemberFacade: None,
+            RoomAttachmentFacade: None,
         }
     )
     with pytest.raises(SubjectError) as exc:
@@ -291,6 +293,7 @@ def test_canonical_table_cannot_redirect_detail_to_members(monkeypatch, swap):
                 ProjectAgentFacade: None,
                 RoomDirectoryFacade: None,
                 RoomMemberFacade: None,
+                RoomAttachmentFacade: None,
             }
         )
 
@@ -370,6 +373,7 @@ async def test_third_facade_needs_no_dispatcher_branch(monkeypatch):
         ProjectAgentFacade: None,
         RoomDirectoryFacade: None,
         RoomMemberFacade: None,
+        RoomAttachmentFacade: None,
     }
     with pytest.raises(ValueError, match="template_list"):
         Dispatcher(bindings)
@@ -401,6 +405,7 @@ def test_missing_or_explicitly_disabled_creation_cannot_enable_agent_management(
             ProjectAgentFacade: None,
             RoomDirectoryFacade: None,
             RoomMemberFacade: None,
+            RoomAttachmentFacade: None,
         }
     )
     with open_database(tmp_path / "subject.db") as db:

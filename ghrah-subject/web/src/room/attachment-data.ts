@@ -55,6 +55,10 @@ export async function readPart(
       || !(result.next_offset === null || typeof result.next_offset === "number"
         && Number.isSafeInteger(result.next_offset) && result.next_offset > offset
         && result.next_offset < result.size)) throw new Error("附件读取回执无效");
+  const length = atob(result.data).length;
+  const end = offset + length;
+  if (!length || length > 32 * 1024 || end > result.size
+      || result.next_offset !== (end === result.size ? null : end)) throw new Error("附件读取不完整");
   return {
     attachment_id: result.attachment_id, filename: result.filename, mime: result.mime,
     size: result.size, data: result.data, next_offset: result.next_offset,
@@ -72,6 +76,7 @@ export async function readAttachment(
     const part = atob(current.data);
     const end = offset + part.length;
     if (!part.length || end > bytes.length || current.size !== initial.size || current.mime !== initial.mime
+        || current.attachment_id !== id || current.filename !== initial.filename
         || current.next_offset !== (end === bytes.length ? null : end)) throw new Error("附件读取不完整");
     for (let index = 0; index < part.length; index += 1) bytes[offset + index] = part.charCodeAt(index);
     if (end === bytes.length) return new Blob([bytes], { type: initial.mime });

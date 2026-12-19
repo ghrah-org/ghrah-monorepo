@@ -3,7 +3,9 @@
 import sqlite3
 from dataclasses import dataclass
 
+from ..adapters.persistence.attachments import SQLiteAttachmentReader
 from ..adapters.persistence.room_reader import SQLiteRoomReader
+from ..service.room_attachments.queries import RoomAttachmentQueries
 from ..service.room_directory.queries import RoomDirectoryQueries
 from ..service.room_members.queries import RoomMemberQueries
 
@@ -12,9 +14,14 @@ from ..service.room_members.queries import RoomMemberQueries
 class RoomQueries:
     directory: RoomDirectoryQueries
     members: RoomMemberQueries
+    attachments: RoomAttachmentQueries
 
 
 def room_queries(db: sqlite3.Connection) -> RoomQueries:
     """让门面和过渡期的内部读取共用一个只读适配器。"""
     reader = SQLiteRoomReader(db)
-    return RoomQueries(RoomDirectoryQueries(reader), RoomMemberQueries(reader))
+    return RoomQueries(
+        RoomDirectoryQueries(reader),
+        RoomMemberQueries(reader),
+        RoomAttachmentQueries(SQLiteAttachmentReader(db)),
+    )

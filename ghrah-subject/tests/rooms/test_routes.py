@@ -190,7 +190,7 @@ def test_project_export_includes_only_migrated_room_dtos(monkeypatch):
     import template_handlers
 
     project = runpy.run_path(str(TOOLS / "project_handlers.py"))["handlers"]
-    reads = {"room_list", "room_get", "room_member_list"}
+    reads = {"room_list", "room_get", "room_member_list", "room_attachment_read"}
     names = reads | {
         "room_create",
         "room_update",
@@ -199,10 +199,11 @@ def test_project_export_includes_only_migrated_room_dtos(monkeypatch):
         "room_member_add",
         "room_member_remove",
         "room_member_set_default_branch",
+        *protocol.room_attachments.ACTIONS,
     }
     assert room_handlers.handlers().keys() == names
     exported = project()
-    assert len(exported) == 26
+    assert len(exported) == 32
     assert len(template_handlers.handlers()) == 9
     assert not names.intersection(template_handlers.handlers())
     index = dispatch.index_routes(routes.ROUTES)
@@ -346,9 +347,10 @@ def test_partial_migration_still_checks_legacy_coverage(tmp_path):
                 "room_update",
                 "room_archive",
                 "room_restore",
+                *protocol.room_attachments.ACTIONS,
             }
     legacy = validation.legacy_actions(old, agent_enabled=False)
-    assert len(legacy) == 78
+    assert len(legacy) == 72
     assert not set(Action).intersection(legacy)
 
     def check(old):

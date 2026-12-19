@@ -13,6 +13,7 @@ from ghrah_subject.entity.persistence import SummaryPage, TemplateFilter
 from ghrah_subject.entity.template_config import MemberSnapshot, TemplateDetail
 from ghrah_subject.routing.dispatch import Dispatcher
 from ghrah_subject.routing.facades.project_agents import ProjectAgentFacade
+from ghrah_subject.routing.facades.room_attachments import RoomAttachmentFacade
 from ghrah_subject.routing.facades.room_directory import RoomDirectoryFacade
 from ghrah_subject.routing.facades.room_members import RoomMemberFacade
 from ghrah_subject.routing.facades.templates import TemplateFacade
@@ -117,6 +118,7 @@ async def test_queries_preserve_exact_revision_and_public_contract(queries):
             ProjectAgentFacade: None,
             RoomDirectoryFacade: None,
             RoomMemberFacade: None,
+            RoomAttachmentFacade: None,
         }
     )
     old = {"template_id": ref, "revision": 1}

@@ -1,0 +1,40 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: room_attachment_finish
+kind: command
+description: 核定原归属并原子提交附件。
+semantics: 核定原归属并原子提交附件。
+input:
+  properties:
+    upload_id: {title: Upload Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+  required: [upload_id]
+  title: RoomAttachmentFinishInputDTO
+  type: object
+  additionalProperties: false
+constraints: [仅由 Observer 通过浏览器句柄接续原上传，不提供独立 HTTP 地址。]
+http:
+- feature: abilities
+  route: room-attachment-begin
+  resource: /browser
+  method: POST
+  path: /api/project-room/attachment-upload
+  action: room_attachment_begin
+  upload: {append: room_attachment_append, finish: room_attachment_finish, abort: room_attachment_abort,
+    max_bytes: 8388608, requires_upload_token: true}
+  step: finish
+example: {upload_id: cccccccccccccccccccccccccccccccc}
+output:
+  properties:
+    attachment_id: {title: Attachment Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    filename: {title: Filename, type: string}
+    mime: {title: Mime, type: string}
+    size: {title: Size, type: integer, minimum: 1, maximum: 8388608}
+  required: [attachment_id, filename, mime, size]
+  title: Attachment
+  type: object
+  additionalProperties: false
+errors: {INVALID_ARGUMENT: 附件参数无效。, ACCESS_DENIED: 入口或动作未获授权。, NOT_FOUND: 原室、附件或上传不存在或已过期。, STORAGE_UNAVAILABLE: 临时文件或存储不可用。,
+  PROJECT_ARCHIVED: 项目已归档。, ROOM_READ_ONLY: Room 已归档。}
+retry: 结果不明时按原项目、Room 和上传编号作为附件编号回读成品，不能重复完成。

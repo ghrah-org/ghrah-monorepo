@@ -38,11 +38,11 @@ from .bootstrap.declarations import (
     SCHEMES,
     TEMPLATE_PAYLOADS,
 )
-from .bootstrap.lifecycle import recover_creations
+from .bootstrap.lifecycle import expire_uploads, recover_creations
 from .bootstrap.provider_host import invoke_template, template_context
 from .bootstrap.publication import browser_publication, room_browser
 from .bootstrap.room_queries import room_queries
-from .bootstrap.rooms import room_bindings
+from .bootstrap.rooms import attachment_commands, room_bindings
 from .bootstrap.validation import (
     browser_templates,
     legacy_actions,
@@ -169,6 +169,8 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 else (None, None)
             )
             queries = room_queries(db)
+            uploads = attachment_commands(db, subject_config.database.parent)
+            lifetime.callback(uploads.close)
             dispatcher = compose_templates(
                 db,
                 worker.caller,
@@ -178,7 +180,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 abilities=ability_catalog,
                 agents=agents,
                 domains=room_bindings(
-                    db, (worker.caller, agent_catalog) if agent_routes else None, queries
+                    db, (worker.caller, agent_catalog) if agent_routes else None, queries, uploads
                 ),
                 check_write=check_write_result,
             )
@@ -190,6 +192,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 ],
                 dispatcher=dispatcher,
                 queries=queries,
+                uploads=uploads,
                 shell_timeout=config.get("workspace_shell_timeout_seconds", DEFAULT_TIMEOUT),
                 data_dir=subject_config.database.parent,
                 project_data_root=subject_config.project_data_root,
@@ -206,7 +209,6 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 protocol.agent_access,
                 config.get("executor_target"),
             )
-            lifetime.callback(protocol.attachments.close)
             lifetime.callback(protocol.appearance.close)
             storage_report = (
                 storage_settings.report(subject_config, config, os.environ, protocol.workspaces)
@@ -490,11 +492,13 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
             )
             async with asyncio.TaskGroup() as tasks, recover_creations(tasks, reconciler):
                 recovery = tasks.create_task(protocol.recover())
+                expiry = tasks.create_task(expire_uploads(uploads))
                 manager = tasks.create_task(manage_hosts(tools)) if manage_hosts else None
                 try:
                     await provider.serve()
                 finally:
                     recovery.cancel()
+                    expiry.cancel()
                     if manager is not None:
                         manager.cancel()
 

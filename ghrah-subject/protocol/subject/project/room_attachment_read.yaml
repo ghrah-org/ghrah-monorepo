@@ -1,0 +1,43 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: room_attachment_read
+kind: query
+description: 按原项目、Room 与附件编号读取成品分块。
+semantics: 按原项目、Room 与附件编号读取成品分块。
+input:
+  properties:
+    project_id: {title: Project Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    room_id: {title: Room Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    attachment_id: {title: Attachment Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    offset: {default: 0, title: Offset, type: integer, minimum: 0, maximum: 8388607}
+  required: [project_id, room_id, attachment_id]
+  title: RoomAttachmentReadInputDTO
+  type: object
+  additionalProperties: false
+constraints: [浏览器提供完整标识，单室句柄可省略路径中的项目与室标识。, 偏移从 0 开始且小于成品字节数，每块至多 32768 字节。next_offset 为空时结束。]
+http:
+- {feature: abilities, route: room-attachment-read, resource: /browser, method: POST, path: /api/project-room/attachment-read,
+  action: room_attachment_read}
+example: {project_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, room_id: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, attachment_id: cccccccccccccccccccccccccccccccc,
+  offset: 0}
+output:
+  properties:
+    attachment_id: {title: Attachment Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    filename: {title: Filename, type: string}
+    mime: {title: Mime, type: string}
+    size: {title: Size, type: integer, minimum: 1, maximum: 8388608}
+    offset: {title: Offset, type: integer, minimum: 0, maximum: 8388607}
+    next_offset:
+      anyOf:
+      - {type: integer, minimum: 1, maximum: 8388607}
+      - {type: 'null'}
+      title: Next Offset
+    data: {title: Data, type: string, minLength: 4, maxLength: 43692, contentEncoding: base64}
+  required: [attachment_id, filename, mime, size, offset, next_offset, data]
+  title: RoomAttachmentReadOutputDTO
+  type: object
+  additionalProperties: false
+errors: {INVALID_ARGUMENT: 附件参数无效。, ACCESS_DENIED: 入口或动作未获授权。, NOT_FOUND: 原室、附件或上传不存在或已过期。, STORAGE_UNAVAILABLE: 临时文件或存储不可用。}
+retry: 按相同归属、附件号和偏移重读。

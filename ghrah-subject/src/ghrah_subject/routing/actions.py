@@ -27,6 +27,13 @@ class Action(StrEnum):
     ROOM_MEMBER_REMOVE = "room_member_remove"
     ROOM_MEMBER_SET_DEFAULT_BRANCH = "room_member_set_default_branch"
 
+    ROOM_ATTACHMENT_READ = "room_attachment_read"
+    ROOM_ATTACHMENT_RESERVE = "room_attachment_reserve"
+    ROOM_ATTACHMENT_BEGIN = "room_attachment_begin"
+    ROOM_ATTACHMENT_APPEND = "room_attachment_append"
+    ROOM_ATTACHMENT_FINISH = "room_attachment_finish"
+    ROOM_ATTACHMENT_ABORT = "room_attachment_abort"
+
 
 def implements[F: Callable](action: Action) -> Callable[[F], F]:
     """标记门面所属动作以独立核对显式路由，不注册或发现处理器。"""

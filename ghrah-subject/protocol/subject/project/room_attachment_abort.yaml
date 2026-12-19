@@ -1,0 +1,35 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: room_attachment_abort
+kind: command
+description: 撤销未完成上传并释放临时文件。
+semantics: 撤销未完成上传并释放临时文件。
+input:
+  properties:
+    upload_id: {title: Upload Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+  required: [upload_id]
+  title: RoomAttachmentAbortInputDTO
+  type: object
+  additionalProperties: false
+constraints: [仅由 Observer 通过浏览器句柄接续原上传，不提供独立 HTTP 地址。]
+http:
+- feature: abilities
+  route: room-attachment-begin
+  resource: /browser
+  method: POST
+  path: /api/project-room/attachment-upload
+  action: room_attachment_begin
+  upload: {append: room_attachment_append, finish: room_attachment_finish, abort: room_attachment_abort,
+    max_bytes: 8388608, requires_upload_token: true}
+  step: abort
+example: {upload_id: cccccccccccccccccccccccccccccccc}
+output:
+  description: 取消成功只返回空对象。
+  properties: {}
+  title: UploadAborted
+  type: object
+  additionalProperties: false
+errors: {INVALID_ARGUMENT: 附件参数无效。, ACCESS_DENIED: 入口或动作未获授权。}
+retry: 允许重复取消，已提交的成品不变。

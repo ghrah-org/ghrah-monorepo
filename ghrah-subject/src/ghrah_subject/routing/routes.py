@@ -3,6 +3,7 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from ..entity import room_attachments as attachments
 from ..entity import template_dto as dto
 from ..entity.common import CallContext
 from ..entity.project_agents import ProjectAgentCreateInputDTO, ProjectAgentCreateOutputDTO
@@ -33,6 +34,7 @@ from ..entity.room_members import (
 from ..serialization import strict_decode
 from .actions import Action
 from .facades.project_agents import ProjectAgentFacade
+from .facades.room_attachments import RoomAttachmentFacade
 from .facades.room_directory import RoomDirectoryFacade
 from .facades.room_members import RoomMemberFacade
 from .facades.templates import TemplateFacade
@@ -204,4 +206,49 @@ _ROOM_MEMBERS = (
     ),
 )
 
-ROUTES = (*_TEMPLATES, *_PROJECT_AGENTS, *_ROOM_DIRECTORY, *_ROOM_MEMBERS)
+_ROOM_ATTACHMENTS = (
+    RouteSpec(
+        Action.ROOM_ATTACHMENT_READ,
+        attachments.RoomAttachmentReadInputDTO,
+        attachments.RoomAttachmentReadOutputDTO,
+        RoomAttachmentFacade,
+        RoomAttachmentFacade.read,
+    ),
+    RouteSpec(
+        Action.ROOM_ATTACHMENT_RESERVE,
+        attachments.RoomAttachmentReserveInputDTO,
+        attachments.RoomAttachmentReserveOutputDTO,
+        RoomAttachmentFacade,
+        RoomAttachmentFacade.reserve,
+    ),
+    RouteSpec(
+        Action.ROOM_ATTACHMENT_BEGIN,
+        attachments.RoomAttachmentBeginInputDTO,
+        attachments.RoomAttachmentBeginOutputDTO,
+        RoomAttachmentFacade,
+        RoomAttachmentFacade.begin,
+    ),
+    RouteSpec(
+        Action.ROOM_ATTACHMENT_APPEND,
+        attachments.RoomAttachmentAppendInputDTO,
+        attachments.RoomAttachmentAppendOutputDTO,
+        RoomAttachmentFacade,
+        RoomAttachmentFacade.append,
+    ),
+    RouteSpec(
+        Action.ROOM_ATTACHMENT_FINISH,
+        attachments.RoomAttachmentFinishInputDTO,
+        attachments.RoomAttachmentFinishOutputDTO,
+        RoomAttachmentFacade,
+        RoomAttachmentFacade.finish,
+    ),
+    RouteSpec(
+        Action.ROOM_ATTACHMENT_ABORT,
+        attachments.RoomAttachmentAbortInputDTO,
+        attachments.RoomAttachmentAbortOutputDTO,
+        RoomAttachmentFacade,
+        RoomAttachmentFacade.abort,
+    ),
+)
+
+ROUTES = (*_TEMPLATES, *_PROJECT_AGENTS, *_ROOM_DIRECTORY, *_ROOM_MEMBERS, *_ROOM_ATTACHMENTS)

@@ -1,0 +1,39 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: room_attachment_append
+kind: command
+description: 向已开始的上传追加一个有界块。
+semantics: 向已开始的上传追加一个有界块。
+input:
+  properties:
+    upload_id: {title: Upload Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    data: {title: Data, type: string, minLength: 4, maxLength: 43692, contentEncoding: base64}
+  required: [upload_id, data]
+  title: RoomAttachmentAppendInputDTO
+  type: object
+  additionalProperties: false
+constraints: [仅由 Observer 通过浏览器句柄接续原上传，不提供独立 HTTP 地址。, Base64 解码后每块 1 至 32768 字节，总计至多 8388608 字节。成功后续期
+    300 秒。]
+http:
+- feature: abilities
+  route: room-attachment-begin
+  resource: /browser
+  method: POST
+  path: /api/project-room/attachment-upload
+  action: room_attachment_begin
+  upload: {append: room_attachment_append, finish: room_attachment_finish, abort: room_attachment_abort,
+    max_bytes: 8388608, requires_upload_token: true}
+  step: append
+example: {upload_id: cccccccccccccccccccccccccccccccc, data: YWJj}
+output:
+  properties:
+    size: {title: Size, type: integer, minimum: 1, maximum: 8388608}
+  required: [size]
+  title: UploadProgress
+  type: object
+  additionalProperties: false
+errors: {INVALID_ARGUMENT: 附件参数无效。, ACCESS_DENIED: 入口或动作未获授权。, NOT_FOUND: 原室、附件或上传不存在或已过期。, STORAGE_UNAVAILABLE: 临时文件或存储不可用。,
+  TOO_LARGE: 附件超过上限。}
+retry: 取消后重新预留。
