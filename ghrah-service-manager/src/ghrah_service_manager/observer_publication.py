@@ -52,7 +52,7 @@ class ObserverPublications:
         self._generation = count(1)
         self._closing = False
 
-    def _schedule(self, operation: Awaitable[None]) -> asyncio.Task:
+    def _schedule[T](self, operation: Awaitable[T]) -> asyncio.Task[T]:
         task = asyncio.create_task(operation)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -80,10 +80,11 @@ class ObserverPublications:
                 self._jobs[publisher] = job
                 job.task = self._schedule(self._publish(job))
 
-    def retire(self, key: str, instance: Instance) -> None:
+    def retire(self, key: str, instance: Instance) -> list[asyncio.Task[bool]]:
         """终止属于退场域的登记作业，并向仍活动的目标精确撤回。"""
         if self._ready.get(key) is not instance:
-            return
+            return []
+        withdrawals = []
         del self._ready[key]
         for publisher, job in tuple(self._jobs.items()):
             if key not in (job.service, job.target):
@@ -92,7 +93,8 @@ class ObserverPublications:
             if job.task is not None:
                 job.task.cancel()
             if key == job.service and not self._closing:
-                self._schedule(self._withdraw(job))
+                withdrawals.append(self._schedule(self._withdraw(job)))
+        return withdrawals
 
     async def _call(self, key: str, action: str, arguments: dict, instance: Instance) -> dict:
         async with asyncio.timeout(3):
@@ -124,18 +126,19 @@ class ObserverPublications:
     def _publication_args(self, job: Registration) -> dict:
         return {"observer_domain": job.observer.domain_id, "generation": job.generation}
 
-    async def _withdraw(self, job: Registration) -> None:
+    async def _withdraw(self, job: Registration) -> bool:
         for attempt in range(3):
             if self._ready.get(job.target) is not job.observer:
-                return
+                return True
             try:
                 await self._call(job.target, self.withdraw_action, job.admission(), job.observer)
-                return
+                return True
             except (OSError, RuntimeError, ValueError) as exc:
                 if not retryable(exc) or attempt == 2:
                     job.error = f"{job.error or '组件发布已撤销'}，撤回反馈：{exc}"
-                    return
+                    return False
                 await asyncio.sleep(0.25 * (attempt + 1))
+        return False
 
     def status(self, key: str) -> dict:
         """显示当前 UI 发布状态，与业务实例阶段保持独立。"""
@@ -205,10 +208,9 @@ class ServicePublications:
         self._ui.ready(key, instance)
         self._executors.ready(key, instance)
 
-    def retire(self, key: str, instance: Instance) -> None:
+    def retire(self, key: str, instance: Instance) -> list[asyncio.Task[bool]]:
         """从两类发布协调器撤下精确实例。"""
-        self._ui.retire(key, instance)
-        self._executors.retire(key, instance)
+        return self._ui.retire(key, instance) + self._executors.retire(key, instance)
 
     def status(self, key: str) -> dict:
         """读取服务的登记状态。"""

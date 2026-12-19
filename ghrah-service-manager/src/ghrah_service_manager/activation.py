@@ -7,6 +7,8 @@ import secrets
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from ghrah_kernel.process_reconciliation import Launch
+
 from .bindings import BindingBatch
 from .manifest import AGENT_CONTRACT, NAMESPACE_CONTRACT, SCOPE, Service
 
@@ -28,6 +30,17 @@ class Instance:
     ready: dict = field(default_factory=dict)
     phase: str = "starting"
     generation: int = 0
+
+    @property
+    def launch(self) -> Launch:
+        """返回创建此域时的完整启动身份。"""
+        return Launch(self.status["service_key"], self.status["spawn_key"])
+
+    def matches(self, domain: dict) -> bool:
+        """同一服务旧代次的域不能提供当前实例的证据。"""
+        return self.domain_id == domain["domain_id"] and self.launch == Launch(
+            domain["service_key"], domain["spawn_key"]
+        )
 
     @property
     def domain_id(self) -> str:

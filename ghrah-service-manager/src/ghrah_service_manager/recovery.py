@@ -144,7 +144,7 @@ async def start_job(
                 if (
                     not retryable(exc)
                     or key in manager._running
-                    or key in manager._unconfirmed
+                    or key in manager._reconciliation.pending
                     or manager._desired.get(key) != "running"
                     or recovery.attempts >= policy.max_attempts
                 ):

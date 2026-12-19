@@ -17,6 +17,7 @@ from .client import RemoteError, RpcClient
 from .mapping import MAX_MAPPING_BYTES, ReadOnlyMapping, receive_mapping
 from .mapping_contract import MAPPING_VERSION, SHARED_MAPPING, offer
 from .payloads import decode_payload, encode_payload
+from .process_reconciliation import EXIT_ACK
 from .process_snapshot import read_snapshot
 from .protocol import ErrorRecord
 from .rpc_payload import (
@@ -144,10 +145,13 @@ class KernelClient:
         accept_shared_mapping: bool = False,
         rpc_payload_directions: tuple[str, ...] = (),
         accept_snapshot_pages: bool = True,
+        accept_exit_ack: bool = False,
     ) -> dict:
         extension = {SHARED_MAPPING: offer("reader")} if accept_shared_mapping else {}
         if accept_snapshot_pages:
             extension[SNAPSHOT_PAGES] = True
+        if accept_exit_ack:
+            extension[EXIT_ACK] = True
         if accept_shared_mapping and "result" in rpc_payload_directions:
             extension[RESULTS] = True
         if accept_shared_mapping and "request" in rpc_payload_directions:
@@ -166,6 +170,9 @@ class KernelClient:
                 **extension,
             )
         ).meta
+        self.exit_ack_enabled = (
+            accept_exit_ack and "proc_handle" in self.session and self.session.get(EXIT_ACK) is True
+        )
         selected = self.session.get(RPC_PAYLOAD)
         if not accepted_selection(
             selected,
@@ -535,14 +542,9 @@ class KernelClient:
         )
 
     async def ack_policy(self, record, decision) -> dict:
+        identity = {key: record[key] for key in ("invocation_id", "domain_id")}
         return await self.call(
-            self.session["proc_handle"],
-            "ack_policy",
-            {
-                "invocation_id": record["invocation_id"],
-                "domain_id": record["domain_id"],
-                "decision": decision,
-            },
+            self.session["proc_handle"], "ack_policy", {**identity, "decision": decision}
         )
 
     async def wait_supervision(self, *, timeout_ms=200) -> dict:

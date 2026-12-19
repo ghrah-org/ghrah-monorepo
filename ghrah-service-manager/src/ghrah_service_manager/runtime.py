@@ -141,7 +141,9 @@ async def run_system(
             client = KernelClient(rpc)
             try:
                 async with asyncio.timeout(5):
-                    session = await client.hello(credential, requires_ns_root=False)
+                    session = await client.hello(
+                        credential, requires_ns_root=False, accept_exit_ack=True
+                    )
                     snapshot = await client.process_snapshot()
                 if (
                     session["kernel_pid"] != process.pid
@@ -209,6 +211,7 @@ async def run_system(
                             monitor.cancel()
                             await asyncio.gather(monitor, return_exceptions=True)
                     if disconnected.is_set() or process.returncode is not None:
+                        await manager._reconciliation.close_requests()
                         raise failure or RuntimeError("内核或控制连接提前退出")
                     failure_phase, phase = phase, "shutdown"
                     try:

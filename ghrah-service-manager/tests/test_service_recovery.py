@@ -109,11 +109,27 @@ async def test_stop_cancels_observer_backoff(recovery_manifest, tmp_path):
 @pytest.fixture
 def manager():
     client = AsyncMock()
-    client.spawn.side_effect = [
-        {"domain_id": f"d{pid}", "pid": pid, "reaped": False} for pid in range(1, 5)
-    ]
+    domains = {}
+
+    def spawn(key, kind, *, spawn_key, **kwargs):
+        pid = len(domains) + 1
+        domain = {
+            "domain_id": f"d{pid}",
+            "pid": pid,
+            "reaped": False,
+            "service_key": key,
+            "spawn_key": spawn_key,
+        }
+        domains[domain["domain_id"]] = domain
+        return domain
+
+    client.spawn.side_effect = spawn
     client.register.return_value = {"scheme_handles": {}}
-    client.kill.return_value = {"domain_id": "d1", "pid": 1, "reaped": True}
+    client.kill.side_effect = lambda reference: {
+        **domains[reference],
+        "reaped": True,
+        "exit_code": 0,
+    }
     client.process_snapshot.return_value = {"domains": [], "policy_requests": []}
     service = Service(
         SimpleNamespace(kind="worker", key="worker"),
