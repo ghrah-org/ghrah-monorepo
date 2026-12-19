@@ -9,6 +9,7 @@ from test_project_execution import _create_agent, _edition
 
 
 async def test_offline_room_delivery_reopens_through_observer(tmp_path: Path) -> None:
+    """重启后以携带私有列的原库复查公开读写及首次回执。"""
     manifest = model_edition(tmp_path, 1)
     send = "/api/project-room/messages"
     read = "/api/project-room/transcript"
@@ -59,6 +60,21 @@ async def test_offline_room_delivery_reopens_through_observer(tmp_path: Path) ->
                 "project/room-create",
                 {"request_id": "a", "name": "甲室", "project_id": room.project_id},
             ) == {**scope, "name": "甲室", "archived": False, "revision": 0}
+        create = {"request_id": "fresh", "name": " 新室 ", "project_id": room.project_id}
+        first = await call("project/room-create", create)
+        fresh = {"project_id": room.project_id, "room_id": first["room_id"]}
+        assert first == {**fresh, "name": "新室", "archived": False, "revision": 0}
+        for revision, action in enumerate(("room-update", "room-archive", "room-restore")):
+            args = {**fresh, "expected_revision": revision}
+            if action == "room-update":
+                args["name"] = "新名称"
+            assert await call(f"project/{action}", args) == {
+                **fresh,
+                "name": "新名称",
+                "archived": action == "room-archive",
+                "revision": revision + 1,
+            }
+        assert await call("project/room-create", create) == first
         assert await call(send, body) == {**receipt, "created": False}
         (item,) = (await call(read, scope))["turns"]
         assert (item["text"], item["delivery_id"], item["turn_id"]) == (

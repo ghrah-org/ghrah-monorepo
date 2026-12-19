@@ -7,8 +7,10 @@ from unittest.mock import AsyncMock
 import pytest
 from ghrah_subject.agent_store import AgentStore
 from ghrah_subject.bootstrap.composition import creation_registry
+from ghrah_subject.bootstrap.rooms import room_commands
 from ghrah_subject.entity.common import SubjectError
 from ghrah_subject.entity.creation import CoreReceipt
+from ghrah_subject.entity.room_directory import RoomCreateInputDTO
 from ghrah_subject.projects import Projects
 from ghrah_subject.room_members import RoomMembers
 from ghrah_subject.rooms import Rooms
@@ -63,7 +65,7 @@ async def test_room_only_accepts_explicit_writable_registered_identity(creation)
     project = request.project_id
     foreign = Projects(db).create("owner", request_id="other", name="异项目").value["project_id"]
     rooms = Rooms(db)
-    room = rooms.create("owner", project_id=project, request_id="r", name="房间").value
+    room = room_commands(db).create("owner", RoomCreateInputDTO(project, "r", "房间")).value
     read_branch = AsyncMock(return_value="f" * 32)
     members = RoomMembers(db, rooms, agents, read_branch)
     for key in "abcde":
@@ -88,7 +90,7 @@ async def test_room_only_accepts_explicit_writable_registered_identity(creation)
     )
     assert not db.execute("SELECT 1 FROM room_members").fetchall()
     assert not db.execute("SELECT 1 FROM project_workspaces").fetchall()
-    scope = dict(project_id=project, room_id=room["room_id"], expected_revision=room["revision"])
+    scope = dict(project_id=project, room_id=room.room_id, expected_revision=room.revision)
     for key, code in zip(
         "bcde", ("NOT_FOUND", "AGENT_ARCHIVED", "AGENT_RETIRED", "NOT_FOUND"), strict=True
     ):

@@ -15,6 +15,10 @@ _ID = {"pattern": "^[0-9a-f]{32}$", "maxLength": 32}
 _SEMANTICS = {
     Action.ROOM_LIST: "按 Room ID 升序列出项目下的室，默认隐藏已归档室。",
     Action.ROOM_GET: "按项目与 Room 的组合身份读取详情，已归档室仍可读取。",
+    Action.ROOM_CREATE: "按调用主体和请求号创建 Room，返回首次创建的修订 0 快照。",
+    Action.ROOM_UPDATE: "修改活动 Room 名称。同名不推进修订。",
+    Action.ROOM_ARCHIVE: "归档 Room。既有成员、Agent 和聊天历史不变。",
+    Action.ROOM_RESTORE: "恢复原 Room，保留身份和成员。",
     Action.ROOM_MEMBER_LIST: "按 Agent ID 升序读取成员。默认只含活动关系，"
     "include_removed 才含退出关系。"
     "归档 Agent 可见，删除中及已删除 Agent 始终排除。",
@@ -39,7 +43,9 @@ def _schema(model: type, mode: Literal["validation", "serialization"]) -> dict:
                 field.update(minimum=1, maximum=PAGE_SIZE)
             elif name == "member_summary":
                 fields[name] = field["anyOf"][0]
-            elif name in {"revision", "count"}:
+            elif name == "request_id":
+                field.update(pattern="^[A-Za-z0-9_-]{1,128}$", maxLength=128)
+            elif name in {"revision", "count", "expected_revision"}:
                 field["minimum"] = 0
             elif name == "preview":
                 field["maxItems"] = PREVIEW_SIZE
@@ -64,17 +70,39 @@ def handlers() -> dict[str, dict]:
             "STORAGE_UNAVAILABLE": "存储读取失败。",
         }
         path = "/projects/{project_id}/rooms"
-        if route.action != Action.ROOM_LIST:
+        if route.action not in (Action.ROOM_LIST, Action.ROOM_CREATE):
             path += "/{room_id}"
             example["room_id"] = "b" * 32
         constraints = [f"浏览器提供完整标识。使用 {path} 句柄可省略路径中的标识，同名字段须一致。"]
-        if route.action != Action.ROOM_GET:
+        retry = "可使用相同参数重新查询。"
+        if command:
+            errors.update(
+                INVALID_ARGUMENT="标识、名称、请求号或修订无效。",
+                PROJECT_ARCHIVED="项目已归档。",
+                STORAGE_UNAVAILABLE="存储失败，提交状态可能未确认。",
+            )
+            if route.action in (Action.ROOM_CREATE, Action.ROOM_UPDATE):
+                example["name"] = "讨论室"
+                constraints.append("名称去除首尾空白后须非空，最多 160 个 UTF-8 字节。")
+            if route.action == Action.ROOM_CREATE:
+                example["request_id"] = "room-1"
+                errors["IDEMPOTENCY_CONFLICT"] = "同主体同号的项目或规范化名称不同。"
+                constraints.append("同参重放返回首次回执，后续改名或归档不改变该回执。")
+                retry = "保留原请求号和输入重试。"
+            else:
+                example["expected_revision"] = 0
+                errors["REVISION_CONFLICT"] = "预期修订与当前修订不同。"
+                constraints.append("先核对修订，状态未变化时不增加修订。")
+                if route.action == Action.ROOM_UPDATE:
+                    errors["ROOM_ARCHIVED"] = "已归档的室不能改名。"
+                retry = "先读取当前状态，确认仍需修改后按当前修订提交。"
+        elif route.action != Action.ROOM_GET:
             example["limit"] = 10
             constraints.append(
                 f"每页条目合计最多 {PAGE_BYTES} 字节。按 next_cursor 续页，直到为 null。"
             )
             errors["RECORD_TOO_LARGE"] = "单条记录超过分页预算。"
-        if route.action != Action.ROOM_MEMBER_LIST:
+        if route.action in (Action.ROOM_LIST, Action.ROOM_GET):
             example["include_member_summary"] = True
             constraints.append(
                 "仅按需附带成员摘要，统计当前未进入删除流程的活动关系，"
@@ -85,7 +113,7 @@ def handlers() -> dict[str, dict]:
             "example": example,
             "constraints": constraints,
             "errors": errors,
-            "retry": "可使用相同参数重新查询。",
+            "retry": retry,
             "handler": route.handler,
             "input": _schema(route.input, "validation"),
             "output": _schema(output, "serialization"),

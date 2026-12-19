@@ -8,9 +8,12 @@ from pathlib import Path
 from threading import Barrier
 
 import pytest
+from ghrah_subject.bootstrap.rooms import room_commands
+from ghrah_subject.entity.room_directory import RoomCreateInputDTO, RoomCreateOutputDTO
 from ghrah_subject.projects import Projects, project_queries, require_project
 from ghrah_subject.results import StorageError, SubjectError, Write
 from ghrah_subject.rooms import Rooms
+from ghrah_subject.serialization import encode
 from ghrah_subject.storage import open_database, transaction
 from ghrah_subject.workspaces import Workspaces
 
@@ -113,14 +116,14 @@ def test_child_checks_see_current_transaction_and_preserve_replay(tmp_path: Path
             require_project(db, pid, writable=True)
         assert blocked.value.code == "PROJECT_ARCHIVED"
         assert not projects.get(project_id=pid)["archived"]
-        first = rooms.create("user", project_id=pid, request_id="r", name="会话")
+        first = room_commands(db).create("user", RoomCreateInputDTO(pid, "r", "会话"))
         projects.archive(project_id=pid, expected_revision=0)
-        replay = rooms.create("user", project_id=pid, request_id="r", name="会话")
-        assert replay == Write(first.value, False)
+        replay = room_commands(db).create("user", RoomCreateInputDTO(pid, "r", "会话"))
+        assert replay == RoomCreateOutputDTO(first.value, False)
         with pytest.raises(SubjectError) as denied:
-            rooms.create("user", project_id=pid, request_id="new", name="会话")
+            room_commands(db).create("user", RoomCreateInputDTO(pid, "new", "会话"))
         assert denied.value.code == "PROJECT_ARCHIVED"
-        assert rooms.list(project_id=pid)["items"] == [first.value]
+        assert rooms.list(project_id=pid)["items"] == [encode(first.value)]
 
 
 def test_archived_project_keeps_its_own_mounts(tmp_path: Path) -> None:

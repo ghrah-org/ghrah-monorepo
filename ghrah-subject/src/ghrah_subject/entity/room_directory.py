@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 
+from .common import CommandResult
 from .paging import PAGE_SIZE
 
 PREVIEW_SIZE = 4
@@ -20,12 +21,16 @@ class MemberSummary:
 
 
 @dataclass(frozen=True, slots=True)
-class RoomItem:
+class RoomRecord:
     room_id: str
     project_id: str
     name: str
     archived: bool
     revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class RoomItem(RoomRecord):
     member_summary: MemberSummary | None = field(default=None, metadata={"omit_none": True})
 
 
@@ -66,3 +71,61 @@ class AgentRoomDelivery:
     revision: int
     active: bool
     default_branch_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class RoomCreateInputDTO:
+    project_id: str
+    request_id: str
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class RoomRevision:
+    project_id: str
+    room_id: str
+    expected_revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class RoomUpdateInputDTO(RoomRevision):
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class RoomArchiveInputDTO(RoomRevision):
+    """归档的目标与前置修订。"""
+
+
+@dataclass(frozen=True, slots=True)
+class RoomRestoreInputDTO(RoomRevision):
+    """恢复的目标与前置修订。"""
+
+
+@dataclass(frozen=True, slots=True)
+class RoomCreateOutputDTO(CommandResult):
+    value: RoomRecord
+
+
+@dataclass(frozen=True, slots=True)
+class RoomUpdateOutputDTO(CommandResult):
+    value: RoomRecord
+
+
+@dataclass(frozen=True, slots=True)
+class RoomArchiveOutputDTO(CommandResult):
+    value: RoomRecord
+
+
+@dataclass(frozen=True, slots=True)
+class RoomRestoreOutputDTO(CommandResult):
+    value: RoomRecord
+
+
+@dataclass(frozen=True, slots=True)
+class RoomReceipt:
+    """已保存的规范化输入和首次公开快照。"""
+
+    request: RoomCreateInputDTO
+    value: RoomRecord
+    canonical: bool = True

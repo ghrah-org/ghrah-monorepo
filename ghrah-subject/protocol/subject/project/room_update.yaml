@@ -1,0 +1,41 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: room_update
+kind: command
+description: 按修订修改 Room 名称。
+semantics: 修改活动 Room 名称。同名不推进修订。
+input:
+  properties:
+    project_id: {title: Project Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    room_id: {title: Room Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    expected_revision: {title: Expected Revision, type: integer, minimum: 0}
+    name: {title: Name, type: string}
+  required: [project_id, room_id, expected_revision, name]
+  title: RoomUpdateInputDTO
+  type: object
+  additionalProperties: false
+constraints: ['浏览器提供完整标识。使用 /projects/{project_id}/rooms/{room_id} 句柄可省略路径中的标识，同名字段须一致。', 名称去除首尾空白后须非空，最多
+    160 个 UTF-8 字节。, 先核对修订，状态未变化时不增加修订。]
+http:
+- {feature: abilities, route: room-update, resource: /browser, method: POST, path: /api/subject/project/room-update,
+  action: room_update}
+- {feature: project, route: room-update, resource: /browser, method: POST, path: /api/subject/project/room-update,
+  action: room_update}
+example: {project_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, room_id: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, name: 讨论室,
+  expected_revision: 0}
+output:
+  properties:
+    room_id: {title: Room Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    project_id: {title: Project Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    name: {title: Name, type: string}
+    archived: {title: Archived, type: boolean}
+    revision: {title: Revision, type: integer, minimum: 0}
+  required: [room_id, project_id, name, archived, revision]
+  title: RoomRecord
+  type: object
+  additionalProperties: false
+errors: {INVALID_ARGUMENT: 标识、名称、请求号或修订无效。, NOT_FOUND: 项目或指定 Room 不存在。, ACCESS_DENIED: 资源或动作未获授权。, STORAGE_UNAVAILABLE: 存储失败，提交状态可能未确认。,
+  PROJECT_ARCHIVED: 项目已归档。, REVISION_CONFLICT: 预期修订与当前修订不同。, ROOM_ARCHIVED: 已归档的室不能改名。}
+retry: 先读取当前状态，确认仍需修改后按当前修订提交。

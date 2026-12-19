@@ -3,9 +3,10 @@
 import base64
 
 import pytest
+from ghrah_subject.bootstrap.rooms import room_commands
+from ghrah_subject.entity.room_directory import RoomArchiveInputDTO, RoomCreateInputDTO
 from ghrah_subject.projects import Projects
 from ghrah_subject.room_attachments import CHUNK_BYTES, RoomAttachments
-from ghrah_subject.rooms import Rooms
 from ghrah_subject.storage import SubjectError, open_database
 
 
@@ -15,13 +16,13 @@ def test_room_attachment_roundtrip_and_scope_after_reopen(tmp_path):
     with open_database(path) as db:
         project = Projects(db).create("observer", request_id="project", name="项目").value
         project_id = project["project_id"]
-        rooms = Rooms(db)
+        rooms = room_commands(db)
         room_id = rooms.create(
-            "observer", project_id=project_id, request_id="room", name="讨论"
-        ).value["room_id"]
+            "observer", RoomCreateInputDTO(project_id, "room", "讨论")
+        ).value.room_id
         second = rooms.create(
-            "observer", project_id=project_id, request_id="second", name="另外"
-        ).value["room_id"]
+            "observer", RoomCreateInputDTO(project_id, "second", "另外")
+        ).value.room_id
         attachments = RoomAttachments(db, tmp_path)
         scope = {"project_id": project_id, "room_id": room_id}
         token = attachments.reserve(**scope).value["upload_token"]
@@ -46,7 +47,7 @@ def test_room_attachment_roundtrip_and_scope_after_reopen(tmp_path):
         assert attachments.abort(upload_id=abandoned).changed
         with pytest.raises(SubjectError, match="过期"):
             attachments.finish(upload_id=abandoned)
-        rooms.archive(**scope, expected_revision=0)
+        rooms.archive(RoomArchiveInputDTO(**scope, expected_revision=0))
         with pytest.raises(SubjectError, match="已归档"):
             attachments.reserve(**scope)
         attachments.close()

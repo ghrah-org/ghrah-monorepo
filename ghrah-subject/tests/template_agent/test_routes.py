@@ -42,9 +42,9 @@ REF = {"template_id": "a" * 32}
 
 def test_index_is_exhaustive_unique_and_read_only():
     index = index_routes(ROUTES)
-    assert set(index) == set(Action) and len(index) == 13
-    assert len({route.handler for route in ROUTES}) == 13
-    assert len({dto for route in ROUTES for dto in (route.input, route.output)}) == 26
+    assert set(index) == set(Action) and len(index) == 17
+    assert len({route.handler for route in ROUTES}) == 17
+    assert len({dto for route in ROUTES for dto in (route.input, route.output)}) == 34
     with pytest.raises(TypeError):
         index["template_get"] = ROUTES[0]
     first, other = ROUTES[:2]
@@ -74,7 +74,7 @@ def test_packaged_contract_covers_old_and_new_handlers_without_overlap(tmp_path)
             project.appearance.close()
             project.attachments.close()
     actions = index_routes(ROUTES).keys()
-    assert len(legacy) == 85
+    assert len(legacy) == 81
 
     def check(old=legacy, payloads=TEMPLATE_PAYLOADS):
         validate_contract(contract, SCHEMES, actions, old, payloads, LARGE_PAYLOADS)

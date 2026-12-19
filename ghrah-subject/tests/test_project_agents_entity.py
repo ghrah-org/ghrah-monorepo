@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from ghrah_subject.bootstrap.room_queries import room_queries
+from ghrah_subject.bootstrap.rooms import room_bindings
 from ghrah_subject.entity import ProjectAgentCreateInputDTO, ProjectAgentCreateOutputDTO
 from ghrah_subject.entity.common import CallContext
 from ghrah_subject.entity.project_agents import ProjectAgent
@@ -39,7 +39,7 @@ async def test_context_and_scoped_input_are_checked_before_call(tmp_path):
             {
                 TemplateFacade: None,
                 ProjectAgentFacade: ProjectAgentFacade(service),
-                **room_queries(db).bindings(True),
+                **room_bindings(db, True),
             }
         )
         protocol = ProjectProtocol(

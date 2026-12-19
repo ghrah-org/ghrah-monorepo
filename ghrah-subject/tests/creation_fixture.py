@@ -54,12 +54,10 @@ class CreationFixture(AgentStore):
 def creation_dispatcher(db, caller, target="core"):
     """为直接构造项目协议的测试显式装配旧清单的创建服务。"""
     from ghrah_subject.bootstrap.composition import project_agents
-    from ghrah_subject.bootstrap.room_queries import room_queries
+    from ghrah_subject.bootstrap.rooms import room_bindings
     from ghrah_subject.routing.dispatch import Dispatcher
     from ghrah_subject.routing.facades.project_agents import ProjectAgentFacade
     from ghrah_subject.routing.facades.templates import TemplateFacade
 
     agents, _ = project_agents(db, caller, target, {})
-    return Dispatcher(
-        {TemplateFacade: None, ProjectAgentFacade: agents, **room_queries(db).bindings(True)}
-    )
+    return Dispatcher({TemplateFacade: None, ProjectAgentFacade: agents, **room_bindings(db, True)})

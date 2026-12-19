@@ -3,7 +3,10 @@
 import sqlite3
 
 import pytest
+from ghrah_subject.bootstrap.rooms import room_commands
+from ghrah_subject.entity.room_directory import RoomCreateInputDTO
 from ghrah_subject.rooms import Rooms
+from ghrah_subject.serialization import encode
 from ghrah_subject.storage import open_database
 
 
@@ -55,8 +58,10 @@ async def test_shared_branch_exit_reentry_and_first_receipt_survive_restart(host
         assert db.execute("PRAGMA user_version").fetchone()[0] == 15
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
         rooms = Rooms(db)
-        replay = rooms.create("owner", project_id=sample.project, request_id="first", name="甲室")
-        assert not replay.changed and replay.value == {
+        replay = room_commands(db).create(
+            "owner", RoomCreateInputDTO(sample.project, "first", "甲室")
+        )
+        assert not replay.changed and encode(replay.value) == {
             **sample.scope,
             "name": "甲室",
             "archived": False,

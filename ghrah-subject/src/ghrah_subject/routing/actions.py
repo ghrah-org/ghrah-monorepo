@@ -18,6 +18,10 @@ class Action(StrEnum):
     MEMBER_OPTIONS = "template_member_options"
     ROOM_LIST = "room_list"
     ROOM_GET = "room_get"
+    ROOM_CREATE = "room_create"
+    ROOM_UPDATE = "room_update"
+    ROOM_ARCHIVE = "room_archive"
+    ROOM_RESTORE = "room_restore"
     ROOM_MEMBER_LIST = "room_member_list"
 
 

@@ -106,15 +106,6 @@ def simulated(monkeypatch, sample):
         yield db, compose
 
 
-def _remove_old(monkeypatch):
-    original = protocol._directory_handlers
-    monkeypatch.setattr(
-        protocol,
-        "_directory_handlers",
-        lambda rooms: tuple(item for item in original(rooms) if item[0] not in ProbeAction),
-    )
-
-
 async def test_conflicting_and_disabled_routes_never_fall_back(monkeypatch, simulated, tmp_path):
     db, compose = simulated
     for domains, error in (
@@ -124,10 +115,16 @@ async def test_conflicting_and_disabled_routes_never_fall_back(monkeypatch, simu
     ):
         with pytest.raises(ValueError, match=error):
             compose(domains)
-    for instance in (None, Probe()):
-        with pytest.raises(ValueError, match="新旧分派.*room_archive"):
-            protocol.ProjectProtocol(db, data_dir=tmp_path, dispatcher=compose({Probe: instance}))
-    _remove_old(monkeypatch)
+    original = protocol.Projects.handlers
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            protocol.Projects, "handlers", lambda self: {**original(self), "room_archive": Mock()}
+        )
+        for instance in (None, Probe()):
+            with pytest.raises(ValueError, match="新旧分派.*room_archive"):
+                protocol.ProjectProtocol(
+                    db, data_dir=tmp_path, dispatcher=compose({Probe: instance})
+                )
     dispatcher = compose({Probe: None})
     project = protocol.ProjectProtocol(db, data_dir=tmp_path, dispatcher=dispatcher)
     with closing(project.attachments), closing(project.appearance):
@@ -139,11 +136,8 @@ async def test_conflicting_and_disabled_routes_never_fall_back(monkeypatch, simu
             await project.invoke("/browser", BROWSER, "room_list", {})
 
 
-async def test_scoped_dispatch_and_legacy_writes_share_admission(
-    monkeypatch, simulated, sample, tmp_path
-):
+async def test_scoped_dispatch_and_legacy_writes_share_admission(simulated, sample, tmp_path):
     db, compose = simulated
-    _remove_old(monkeypatch)
     probe = Probe()
     dispatcher = compose({Probe: probe})
     project = protocol.ProjectProtocol(db, data_dir=tmp_path, dispatcher=dispatcher)
@@ -170,7 +164,9 @@ async def test_scoped_dispatch_and_legacy_writes_share_admission(
         async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
             write = tasks.create_task(project.invoke(room, BROWSER, "room_archive", args))
             await probe.started.wait()
-            old = tasks.create_task(project.invoke(room, BROWSER, "room_restore", args))
+            old = tasks.create_task(
+                project.invoke(f"/projects/{sample.project}", BROWSER, "project_restore", args)
+            )
             await asyncio.sleep(0)
             assert not old.done()
             assert await project.invoke(path, BROWSER, "room_list", {}) == {
@@ -194,16 +190,18 @@ def test_project_export_includes_only_migrated_room_dtos(monkeypatch):
     import template_handlers
 
     project = runpy.run_path(str(TOOLS / "project_handlers.py"))["handlers"]
-    names = {"room_list", "room_get", "room_member_list"}
+    reads = {"room_list", "room_get", "room_member_list"}
+    names = reads | {"room_create", "room_update", "room_archive", "room_restore"}
     assert room_handlers.handlers().keys() == names
     exported = project()
-    assert len(exported) == 19
+    assert len(exported) == 23
     assert len(template_handlers.handlers()) == 9
     assert not names.intersection(template_handlers.handlers())
     index = dispatch.index_routes(routes.ROUTES)
     for name in names:
         spec = exported[name]
-        assert spec["kind"] == "query" and spec["handler"] is index[name].handler
+        assert spec["kind"] == ("query" if name in reads else "command")
+        assert spec["handler"] is index[name].handler
         assert spec["input"]["additionalProperties"] is False
         assert spec["input"]["properties"].keys() == index[name].input.__dataclass_fields__.keys()
     monkeypatch.setitem(project.__globals__, "room_handlers", lambda: {"project_agent_create": {}})
@@ -333,9 +331,16 @@ def test_partial_migration_still_checks_legacy_coverage(tmp_path):
         project = protocol.ProjectProtocol(db, data_dir=tmp_path)
         with closing(project.attachments), closing(project.appearance):
             old = project.legacy_actions
-            assert project.actions - old == {"room_list", "room_get"}
+            assert project.actions - old == {
+                "room_list",
+                "room_get",
+                "room_create",
+                "room_update",
+                "room_archive",
+                "room_restore",
+            }
     legacy = validation.legacy_actions(old, agent_enabled=False)
-    assert len(legacy) == 85
+    assert len(legacy) == 81
     assert not set(Action).intersection(legacy)
 
     def check(old):

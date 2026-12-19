@@ -1,19 +1,17 @@
-"""Project 直属 Room 的目录、标题和归档状态。"""
+"""Room 投递记录及过渡期的目录读取委托。"""
 
 import sqlite3
-from uuid import uuid4
 
 from .bootstrap.room_queries import room_queries
-from .entity.room_directory import RoomGetInputDTO, RoomItem, RoomListInputDTO
-from .projects import require_project
+from .entity.room_directory import RoomGetInputDTO, RoomListInputDTO
 from .serialization import encode
 from .service.room_directory.queries import RoomDirectoryQueries
-from .storage import SubjectError, Write, once, transaction
-from .validation import PAGE_SIZE, request_key, resource_id, revision, text
+from .storage import SubjectError, transaction
+from .validation import PAGE_SIZE, request_key, resource_id
 
 
 class Rooms:
-    """保留目录写入和投递记录，原有内部读调用委托给只读服务。"""
+    """保留投递记录，原有内部读调用委托给只读服务。"""
 
     def __init__(
         self, db: sqlite3.Connection, directory: RoomDirectoryQueries | None = None
@@ -152,71 +150,3 @@ class Rooms:
     def agent_room_deliveries(self, project_id: str, agent_id: str) -> list[dict]:
         """返回当前 Agent 在各 Room 的成员关系及默认投递引用。"""
         return [encode(row) for row in self.directory.deliveries(project_id, agent_id)]
-
-    def create(self, principal: str, /, *, request_id: str, project_id: str, name: str) -> Write:
-        """在有效项目下幂等创建 Room。"""
-        name = text(name, 160)
-
-        def insert() -> dict:
-            require_project(self._db, project_id, writable=True)
-            room_id = uuid4().hex
-            self._db.execute(
-                "INSERT INTO rooms (room_id, project_id, name) VALUES (?, ?, ?)",
-                (room_id, project_id, name),
-            )
-            return self.get(project_id=project_id, room_id=room_id)
-
-        result = once(
-            self._db,
-            principal,
-            "room_create",
-            request_key(request_id),
-            {"project_id": resource_id(project_id), "name": name},
-            insert,
-        )
-        if result.changed:
-            return result
-        # 旧回执可能保存过整行，仍按首次快照投影，不能改查当前状态。
-        row = result.value
-        item = RoomItem(
-            row["room_id"], row["project_id"], row["name"], bool(row["archived"]), row["revision"]
-        )
-        return Write(encode(item), False)
-
-    def update(self, *, project_id: str, room_id: str, expected_revision: int, name: str) -> Write:
-        """按修订修改活动 Room 的标题。"""
-        name = text(name, 160)
-        with transaction(self._db):
-            require_project(self._db, project_id, writable=True)
-            old = self.get(project_id=project_id, room_id=room_id)
-            revision(expected_revision, old["revision"])
-            if old["archived"]:
-                raise SubjectError("ROOM_ARCHIVED", "请先恢复已归档的 Room")
-            if old["name"] == name:
-                return Write(old, False)
-            self._db.execute(
-                "UPDATE rooms SET name = ?, revision = revision + 1 WHERE room_id = ?",
-                (name, room_id),
-            )
-            return Write(self.get(project_id=project_id, room_id=room_id), True)
-
-    def archive(self, *, project_id: str, room_id: str, expected_revision: int) -> Write:
-        """归档指定 Room。"""
-        return self._set_archived(project_id, room_id, expected_revision, True)
-
-    def restore(self, *, project_id: str, room_id: str, expected_revision: int) -> Write:
-        """恢复指定 Room 并保留原 ID。"""
-        return self._set_archived(project_id, room_id, expected_revision, False)
-
-    def _set_archived(self, project_id: str, room_id: str, expected: int, archived: bool) -> Write:
-        with transaction(self._db):
-            require_project(self._db, project_id, writable=True)
-            old = self.get(project_id=project_id, room_id=room_id)
-            revision(expected, old["revision"])
-            if bool(old["archived"]) == archived:
-                return Write(old, False)
-            self._db.execute(
-                "UPDATE rooms SET archived = ?, revision = revision + 1 WHERE room_id = ?",
-                (archived, room_id),
-            )
-            return Write(self.get(project_id=project_id, room_id=room_id), True)

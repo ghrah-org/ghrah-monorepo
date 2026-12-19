@@ -42,6 +42,7 @@ from .bootstrap.lifecycle import recover_creations
 from .bootstrap.provider_host import invoke_template, template_context
 from .bootstrap.publication import browser_publication, room_browser
 from .bootstrap.room_queries import room_queries
+from .bootstrap.rooms import room_bindings
 from .bootstrap.validation import (
     browser_templates,
     legacy_actions,
@@ -170,7 +171,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 formats=agentconf_formats,
                 abilities=ability_catalog,
                 agents=agents,
-                domains=queries.bindings(bool(agent_routes)),
+                domains=room_bindings(db, bool(agent_routes), queries),
                 check_write=check_write_result,
             )
             protocol = ProjectProtocol(

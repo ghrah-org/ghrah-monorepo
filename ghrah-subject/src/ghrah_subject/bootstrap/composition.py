@@ -24,7 +24,7 @@ from ..service.project_agents.registry import CreationRegistry
 from ..service.templates.catalog import TemplateCatalog
 from ..service.templates.commands import TemplateCommands
 from ..service.templates.queries import TemplateQueries
-from .room_queries import room_queries
+from .rooms import room_bindings
 
 
 def template_commands(
@@ -87,7 +87,7 @@ def compose_templates(
     )
     bindings = {TemplateFacade: templates, ProjectAgentFacade: agents}
     if domains is None:
-        domains = room_queries(db).bindings(agents is not None)
+        domains = room_bindings(db, agents is not None)
     for facade, instance in domains.items():
         if facade in bindings:
             raise ValueError(f"重复装配门面 {facade.__name__}")

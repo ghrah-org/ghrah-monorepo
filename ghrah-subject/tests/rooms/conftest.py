@@ -13,10 +13,11 @@ from ghrah.core import Core, open_core
 from ghrah_core.project_runtime.contracts import SUBJECT_PRINCIPAL
 from ghrah_subject.agent_store import AgentStore
 from ghrah_subject.bootstrap.composition import creation_registry
+from ghrah_subject.bootstrap.rooms import room_commands
 from ghrah_subject.entity import ProjectAgentCreateInputDTO
 from ghrah_subject.entity.creation import CoreReceipt
+from ghrah_subject.entity.room_directory import RoomCreateInputDTO
 from ghrah_subject.projects import Projects
-from ghrah_subject.rooms import Rooms
 from ghrah_subject.serialization import encode
 from ghrah_subject.storage import open_database
 from template_fixture import TemplateFixture
@@ -67,9 +68,9 @@ def sample(tmp_path: Path, core: Core, management: AgentManagement) -> Sample:
             projects.create("owner", request_id=name, name=name).value["project_id"]
             for name in ("one", "two")
         )
-        rooms = Rooms(db)
+        rooms = room_commands(db)
         room, other = (
-            rooms.create("owner", project_id=project, request_id=key, name=name).value["room_id"]
+            rooms.create("owner", RoomCreateInputDTO(project, key, name)).value.room_id
             for key, name in (("first", "甲室"), ("second", "乙室"))
         )
         template = (

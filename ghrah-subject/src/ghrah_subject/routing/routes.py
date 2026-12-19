@@ -7,10 +7,18 @@ from ..entity import template_dto as dto
 from ..entity.common import CallContext
 from ..entity.project_agents import ProjectAgentCreateInputDTO, ProjectAgentCreateOutputDTO
 from ..entity.room_directory import (
+    RoomArchiveInputDTO,
+    RoomArchiveOutputDTO,
+    RoomCreateInputDTO,
+    RoomCreateOutputDTO,
     RoomGetInputDTO,
     RoomGetOutputDTO,
     RoomListInputDTO,
     RoomListOutputDTO,
+    RoomRestoreInputDTO,
+    RoomRestoreOutputDTO,
+    RoomUpdateInputDTO,
+    RoomUpdateOutputDTO,
 )
 from ..entity.room_members import RoomMemberListInputDTO, RoomMemberListOutputDTO
 from ..serialization import strict_decode
@@ -125,6 +133,34 @@ _ROOM_DIRECTORY = (
         RoomGetOutputDTO,
         RoomDirectoryFacade,
         RoomDirectoryFacade.get,
+    ),
+    RouteSpec(
+        Action.ROOM_CREATE,
+        RoomCreateInputDTO,
+        RoomCreateOutputDTO,
+        RoomDirectoryFacade,
+        RoomDirectoryFacade.create,
+    ),
+    RouteSpec(
+        Action.ROOM_UPDATE,
+        RoomUpdateInputDTO,
+        RoomUpdateOutputDTO,
+        RoomDirectoryFacade,
+        RoomDirectoryFacade.update,
+    ),
+    RouteSpec(
+        Action.ROOM_ARCHIVE,
+        RoomArchiveInputDTO,
+        RoomArchiveOutputDTO,
+        RoomDirectoryFacade,
+        RoomDirectoryFacade.archive,
+    ),
+    RouteSpec(
+        Action.ROOM_RESTORE,
+        RoomRestoreInputDTO,
+        RoomRestoreOutputDTO,
+        RoomDirectoryFacade,
+        RoomDirectoryFacade.restore,
     ),
 )
 

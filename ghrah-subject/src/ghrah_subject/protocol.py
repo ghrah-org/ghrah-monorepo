@@ -33,7 +33,7 @@ from .agent_manager_contract import (
 )
 from .agent_store import AgentStore
 from .bootstrap.provider_host import invoke_project
-from .bootstrap.room_queries import directory_dispatcher
+from .bootstrap.rooms import directory_dispatcher
 from .entity.common import CallContext
 from .entity.room_directory import RoomGetInputDTO
 from .legacy_handlers import unique_handlers
@@ -125,7 +125,7 @@ AGENT_REQUIRED = (
     *CHAT_ACTIONS,
     *agent_messages.ACTIONS,
 )
-REQUEST_ACTIONS = frozenset({"project_create", "room_create", "workspace_attach"})
+REQUEST_ACTIONS = frozenset({"project_create", "workspace_attach"})
 
 ADMISSION_WRITES = frozenset(
     (
@@ -174,15 +174,6 @@ def _resource(path: str) -> tuple[dict[str, str], tuple[str, ...]]:
     raise SubjectError("NOT_FOUND", "Project 管理资源不存在")
 
 
-def _directory_handlers(rooms: Rooms) -> tuple[tuple[str, Callable], ...]:
-    return (
-        ("room_create", rooms.create),
-        ("room_update", rooms.update),
-        ("room_archive", rooms.archive),
-        ("room_restore", rooms.restore),
-    )
-
-
 class ProjectProtocol:
     """将句柄上的资源标识投影到同一套 Subject 应用服务。"""
 
@@ -221,7 +212,6 @@ class ProjectProtocol:
             ("RoomAttachments", self.attachments.handlers().items()),
             ("Appearance", self.appearance.handlers().items()),
             ("Projects", self._projects.handlers().items()),
-            ("Rooms", _directory_handlers(self._rooms)),
             (
                 "Workspaces",
                 (
@@ -236,7 +226,7 @@ class ProjectProtocol:
                 ),
             ),
         ]
-        self._dispatcher = dispatcher or directory_dispatcher(self._rooms.directory)
+        self._dispatcher = dispatcher or directory_dispatcher(db, self._rooms.directory)
         self._agent_enabled = agent_management is not None
         if agent_management:
             caller, target, control = agent_management
