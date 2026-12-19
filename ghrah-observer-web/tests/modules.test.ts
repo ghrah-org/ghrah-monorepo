@@ -37,3 +37,22 @@ test("只允许重试仍然在用的失败模块", async () => {
   assert.deepEqual(seen, ["a", "b", "a?retry=1"]);
   assert.equal(cache.get("a")?.status, "loaded");
 });
+
+test("合并换代时复用已加载代码，迟到的原发布重试不能覆盖新发布", async () => {
+  const pending = Promise.withResolvers<{ default: object }>();
+  const calls: string[] = [];
+  const cache = moduleCache(async url => {
+    calls.push(url);
+    if (url === "pending") return pending.promise;
+    return { default: { name: url } };
+  });
+  cache.retain(["loaded", "pending"]);
+  await Promise.resolve();
+  cache.retain(["loaded", "pending"], new Set(["loaded", "pending"]));
+  await Promise.resolve();
+  pending.resolve({ default: { name: "old" } });
+  await pending.promise;
+  await Promise.resolve();
+  assert.deepEqual(calls, ["loaded", "pending", "pending?retry=1"]);
+  assert.deepEqual(cache.get("pending"), { status: "loaded", component: { name: "pending?retry=1" } });
+});

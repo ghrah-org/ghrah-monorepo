@@ -33,7 +33,8 @@ function statusMessage(session: Session) {
 function useContent(session: Session, loans: ReturnType<typeof useLoans>) {
   const base = createHost(session.api);
   const views = useViews(base, t);
-  watch(session.snapshot, snapshot => views.update(snapshot ? activeNodes(snapshot) : []),
+  watch(session.snapshot, snapshot => views.update(snapshot ? activeNodes(snapshot) : [], snapshot?.desktop,
+    new Set(snapshot?.apps.flatMap(app => app.contents.map(content => content.id)))),
     { immediate: true, flush: "sync" });
   // 移动外框或更新时钟时，应用的渲染依赖保持独立。
   return defineComponent({

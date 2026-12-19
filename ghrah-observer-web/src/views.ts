@@ -1,6 +1,7 @@
-import { defineComponent, h, onErrorCaptured, onUnmounted, shallowRef, type VNode } from "vue";
+import { defineComponent, h, onErrorCaptured, onBeforeUnmount, shallowRef, type VNode, type PropType } from "vue";
 import { nodeKey, type DirectoryNode } from "./directory.ts";
 import type { ObserverHost } from "./host-contract.ts";
+import { viewHost } from "./view-host.ts";
 import { moduleCache } from "./modules.ts";
 
 type PublishedNode = DirectoryNode & { readonly publication?: string };
@@ -46,28 +47,69 @@ function childrenByParent(nodes: readonly PublishedNode[]) {
   return groups;
 }
 
-/** 有效发布决定视图身份，同一制品重新发布时只复用代码。 */
+/** 用父链和本次发布标识挂载点，不把全局修订或窗口位置放入键。 */
+function mountKeys(nodes: readonly PublishedNode[], epoch?: string) {
+  const lookup = new Map(nodes.map(node => [nodeKey(node), node]));
+  const keys = new Map<PublishedNode, string>();
+  for (const node of nodes) {
+    const chain = [];
+    let current: PublishedNode | undefined = node;
+    while (current) {
+      chain.push(current.publication ?? [current.id, current.owner, current.module, current.slot]);
+      current = current.parent && lookup.get(nodeKey(current.parent));
+    }
+    keys.set(node, JSON.stringify([epoch, chain]));
+  }
+  return keys;
+}
+
 export function useViews(defaultHost: ObserverHost, labels: ViewLabels) {
   const modules = moduleCache();
   const children = shallowRef(childrenByParent([]));
-  const active = new Set<PublishedNode>();
-  onUnmounted(() => { active.clear(); modules.retain([]); });
+  let keys = mountKeys([]);
+  const mounted = new Set<{ key: string; content?: string; dispose: () => void }>();
 
-  function update(nodes: readonly PublishedNode[]) {
-    active.clear();
-    for (const node of nodes) active.add(node);
+  // 每次局部重试都取得新的作用域，选项卡移动时沿用原作用域。
+  const Instance = defineComponent({
+    props: {
+      base: { type: Object as PropType<ObserverHost>, required: true },
+      mount: { type: String, required: true },
+    },
+    setup(props, { slots }) {
+      const { host, dispose } = viewHost(props.base);
+      const entry = { key: props.mount, content: host.contentId, dispose };
+      mounted.add(entry);
+      onBeforeUnmount(() => { mounted.delete(entry); dispose(); });
+      return () => slots.default?.(host)[0];
+    },
+  });
+
+  function update(nodes: readonly PublishedNode[], epoch?: string, contents?: ReadonlySet<string>) {
+    const next = mountKeys(nodes, epoch);
+    const live = new Set(next.values());
+    const renewed = new Set<string>();
+    for (const [node, key] of keys) if (!live.has(key)) renewed.add(node.module);
+    for (const [node, key] of keys) if (live.has(key)) renewed.delete(node.module);
+    keys = next;
     children.value = childrenByParent(nodes);
-    modules.retain(nodes.map(node => node.module));
+    modules.retain(nodes.map(node => node.module), renewed);
+    for (const entry of mounted) {
+      if (!live.has(entry.key) || (entry.content && !contents?.has(entry.content))) {
+        mounted.delete(entry);
+        entry.dispose();
+      }
+    }
   }
+  onBeforeUnmount(() => update([]));
 
   function render(node: PublishedNode, scope?: unknown, host = defaultHost): VNode | null {
     const state = modules.get(node.module);
-    if (!state) return null;
-    const key = node.publication ?? JSON.stringify([nodeKey(node), node.module]);
+    const key = keys.get(node);
+    if (!state || !key) return null;
     if (state.status !== "loaded") {
-      if (state.status === "loading") return h("div", { key, role: "status" }, labels.loading);
+      if (state.status === "loading") return h("div", { key, class: "obs-loading", role: "status" }, labels.loading);
       return failure(labels.loadFailed(node.id), labels.retry, () => {
-        if (active.has(node) && modules.get(node.module) === state) modules.retry(node.module);
+        if (keys.has(node) && modules.get(node.module) === state) modules.retry(node.module);
       }, key);
     }
     const entries = children.value.get(nodeKey(node)) ?? [];
@@ -75,7 +117,10 @@ export function useViews(defaultHost: ObserverHost, labels: ViewLabels) {
       child.slot, (props: unknown) => render(child, props, host),
     ]));
     return h(ViewBoundary, { key, message: labels.viewFailed(node.id), retry: labels.retry }, {
-      default: () => h(state.component, { host, ...(scope === undefined ? {} : { scope }) }, slots),
+      default: () => h(Instance, { base: host, mount: key }, {
+        default: (scoped: ObserverHost) =>
+          h(state.component, { host: scoped, ...(scope === undefined ? {} : { scope }) }, slots),
+      }),
     });
   }
   return { update, render };
