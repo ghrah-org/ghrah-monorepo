@@ -237,7 +237,7 @@ async def test_disconnect_ends_local_spawn_and_activation_without_remote_retry()
     client.kill.assert_not_awaited()
 
 
-@pytest.mark.parametrize("failure", [False, True])
+@pytest.mark.parametrize("failure", [False, True, "stop", "shutdown"])
 async def test_publishers_withdraw_before_host_exit_and_only_cleaned_domains_ack(failure):
     from ghrah_service_manager.manifest import Service
 
@@ -297,6 +297,25 @@ async def test_publishers_withdraw_before_host_exit_and_only_cleaned_domains_ack
         },
     )
     await manager.boot(("worker", "host"), agent_subject=None)
+    if failure in ("stop", "shutdown"):
+        retry = failure
+        publisher = manager._running["worker"]
+        with pytest.raises(RuntimeError, match="withdraw rejected"):
+            await manager.stop("worker")
+        assert manager._running["worker"] is publisher
+        assert not manager._reconciliation.exits.pending
+        failure = False
+        if retry == "stop":
+            await manager.stop("worker")
+        await manager.shutdown()
+        admission = events[0][1]
+        assert [args for name, args in events if name == "withdraw_executor"] == [
+            admission,
+            admission,
+        ]
+        assert events.count(("kill", "worker")) == events.count(("ack_exit", "worker")) == 1
+        assert not manager._running
+        return
     if failure:
         with pytest.raises(RuntimeError, match="withdraw rejected"):
             await manager.shutdown()

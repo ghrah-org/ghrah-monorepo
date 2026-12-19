@@ -10,6 +10,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from heapq import heapify, heappop, heappush
 from itertools import count
+from weakref import WeakValueDictionary
 
 from ghrah_kernel.process_reconciliation import Launch
 
@@ -46,7 +47,7 @@ class ServiceGraph:
         self.services = services
         self.names = names
         self.lock = asyncio.Lock()
-        self.serial = defaultdict(asyncio.Lock)
+        self.serial: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self.running: dict[str, Instance] = {}
         self.reservations: dict[str, Reservation] = {}
         self.intents: dict[str, StartIntent] = {}
@@ -54,6 +55,20 @@ class ServiceGraph:
         self.retiring: set[str] = set()
         self._generations = count(1)
         self.closing = False
+
+    def operation_lock(self, key: str) -> asyncio.Lock:
+        """持锁者和排队者都强引用同一把锁，最后一个使用者离开后允许回收。"""
+        lock = self.serial.get(key)
+        if lock is None:
+            self.serial[key] = lock = asyncio.Lock()
+        return lock
+
+    def retryable_retirement(self, key: str) -> Instance | None:
+        """仅允许接续已经退出且不再由监督者回收的原实例。"""
+        instance = self.running.get(key)
+        if instance and instance.phase == "stopping" and key not in self.retiring:
+            return instance if instance.status["reaped"] else None
+        return None
 
     def reserve(self, key: str, intent: StartIntent) -> Reservation:
         """在首次远端等待前固定依赖的精确实例和本次启动身份。"""

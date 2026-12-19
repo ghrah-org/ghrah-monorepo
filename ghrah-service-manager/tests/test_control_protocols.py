@@ -182,3 +182,43 @@ async def test_invalid_direct_commands_cannot_change_agent_state(manager):
     assert manager.agent_intents.running() == [AGENT]
     manager.client.kill.assert_not_awaited()
     await manager.project_agent("stop", AGENT)
+
+
+async def test_stopped_agents_release_services_but_keep_project_ownership(manager):
+    for i in range(20):
+        identity = {**AGENT, "agent_id": f"{i:032x}"}
+        await manager.project_agent("start", identity)
+        await manager.project_agent("stop", identity)
+    assert set(manager.services) == {"template", "worker"}
+    assert set((await manager.snapshot()).services) == {"worker"}
+    assert not manager._graph.serial
+    assert not (await manager.project_agent("stop", identity))["changed"]
+    with pytest.raises(ValueError, match="其他 Project"):
+        await manager.project_agent("start", {**identity, "project_id": "c" * 32})
+    assert (await manager.project_agent("start", identity))["phase"] == "ready"
+
+
+async def test_stop_preserves_waiting_agent_restart_and_operation_lock(manager):
+    await manager.project_agent("start", AGENT)
+    entered, release = asyncio.Event(), asyncio.Event()
+    kill = manager.client.kill.side_effect
+
+    async def delayed(domain):
+        entered.set()
+        await release.wait()
+        return kill(domain)
+
+    manager.client.kill.side_effect = delayed
+    async with asyncio.timeout(3):
+        stop = asyncio.create_task(manager.project_agent("stop", AGENT))
+        await entered.wait()
+        lock = manager._graph.operation_lock(DYNAMIC)
+        restart = asyncio.create_task(manager.project_agent("start", AGENT))
+        while DYNAMIC not in manager._intents:
+            await asyncio.sleep(0)
+        assert lock.locked() and manager._graph.operation_lock(DYNAMIC) is lock
+        release.set()
+        await stop
+        assert (await restart)["phase"] == "ready"
+        assert DYNAMIC in manager.services
+        await manager.project_agent("stop", AGENT)

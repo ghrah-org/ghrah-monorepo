@@ -35,7 +35,9 @@ async def _withdraw_paths(manager: ServiceManager, instance: Instance) -> None:
         pass
 
 
-async def remove(manager: ServiceManager, key: str, instance: Instance) -> None:
+async def remove(
+    manager: ServiceManager, key: str, instance: Instance, *, final: bool = False
+) -> None:
     """持有本服务操作锁，清理精确实例。未确认回收前保留图中记录。"""
     async with manager._lock:
         if manager._running.get(key) is not instance:
@@ -57,38 +59,55 @@ async def remove(manager: ServiceManager, key: str, instance: Instance) -> None:
     if not instance.status["reaped"]:
         try:
             await manager.client.drain(instance.domain_id, timeout_ms=150)
-        except RemoteError as exc:
-            if exc.code != "STALE_REFERENCE":
-                errors.append(str(exc))
+        except (RemoteError, OSError) as exc:
+            if not isinstance(exc, RemoteError) or exc.code != "STALE_REFERENCE":
+                errors.append(str(exc) or type(exc).__name__)
         instance.status = instance.launch.check(
             await manager.client.kill(instance.domain_id), instance.domain_id
         )
     if not instance.status["reaped"]:
         raise RuntimeError(f"未确认服务退出：{key}")
+    # 确认进程已退出后，登记不可能再提交。用同一域和原键取回已提交的根。
+    if instance.registration_pending and instance.status.get("schemes"):
+        record = await manager.client.register(
+            instance.domain_id, manager.services[key].schemes, "initial"
+        )
+        instance.launch.check(record, instance.domain_id)
+        instance.handles = record["scheme_handles"].copy()
+        instance.registration_pending = False
     for name, handle in tuple(instance.handles.items()):
         if handle == manager.namespace:
             manager.namespace = None
             manager._publisher.handle = None
         try:
             await manager.client.close(handle)
-        except RemoteError as exc:
-            if exc.code != "INVALID_HANDLE":
-                errors.append(str(exc))
+        except (RemoteError, OSError) as exc:
+            if not isinstance(exc, RemoteError) or exc.code != "INVALID_HANDLE":
+                errors.append(str(exc) or type(exc).__name__)
                 continue
         del instance.handles[name]
+    withdrawal_failed = False
     if instance.withdrawals:
         results = await asyncio.gather(*instance.withdrawals, return_exceptions=True)
+        instance.withdrawals.clear()
         for result in results:
             if result is not True:
+                withdrawal_failed = True
                 errors.append(f"发布撤回未确认：{key}，{result}")
     # 域已退出也不能遗忘仍可能生效的接纳，重试只撤未确认的步骤。
-    if instance.admissions or (manager.namespace is not None and instance.bound):
+    if (
+        instance.handles
+        or instance.admissions
+        or (manager.namespace is not None and instance.bound)
+        or (withdrawal_failed and not final)
+    ):
         raise RuntimeError("；".join(errors) or f"服务撤回未确认：{key}")
     async with manager._lock:
         manager._graph.detach(key, instance)
+        if not withdrawal_failed:
+            manager._reconciliation.exits.cleaned(instance.launch, instance.status)
     if errors:
         raise RuntimeError("；".join(errors))
-    manager._reconciliation.exits.cleaned(instance.launch, instance.status)
 
 
 async def shutdown(manager: ServiceManager, *, disconnected: bool = False) -> list[str]:
@@ -142,9 +161,9 @@ async def _finish(manager: ServiceManager, errors: list[str]) -> list[str]:
     stopped = []
     for key in graph.removal_order(set(manager._running)):
         try:
-            async with graph.serial[key]:
+            async with graph.operation_lock(key):
                 if instance := manager._running.get(key):
-                    await remove(manager, key, instance)
+                    await remove(manager, key, instance, final=True)
                     stopped.append(key)
         except (RuntimeError, OSError, ValueError, KeyError) as exc:
             errors.append(f"{key}/{instance.domain_id} 撤回失败：{str(exc) or type(exc).__name__}")

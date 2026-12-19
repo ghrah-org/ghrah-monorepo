@@ -493,3 +493,20 @@ async def test_watch_settles_timeout_while_activation_waits_for_ready(manager):
         release.set()
         await child
         await manager.shutdown()
+
+
+async def test_restart_after_monitor_retains_only_failed_root(manager):
+    manager.client.register.side_effect = lambda *args: {"scheme_handles": {"api": "root"}}
+    started = await manager.start("base")
+    original = manager._running["base"]
+    manager.client.close.side_effect = [TimeoutError("回收待核对"), None]
+    terminal = await manager.client.kill(started["instance_id"])
+    await manager._reconciliation._retire_exits({original.domain_id: terminal})
+    assert manager._running["base"] is original
+    assert "回收待核对" in manager.failed["base"]
+    assert not manager._reconciliation.exits.pending
+    replacement = await manager.start("base")
+    assert replacement["instance_id"] != original.domain_id
+    assert manager.client.close.await_count == 2
+    manager.client.kill.assert_awaited_once()
+    assert manager._running["base"].handles == {"api": "root"}

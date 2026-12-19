@@ -42,6 +42,7 @@ class Instance:
     ready: dict = field(default_factory=dict)
     phase: str = "starting"
     generation: int = 0
+    registration_pending: bool = False
 
     @property
     def launch(self) -> Launch:
@@ -92,8 +93,10 @@ async def activate(
     manager: ServiceManager, key: str, service: Service, instance: Instance, agent: dict | None
 ) -> None:
     """完成一次域登记、业务就绪和有条件的命名发布。"""
+    instance.registration_pending = True
     record = await manager.client.register(instance.domain_id, service.schemes, "initial")
-    instance.handles = record["scheme_handles"]
+    instance.handles = record["scheme_handles"].copy()
+    instance.registration_pending = False
     manager._graph.check(key)
     for scheme in service.schemes:
         if scheme["contract"] == NAMESPACE_CONTRACT:

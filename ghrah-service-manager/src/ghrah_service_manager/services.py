@@ -259,12 +259,14 @@ class ServiceManager:
         graph = self._graph
         if stop := graph.stops.get(key):
             await asyncio.shield(stop)
-        async with graph.serial[key]:
+        async with graph.operation_lock(key):
             intent.check(self, key)
             if key in self._reconciliation.pending:
                 await self._reconciliation.refresh(key)
                 if pending := self._reconciliation.pending.get(key):
                     raise RuntimeError(pending.diagnostic())
+            if previous := graph.retryable_retirement(key):
+                await remove(self, key, previous)
             async with self._lock:
                 intent.check(self, key)
                 if key in self._running and self._running[key].phase == "ready":
@@ -331,7 +333,7 @@ class ServiceManager:
             if self._closing:
                 raise ValueError("系统正在关闭")
             self._check_agent(key, agent)
-            if agent is not None and key not in self.agents:
+            if agent is not None and key not in self.services:
                 return self._view.status(key, changed=self.failed.pop(key, None) is not None)
             if key not in self.services:
                 raise ValueError(f"未知服务：{key}")
@@ -352,7 +354,7 @@ class ServiceManager:
 
     async def _finish_stop(self, key: str, changed: bool) -> tuple[dict, dict | None, bool]:
         try:
-            async with self._graph.serial[key]:
+            async with self._graph.operation_lock(key):
                 if key in self._reconciliation.pending:
                     await self._reconciliation.refresh(key)
                     if pending := self._reconciliation.pending.get(key):
@@ -360,6 +362,9 @@ class ServiceManager:
                 if instance := self._running.get(key):
                     await remove(self, key, instance)
                 self.failed.pop(key, None)
+                # 项目归属继续用于拒绝跨项目请求。排队重启已重新登记意图，仍需模板。
+                if key in self.agents and key not in self._intents:
+                    self.services.pop(key, None)
         except (ValueError, RuntimeError, OSError) as exc:
             self.failed[key] = str(exc)
             raise

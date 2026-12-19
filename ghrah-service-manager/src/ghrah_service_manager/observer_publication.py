@@ -26,6 +26,7 @@ class Registration:
     error: str | None = None
     task: asyncio.Task | None = None
     withdrawn: bool = False
+    withdrawal: asyncio.Task[bool] | None = None
 
     def admission(self) -> dict:
         """当前代次在目标 Observer 中的接纳身份。"""
@@ -49,6 +50,7 @@ class ObserverPublications:
         self._hook = hook
         self._ready: dict[str, Instance] = {}
         self._jobs: dict[str, Registration] = {}
+        self._retiring: dict[str, Registration] = {}
         self._tasks: set[asyncio.Task] = set()
         self._generation = count(1)
         self._closing = False
@@ -84,6 +86,11 @@ class ObserverPublications:
     def retire(self, key: str, instance: Instance) -> list[asyncio.Task[bool]]:
         """终止属于退场域的登记作业，并向仍活动的目标精确撤回。"""
         if self._ready.get(key) is not instance:
+            pending = self._retiring.get(instance.domain_id)
+            if pending is not None and pending.publisher is instance:
+                if pending.withdrawal and not pending.withdrawal.done():
+                    return []
+                return [self._retry_withdrawal(pending)]
             return []
         withdrawals = []
         del self._ready[key]
@@ -94,8 +101,23 @@ class ObserverPublications:
             if job.task is not None:
                 job.task.cancel()
             if key == job.service and not job.withdrawn:
-                withdrawals.append(self._schedule(self._withdraw(job)))
+                self._retiring[instance.domain_id] = job
+                withdrawals.append(self._retry_withdrawal(job))
         return withdrawals
+
+    def _retry_withdrawal(self, job: Registration) -> asyncio.Task[bool]:
+        async def finish() -> bool:
+            if not await self._withdraw(job):
+                raise RuntimeError(f"{job.target} {job.error}")
+            self._retiring.pop(job.publisher.domain_id, None)
+            return True
+
+        if job.withdrawal and job.withdrawal in job.publisher.withdrawals:
+            job.publisher.withdrawals.remove(job.withdrawal)
+            if not job.withdrawal.cancelled():
+                job.withdrawal.exception()
+        job.withdrawal = self._schedule(finish())
+        return job.withdrawal
 
     async def _call(self, key: str, action: str, arguments: dict, instance: Instance) -> dict:
         async with asyncio.timeout(3):
@@ -181,18 +203,14 @@ class ObserverPublications:
         self.freeze()
         await asyncio.gather(*self._tasks, return_exceptions=True)
 
-        async def withdraw(job: Registration) -> bool:
-            if not await self._withdraw(job):
-                raise RuntimeError(f"{job.target} {job.error}")
-            return True
-
         # 软依赖的宿主可能先退出，故先并行撤回，再由每个发布者核对结果。
         tasks = []
-        for job in self._jobs.values():
-            task = self._schedule(withdraw(job))
+        for job in (*self._jobs.values(), *self._retiring.values()):
+            task = self._retry_withdrawal(job)
             job.publisher.withdrawals.append(task)
             tasks.append(task)
         self._jobs.clear()
+        self._retiring.clear()
         await asyncio.gather(*tasks, return_exceptions=True)
 
     async def close(self) -> None:
@@ -205,6 +223,7 @@ class ObserverPublications:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._jobs.clear()
         self._ready.clear()
+        self._retiring.clear()
 
 
 class ExecutorPublications(ObserverPublications):

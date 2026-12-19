@@ -120,7 +120,7 @@ class Reconciliation:
     async def reconcile(self, snapshot: dict) -> None:
         """只清理已失去接续资格的旧启动，不向新实例写入任何记录。"""
         for key, pending in tuple(self.pending.items()):
-            lock = self.manager._graph.serial[key]
+            lock = self.manager._graph.operation_lock(key)
             # 启动者仍可能用原请求接续，监督不能在它提交前抢先回收。
             if not lock.locked():
                 async with lock:
@@ -271,17 +271,21 @@ class Reconciliation:
                     manager.failed[key] = "服务就绪依赖已退出"
         try:
             for key in order:
-                async with graph.serial[key]:
+                async with graph.operation_lock(key):
                     if graph.closing:
                         return
                     if instance := graph.running.get(key):
                         try:
                             await remove(manager, key, instance)
                         except (RuntimeError, OSError) as exc:
-                            if key in graph.running:
+                            if not instance.status["reaped"] or isinstance(exc, ConnectionError):
                                 raise
                             manager.failed[key] += f"，撤回反馈：{exc}"
-                        if key in recoverable and instance.status["exit_code"] != 0:
+                        if (
+                            key not in graph.running
+                            and key in recoverable
+                            and instance.status["exit_code"] != 0
+                        ):
                             self._recover(key)
                     graph.retiring.discard(key)
         finally:

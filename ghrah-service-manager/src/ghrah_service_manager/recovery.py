@@ -130,12 +130,12 @@ async def start_job(
 ) -> dict:
     """同一意图下串行执行首次启动和后续重试。"""
     recovery = intent.recovery
-    policy = manager.services[key].start_policy
     automatic = recovering
     try:
         if agent is not None:
             changed = await manager._start_instance(key, agent=agent, intent=intent)
             return manager._view.status(key, changed=changed)
+        policy = manager.services[key].start_policy
         while True:
             intent.check(manager, key)
             if automatic:
