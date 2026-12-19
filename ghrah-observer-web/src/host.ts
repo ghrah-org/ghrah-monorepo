@@ -1,51 +1,55 @@
-import type { ObserverConnection, ObserverHost, ObserverRequestError } from "./host-contract.ts";
-
-function requestError(data: unknown, status: number): ObserverRequestError {
-  const payload = data !== null && typeof data === "object" ? data : {};
-  const code = "error" in payload && typeof payload.error === "string" ? payload.error : undefined;
-  const effect = "effect" in payload && typeof payload.effect === "string" ? payload.effect : undefined;
-  const message = "message" in payload && typeof payload.message === "string" ? payload.message : undefined;
-  return Object.assign(new Error(message ?? code ?? `HTTP ${status}`), { code, effect });
-}
+import type { ObserverConnection, ObserverHost } from "./host-contract.ts";
+import { decodeResponse, interrupted } from "./response.ts";
 
 /** 同源构件路由的统一浏览器入口。 */
 export function createHost(connection: ObserverConnection): ObserverHost {
   return Object.freeze<ObserverHost>({
     connection,
     async request(path, method = "GET", { body, signal } = {}) {
-      const response = await fetch(path, {
-        method, signal, cache: "no-store",
-        ...(body === undefined ? {} : {
-          headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-        }),
-      });
-      if (!response.ok) {
-        throw requestError(await response.json().catch(() => null), response.status);
+      if (signal?.aborted) throw interrupted(signal);
+      const payload = body === undefined ? {} : {
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      };
+      let response: Response | undefined;
+      let text: string;
+      try {
+        response = await fetch(path, { method, signal, cache: "no-store", ...payload });
+        text = await response.text();
+      } catch {
+        throw interrupted(signal, response?.status);
       }
-      return response.json();
+      return decodeResponse(response.status, text);
     },
     upload(path, file, { signal, onProgress } = {}) {
       return new Promise((resolve, reject) => {
-        if (signal?.aborted) { reject(signal.reason); return; }
+        if (signal?.aborted) { reject(interrupted(signal)); return; }
         const transport = new XMLHttpRequest();
         const abort = () => transport.abort();
-        function done() { signal?.removeEventListener("abort", abort); }
+        function done() {
+          signal?.removeEventListener("abort", abort);
+          transport.upload.onprogress = null;
+          transport.onload = transport.onerror = transport.ontimeout = transport.onabort = null;
+        }
+        const form = new FormData();
+        form.append("file", file, file.name);
         transport.open("POST", path);
-        transport.responseType = "json";
+        transport.responseType = "text";
         transport.upload.onprogress = (event) => {
           if (event.lengthComputable && event.total) onProgress?.(event.loaded / event.total);
         };
         transport.onload = () => {
           done();
-          if (transport.status >= 200 && transport.status < 300) resolve(transport.response);
-          else reject(requestError(transport.response, transport.status));
+          try { resolve(decodeResponse(transport.status, transport.responseText)); }
+          catch (error) { reject(error); }
         };
-        transport.onerror = () => { done(); reject(new Error("上传连接失败")); };
-        transport.onabort = () => { done(); reject(new DOMException("上传已取消", "AbortError")); };
+        transport.onerror = transport.ontimeout = () => { done(); reject(interrupted(signal)); };
+        transport.onabort = () => {
+          done();
+          reject(interrupted(signal?.aborted ? signal : AbortSignal.abort()));
+        };
         signal?.addEventListener("abort", abort, { once: true });
-        const form = new FormData();
-        form.append("file", file, file.name);
-        transport.send(form);
+        try { transport.send(form); }
+        catch { done(); reject(interrupted(signal)); }
       });
     },
   });
