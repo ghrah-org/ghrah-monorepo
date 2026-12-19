@@ -12,7 +12,7 @@ from ghrah_subject.entity.creation import CoreReceipt
 from ghrah_subject.projects import Projects
 from ghrah_subject.room_members import RoomMembers
 from ghrah_subject.rooms import Rooms
-from ghrah_subject.template_store import Templates
+from template_fixture import TemplateFixture
 
 
 def test_conditional_backfill_rolls_back_and_preserves_original(creation):
@@ -39,7 +39,7 @@ def test_conditional_backfill_rolls_back_and_preserves_original(creation):
     assert not db.execute("SELECT 1 FROM project_agents").fetchall()
     db.execute("DROP TRIGGER ignore_backfill")
     assert store.accept("owner", request).intent == intent
-    Templates(db).archive(template_id=request.template_id, expected_revision=2)
+    TemplateFixture(db).archive(template_id=request.template_id, expected_revision=2)
     assert store.register(intent, receipt).changed
     AgentStore(db).update(
         project_id=request.project_id,

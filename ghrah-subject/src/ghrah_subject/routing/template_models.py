@@ -6,6 +6,7 @@ from functools import cache
 
 from pydantic import TypeAdapter
 
+from ..entity.agent_assembly import CorePayload, CreationModelOptions
 from ..entity.common import SubjectError
 from ..entity.project_agents import ProjectAgent
 from ..entity.template_config import CreateConfig, JsonObject, MemberSnapshot, TemplateDetail
@@ -27,6 +28,10 @@ def _value(value: object) -> object:
 def encode(result: object) -> dict:
     """只沿声明字段展开，两个兼容扩展还原原 JSON。"""
     data = {field.name: _value(getattr(result, field.name)) for field in fields(result)}
+    if isinstance(result, CreationModelOptions):
+        return {key: value for key, value in data.items() if value is not None}
+    if isinstance(result, CorePayload) and result.model_options is None:
+        del data["model_options"]
     if isinstance(result, ProjectAgent) and result.deletion_state is None:
         del data["deletion_state"]
     return data

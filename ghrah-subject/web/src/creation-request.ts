@@ -42,6 +42,13 @@ const REJECTED = new Set([
 
 export function creationFailure(failure: unknown, reason: string) {
   const code = failure instanceof Error && "code" in failure ? failure.code : null;
+  if (code === "CREATION_PAUSED") {
+    return { pending: false, message: "项目 Agent 创建已暂停。本次未受理新请求，请稍后再试。" };
+  }
+  if (code === "TEMPLATE_CONFIG_UNSUPPORTED" && failure instanceof Error) {
+    return { pending: false, message: failure.message === code
+      ? "此修订含无法应用的配置，请先编辑模板。" : failure.message };
+  }
   if (typeof code === "string" && REJECTED.has(code)) {
     return { pending: false, message: "本次创建请求被拒绝。" + reason };
   }

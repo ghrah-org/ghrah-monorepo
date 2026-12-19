@@ -2,6 +2,9 @@ import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { PropType, VNode } from "vue";
 import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import type { Arguments } from "./api.ts";
+import TemplateEditor from "./template-editor.ts";
+import { preview } from "./template-policy.ts";
+import { templateStyles } from "./template-styles.ts";
 import { fieldValue, notice, submit } from "./controls.ts";
 import type { Template, TemplateCursor, TemplateMember, TemplateSummary } from "./template-client.ts";
 import { allPages, identity, memberKey, packageName, templatesApi } from "./template-client.ts";
@@ -28,6 +31,23 @@ export const AgentCreation = defineComponent({
     const selected = ref("");
     const version = ref("");
     const snapshot = shallowRef<Template | null>(null);
+    const editing = shallowRef<Template | null>(null);
+    const savedRevision = ref<number | null>(null);
+    async function editLatest(config: Template) {
+      try {
+        const latest = await api.get({ template_id: config.template_id }, lifetime.signal);
+        if (!lifetime.signal.aborted && config === snapshot.value && !latest.archived_at) editing.value = latest;
+      } catch {
+        if (!lifetime.signal.aborted && config === snapshot.value) error.value = "无法读取可编辑的最新修订。";
+      }
+    }
+    function saved(item: Template) {
+      editing.value = null;
+      if (item.template_id !== selected.value) return;
+      revisions.value = [item, ...revisions.value.filter((row) => row.revision !== item.revision)
+        .map((row) => ({ ...row, is_latest: false }))];
+      savedRevision.value = item.revision;
+    }
     const chosen = shallowRef(new Set<string>());
     const name = ref("");
     const description = ref("");
@@ -88,6 +108,7 @@ export const AgentCreation = defineComponent({
     }, { flush: "sync" });
     watch(version, async (revision, _, cleanup) => {
       snapshot.value = null;
+      savedRevision.value = null;
       chosen.value = new Set();
       if (!revision) return;
       const templateId = selected.value;
@@ -117,6 +138,7 @@ export const AgentCreation = defineComponent({
 
     return () => {
       const config = snapshot.value;
+      const policy = config && preview(config);
       const members = config?.available_members ?? [];
       const groups = memberGroups(members);
       const selectedTotal = members.filter((item) => chosen.value.has(memberKey(item))).length;
@@ -148,6 +170,26 @@ export const AgentCreation = defineComponent({
               onChange: (event: Event) => { version.value = (event.target as HTMLSelectElement).value; },
             }, revisions.value.map((item) => h("option", { value: String(item.revision) }, "v" + item.revision)))),
           ]),
+        ]),
+        config && policy && h("section", { class: "agent-builder-card", "aria-label": "修订配置" }, [
+          h("strong", "v" + config.revision + " · " + (config.endpoint_name ?? "未指定端点")),
+          h("p", policy.options.join(" · ") || "模型参数沿用端点默认值"),
+          h("p", "创建时应用系统提示词、迭代上限和通信超时。模型参数还需符合运行端点的限制。"),
+          h("p", "Top K 仅适用于 Messages。Messages 的温度最大为 1，且不能同时设置温度和 Top P。"),
+          h("p", "审批申请和 " + policy.requested + " 条正向路径申请仅作记录，不会授予权限。"),
+          policy.issues.length > 0 && h("div", { role: "alert" }, [
+            h("p", "此修订不能用于新建。请先修订 " + policy.issues.join("、") + "。"),
+            h("button", { type: "button", disabled: props.busy, onClick: () => editLatest(config) },
+              "编辑模板最新修订"),
+          ]),
+          savedRevision.value && h("button", { type: "button", disabled: props.busy, onClick: () => {
+            version.value = String(savedRevision.value);
+          } }, "切换到已保存的 v" + savedRevision.value),
+        ]),
+        editing.value && h("div", { class: "templates" }, [
+          h("style", templateStyles),
+          h(TemplateEditor, { host: props.host, template: editing.value,
+            onClose: () => { editing.value = null; }, onSaved: saved }),
         ]),
         config && h("form", {
           class: "agent-builder-form", key: config.template_id + ":" + config.revision,

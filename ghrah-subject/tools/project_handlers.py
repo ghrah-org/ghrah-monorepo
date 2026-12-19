@@ -87,6 +87,9 @@ def creation_handler() -> dict:
             "浏览器须提供 project_id。"
             "使用 /projects/{project_id}/agents 句柄时可省略，同名字段必须与路径一致。",
             "省略 abilities 或传 null 选择全部成员。空数组不授予任何成员。",
+            "首次受理冻结指定修订的 temperature、top_p、top_k 和 max_output_tokens。"
+            "兼容 max_tokens。端点协议限制在运行时核验。审批及正向路径申请不产生授权。",
+            "无法实施的路径拒绝、非默认窗口或上下文覆盖、无映射的模型参数需要先修订模板。",
         ],
         "example": {
             "project_id": "a" * 32,
@@ -98,11 +101,13 @@ def creation_handler() -> dict:
         "idempotency": "同一主体同号同输入继续原请求。已登记时返回当前关系。",
         "errors": {
             "INVALID_ARGUMENT": "字段、修订或成员选择无效。",
+            "TEMPLATE_CONFIG_UNSUPPORTED": "指定修订含无法执行的配置，未写入创建意图。",
             "ACCESS_DENIED": "未获创建许可。",
             "NOT_FOUND": "项目或模板修订不存在。",
             "PROJECT_ARCHIVED": "项目已归档。",
             "TEMPLATE_ARCHIVED": "模板已归档。",
             "IDEMPOTENCY_CONFLICT": "同号输入变化。",
+            "CREATION_PAUSED": "创建已暂停，不受理新请求，保留原请求查证与登记。",
             "CREATION_PENDING": "结果待确认。",
             "STORAGE_UNAVAILABLE": "项目存储不可用。",
         },

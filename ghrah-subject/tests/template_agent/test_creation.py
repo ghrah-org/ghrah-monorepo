@@ -15,7 +15,7 @@ from ghrah_subject.entity.common import SubjectError
 from ghrah_subject.projects import Projects
 from ghrah_subject.protocol import ProjectProtocol
 from ghrah_subject.routing.template_models import encode
-from ghrah_subject.template_store import Templates
+from template_fixture import TemplateFixture
 
 AGENT = "c" * 32
 CTX = ProviderContext("owner", "session", None, None, "project", "/browser", "call", 123.0)
@@ -101,7 +101,7 @@ async def test_archive_interleavings(creation, endpoint, target, when):
         if target == "project":
             Projects(db).archive(project_id=request.project_id, expected_revision=0)
         else:
-            Templates(db).archive(template_id=request.template_id, expected_revision=2)
+            TemplateFixture(db).archive(template_id=request.template_id, expected_revision=2)
 
     if when == "before_accept":
         archive()

@@ -15,8 +15,8 @@ from ghrah_subject.routing.dispatch import Dispatcher
 from ghrah_subject.routing.facades.templates import TemplateFacade
 from ghrah_subject.service.templates.queries import TemplateQueries
 from ghrah_subject.storage import open_database
-from ghrah_subject.template_store import Templates
 from jsonschema import Draft202012Validator
+from template_fixture import TemplateFixture
 
 CTX = CallContext("reader", "agent-templates", "read", None)
 CONFIG = {
@@ -74,7 +74,7 @@ class SnapshotReader:
 
 
 def _seed(db):
-    writer = Templates(db)
+    writer = TemplateFixture(db)
     ref = writer.create("reader", request_id="seed", config=CONFIG).value["template_id"]
     writer.update(
         template_id=ref, expected_revision=1, config={"title": "new", "available_members": []}

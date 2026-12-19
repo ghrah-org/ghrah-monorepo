@@ -1,6 +1,7 @@
 """用受管句柄对照模板和项目 Agent 创建的公开调用。"""
 
 import asyncio
+import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -184,7 +185,13 @@ async def test_managed_recovery_after_rollback_revocation_and_restart(tmp_path: 
         template = await client.call(
             browser,
             "template_create",
-            {"request_id": "t", "config": {"metadata": {"namespace": "test", "name": "writer"}}},
+            {
+                "request_id": "t",
+                "config": {
+                    "metadata": {"namespace": "test", "name": "writer"},
+                    "model": {"model_overrides": {"temperature": 0.28, "max_tokens": 32}},
+                },
+            },
         )
         request = dict(
             project_id=project["project_id"],
@@ -202,7 +209,13 @@ async def test_managed_recovery_after_rollback_revocation_and_restart(tmp_path: 
         assert failed.value.receipt.effect_evidence == "PROVIDER_REPORTED_EFFECT"
         assert counts() == (1, 1, 0)
         with closing(sqlite3.connect(project_db)) as db:
-            key = db.execute("SELECT core_request_id FROM agent_creations").fetchone()[0]
+            key, payload = db.execute(
+                "SELECT core_request_id,payload FROM agent_creations"
+            ).fetchone()
+            assert json.loads(payload)["model_options"] == {
+                "temperature": 0.28,
+                "max_output_tokens": 32,
+            }
         assert key != request["request_id"]
         invocation = await subject.invoke(reader, lookup, {"request_id": key})
         result = await subject.wait(invocation)
@@ -230,16 +243,27 @@ async def test_managed_recovery_after_rollback_revocation_and_restart(tmp_path: 
             browser, "project_archive", dict(project_id=project["project_id"], expected_revision=0)
         )
 
-    async with _running_provider(edition(source.replace('"agent_create", ', ""))) as (
-        _,
-        client,
-        subject,
-    ):
+    # 暂停受理和派发，保留原查证许可。新版载荷必须仍能按原键完成登记。
+    paused = source.replace('"agent_create", ', "").replace(
+        "[settings.subject]", "[settings.subject]\nagent_creation_paused = true"
+    )
+    async with _running_provider(edition(paused)) as (_, client, subject):
+        for resource in (BROWSER, BASE + "/projects/" + project["project_id"] + "/agents"):
+            handle = await client.open(resource, actions=[CREATE])
+            await _reject(
+                client, handle, CREATE, {**request, "request_id": "new"}, "CREATION_PAUSED"
+            )
         with pytest.raises(RemoteError):
             await subject.open(target, actions=["agent_create"])
         async with asyncio.timeout(12):
             while counts() != (1, 1, 1):
                 await asyncio.sleep(0.1)
+        with closing(sqlite3.connect(project_db)) as db:
+            assert db.execute(
+                "SELECT core_request_id,payload,agent_id FROM agent_creations"
+            ).fetchall() == [(key, payload, agent)]
+        assert (await client.call(handle, CREATE, request))["agent_id"] == agent
+    async with _running_provider(edition(source)) as (_, client, _):
         browser = await client.open(BROWSER, actions=[CREATE])
         invocation = await client.invoke(browser, CREATE, request)
         result = await client.wait(invocation)

@@ -1,19 +1,19 @@
-"""兼容已有本地调用签名，所有动作委托给统一的模板读写服务。"""
+"""测试夹具通过正式模板读写服务构造和核对修订。"""
 
 import sqlite3
 from collections.abc import Callable
 
-from .adapters.persistence.template_reader import SQLiteTemplateReader
-from .bootstrap.composition import template_commands
-from .entity.persistence import TemplateCursor, TemplateFilter
-from .entity.template_dto import (
+from ghrah_subject.adapters.persistence.template_reader import SQLiteTemplateReader
+from ghrah_subject.bootstrap.composition import template_commands
+from ghrah_subject.entity.persistence import TemplateCursor, TemplateFilter
+from ghrah_subject.entity.template_dto import (
     TemplateArchiveInputDTO,
     TemplateCreateInputDTO,
     TemplateUpdateInputDTO,
 )
-from .routing.template_models import decode, encode
-from .service.templates.queries import TemplateQueries
-from .storage import SubjectError, Write
+from ghrah_subject.routing.template_models import decode, encode
+from ghrah_subject.service.templates.queries import TemplateQueries
+from ghrah_subject.storage import SubjectError, Write
 
 
 def _cursor(cursor: dict | None) -> TemplateCursor | None:
@@ -24,7 +24,7 @@ def _cursor(cursor: dict | None) -> TemplateCursor | None:
     return TemplateCursor(**cursor) if cursor else None
 
 
-class Templates:
+class TemplateFixture:
     """使用 Subject 现有连接管理模板修订与归档。"""
 
     def __init__(
@@ -35,11 +35,11 @@ class Templates:
         self.queries = TemplateQueries(SQLiteTemplateReader(db))
 
     def get(self, *, template_id: str, revision: int | None = None) -> dict:
-        """旧写路径仍需当前修订，读实现与公开查询共享。"""
+        """读取指定修订。"""
         return encode(self.queries.get(template_id, revision))
 
     def members(self, *, template_id: str, revision: int | None = None) -> dict:
-        """兼容直接调用方。"""
+        """读取成员快照。"""
         return encode(self.queries.members(template_id, revision))
 
     def list(

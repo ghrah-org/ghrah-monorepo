@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { effectScope } from "vue";
 import { createdAgent, managementApi } from "../../src/api.ts";
-import { forgetRequest, rememberRequest, requestSlot } from "../../src/creation-request.ts";
+import { creationFailure, forgetRequest, rememberRequest, requestSlot } from "../../src/creation-request.ts";
 import { useCommands } from "../../src/controls.ts";
 
 const input = {
@@ -111,4 +111,13 @@ test("页面重开仅用摘要关联请求号，不保存输入，浏览器拒�
   Object.defineProperty(globalThis, "sessionStorage", { get: () => { throw new Error("禁用"); } });
   assert.equal(rememberRequest(key, first), first);
   forgetRequest(key);
+});
+
+test("暂停受理与等待查证分别提示，暂停不建议重试未受理的操作", () => {
+  const paused = creationFailure(Object.assign(new Error("暂停"), { code: "CREATION_PAUSED" }), "");
+  assert.equal(paused.pending, false);
+  assert.match(paused.message, /未受理/);
+  const pending = creationFailure(Object.assign(new Error("创建派发已暂停"), { code: "CREATION_PENDING" }), "");
+  assert.equal(pending.pending, true);
+  assert.match(pending.message, /等待|待确认/);
 });

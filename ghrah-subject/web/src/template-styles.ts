@@ -274,6 +274,11 @@ export const templateStyles = `
   border: 0;
 }
 
+.template-option-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+  gap: 0.75rem;
+}
 .template-form-group legend {
   margin-bottom: 0.125rem;
   color: var(--color-text-muted);

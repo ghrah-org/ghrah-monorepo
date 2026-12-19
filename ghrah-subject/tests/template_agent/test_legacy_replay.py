@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 import yaml
 from ghrah_subject.storage import SubjectError, open_database
-from ghrah_subject.template_store import Templates
 from jsonschema import Draft202012Validator
+from template_fixture import TemplateFixture
 
 SAMPLE = Path(__file__).parents[1] / "fixtures/template_creation_v15.json"
 
@@ -34,10 +34,10 @@ def test_old_receipt_survives_reopen_archive_and_current_reference_changes(tmp_p
         )
         db.execute("INSERT INTO projects (project_id,name,description) VALUES ('p','项目','')")
         db.execute("INSERT INTO project_agents VALUES ('a','p',?,1,'agent','',0,1)", (ref,))
-        Templates(db).archive(template_id=ref, expected_revision=2)
+        TemplateFixture(db).archive(template_id=ref, expected_revision=2)
     with open_database(path) as db:
         before = db.total_changes
-        store = Templates(db)
+        store = TemplateFixture(db)
         current = store.get(template_id=ref, revision=1)
         assert current["archived_at"] and current["reference_count"] == 1
         replay = store.create(
@@ -56,7 +56,7 @@ def test_original_request_order_and_missing_groups_do_not_collapse_into_snapshot
     meta = {"namespace": "demo", "name": "writer", "tags": ["z", " a ", "z"]}
     config = {"metadata": meta, "available_members": items}
     with open_database(path) as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         first = store.create("owner", request_id="c", config=config).value
         assert first["available_members"][0]["member"] == "test.tools.a"
         args = json.loads(db.execute("SELECT arguments FROM requests").fetchone()[0])
@@ -67,7 +67,7 @@ def test_original_request_order_and_missing_groups_do_not_collapse_into_snapshot
             "second", request_id="c", config={"metadata": {**meta, "name": "other"}}
         ).changed
     with open_database(path) as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         same = {**config, "prompt": None, "metadata": {**meta, "tags": ["a", "z"]}}
         assert store.create("owner", request_id="c", config=same).value == first
         for changed in [{"prompt": {}}, {"model": {}}, {"available_members": items[::-1]}]:

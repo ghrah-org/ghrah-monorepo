@@ -15,7 +15,7 @@ from ghrah_core.project_runtime.contracts import SUBJECT_PRINCIPAL
 from ghrah_core.project_runtime.project_agents import ProjectAgents
 from ghrah_subject.projects import Projects
 from ghrah_subject.storage import SubjectError, open_database
-from ghrah_subject.template_store import Templates
+from template_fixture import TemplateFixture
 
 
 def test_template_snapshot_keeps_all_members_and_binds_only_selected(tmp_path):
@@ -30,7 +30,7 @@ def test_template_snapshot_keeps_all_members_and_binds_only_selected(tmp_path):
     with open_database(tmp_path / "subject.sqlite3") as db, open_core(core_path) as core:
         project = Projects(db).create("creator", request_id="p", name="项目").value["project_id"]
         template = (
-            Templates(db)
+            TemplateFixture(db)
             .create(
                 "creator",
                 request_id="t",
@@ -137,7 +137,7 @@ def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):
     }
     with open_database(subject_path) as db, open_core(core_path) as core:
         project_id = Projects(db).create("creator", request_id="p", name="项目").value["project_id"]
-        templates = Templates(db)
+        templates = TemplateFixture(db)
         version = templates.create(
             "creator",
             request_id="t",
@@ -237,7 +237,7 @@ def test_creation_only_grants_members_and_rejects_bindings_for_all_packages(tmp_
     with open_database(tmp_path / "subject.sqlite3") as db:
         project = Projects(db).create("creator", request_id="p", name="项目").value["project_id"]
         template = (
-            Templates(db)
+            TemplateFixture(db)
             .create(
                 "creator",
                 request_id="t",
@@ -280,7 +280,7 @@ def test_system_entry_template_only_grants_selected_operation(tmp_path):
     ):
         project = Projects(db).create("creator", request_id="p", name="项目").value["project_id"]
         template = (
-            Templates(db)
+            TemplateFixture(db)
             .create(
                 "creator",
                 request_id="t",

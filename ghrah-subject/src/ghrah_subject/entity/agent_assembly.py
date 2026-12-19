@@ -25,6 +25,16 @@ class SelectedMember:
 
 
 @dataclass(frozen=True, slots=True)
+class CreationModelOptions:
+    """仅包含创建时支持的模型参数，空值在跨组件编码时省略。"""
+
+    temperature: float | None = None
+    top_p: float | None = None
+    top_k: int | None = None
+    max_output_tokens: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class CorePayload:
     request_id: str
     name: str
@@ -34,3 +44,4 @@ class CorePayload:
     communication_timeout: int | float
     abilities: tuple[AbilityRef, ...]
     visible_abilities: tuple[AbilityRef, ...]
+    model_options: CreationModelOptions | None = None

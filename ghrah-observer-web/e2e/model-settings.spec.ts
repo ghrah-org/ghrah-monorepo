@@ -170,6 +170,7 @@ test("模型设置、Project Agent 启动与受管对话共用 Agentconf 端点"
     await templateEditor.getByLabel("显示标题").fill("模型接线模板");
     await templateEditor.getByLabel("模型端点").selectOption({ label: endpointName.trim() });
     await expect(templateEditor.getByLabel("模型端点").locator("option").filter({ hasText: unsupported.name })).toHaveCount(0);
+    await templateEditor.getByLabel("温度", { exact: true }).fill("0.28");
     await templateEditor.getByRole("button", { name: "保存模板" }).click();
     await expect(templateEditor).toBeHidden();
     expect(await post("subject/agent-templates/endpoints")).toMatchObject({ items: [endpointName] });
@@ -186,6 +187,7 @@ test("模型设置、Project Agent 启动与受管对话共用 Agentconf 端点"
       template_revision: 1, abilities: [],
     });
     const scope = { project_id, agent_id };
+    expect((await project("project-agent-get", scope)).core.model_options.temperature).toBe(0.28);
     const templates = settings.getByRole("region", { name: "Agent 模板管理" });
     await templates.getByRole("button", { name: "编辑", exact: true }).click();
     const editing = settings.getByRole("dialog", { name: "编辑 Agent 模板" });

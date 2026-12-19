@@ -33,6 +33,8 @@ export type TemplateContent = {
   communication_timeout: number;
   window: ObserverJson | null;
   overrides: ObserverJson | null;
+  path_request?: (Record<string, ObserverJson> & { deny: boolean })[];
+  permission_request?: Record<string, ObserverJson>;
   available_members: TemplateMember[];
 };
 export type Template = TemplateSummary & TemplateContent;
@@ -231,6 +233,11 @@ function template(value: unknown): Template {
     endpoint_name: nullableString(model.endpoint_name), model_overrides: nullableJson(model.model_overrides),
     system_prompt: string(prompt.system_prompt), max_iterations: number(policy.max_iterations),
     communication_timeout: number(policy.communication_timeout), window: nullableJson(policy.window),
+    permission_request: record(item.permission_request) as Record<string, ObserverJson>,
+    path_request: array(item.path_request, (value) => {
+      const path = record(value);
+      return { ...path as Record<string, ObserverJson>, deny: boolean(path.deny) };
+    }),
     overrides: nullableJson(policy.overrides), available_members: array(item.available_members, member),
   };
 }
@@ -318,21 +325,30 @@ export function templatesApi(host: ObserverHost) {
             window: config.window, overrides: config.overrides,
           },
           available_members: config.available_members,
+          ...(config.path_request === undefined ? {} : { path_request: config.path_request }),
         },
       }, signal)),
-    update: async (ref: TemplateCursor, config: TemplateContent, signal: AbortSignal) =>
+    update: async (ref: TemplateCursor | Template, config: TemplateContent, signal: AbortSignal) =>
       detail(await call("update", {
         template_id: ref.template_id, expected_revision: ref.revision,
         config: {
           title: config.title, description: config.description, tags: config.tags, icon: config.icon,
           deprecated: config.deprecated,
-          model: { endpoint_name: config.endpoint_name, model_overrides: config.model_overrides },
+          ...("model_overrides" in ref && config.endpoint_name === ref.endpoint_name &&
+            JSON.stringify(config.model_overrides) === JSON.stringify(ref.model_overrides) ? {} : {
+            model: { endpoint_name: config.endpoint_name, model_overrides: config.model_overrides },
+          }),
           prompt: { system_prompt: config.system_prompt },
-          context_policy: {
-            max_iterations: config.max_iterations, communication_timeout: config.communication_timeout,
-            window: config.window, overrides: config.overrides,
-          },
+          ...("window" in ref && config.max_iterations === ref.max_iterations &&
+            config.communication_timeout === ref.communication_timeout &&
+            JSON.stringify([config.window, config.overrides]) === JSON.stringify([ref.window, ref.overrides]) ? {} : {
+            context_policy: {
+              max_iterations: config.max_iterations, communication_timeout: config.communication_timeout,
+              window: config.window, overrides: config.overrides,
+            },
+          }),
           available_members: config.available_members,
+          ...(config.path_request === undefined ? {} : { path_request: config.path_request }),
         },
       }, signal), ref.template_id, ref.revision + 1),
     archive: async (ref: TemplateCursor, signal: AbortSignal) => {

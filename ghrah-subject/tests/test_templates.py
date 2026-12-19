@@ -10,8 +10,8 @@ from ghrah_subject.adapters.persistence import template_reader
 from ghrah_subject.bootstrap.composition import compose_templates
 from ghrah_subject.entity.common import CallContext
 from ghrah_subject.storage import APPLICATION_ID, SCHEMA_VERSION, SubjectError, open_database
-from ghrah_subject.template_store import Templates
 from ghrah_subject.validation import PAGE_BYTES, PAGE_SIZE
+from template_fixture import TemplateFixture
 
 MEMBER = {
     "namespace": "example",
@@ -44,7 +44,7 @@ def test_current_database_persists_resources_and_template_revisions(tmp_path):
         assert db.execute("SELECT on_restart FROM projects").fetchone()[0] == "resume"
         assert db.execute("SELECT name FROM rooms").fetchone()[0] == "房间"
         assert db.execute("SELECT name FROM project_workspaces").fetchone()[0] == "工作区"
-        store = Templates(db)
+        store = TemplateFixture(db)
         config = _config(available_members=[MEMBER], path_request=[])
         first = store.create("observer", request_id="create", config=config)
         template_id = first.value["template_id"]
@@ -134,7 +134,7 @@ def test_current_database_persists_resources_and_template_revisions(tmp_path):
         assert rows[0]["archived_at"] is not None
 
     with open_database(path) as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         assert [item["revision"] for item in store.revisions(template_id=template_id)["items"]] == [
             2,
             1,
@@ -183,7 +183,7 @@ def test_template_normalizes_members_tags_and_paths(tmp_path):
         },
     ]
     with open_database(tmp_path / "project.sqlite3") as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         value = store.create(
             "observer",
             request_id="normalized",
@@ -236,7 +236,7 @@ def test_template_normalizes_members_tags_and_paths(tmp_path):
 def test_template_rejects_two_versions_of_one_package_but_keeps_explicit_members(tmp_path):
     newer = {**MEMBER, "version": "2.0.0", "member": "example.report.other"}
     with open_database(tmp_path / "project.sqlite3") as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         with pytest.raises(SubjectError) as conflict:
             store.create(
                 "observer",
@@ -273,7 +273,7 @@ def test_template_records_explicit_kernel_versions_and_rejects_mixed_versions(tm
         "member": "ghrah.core.run_script",
     }
     with open_database(tmp_path / "project.sqlite3") as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         saved = store.create(
             "observer",
             request_id="kernel_version",
@@ -302,7 +302,7 @@ def test_summary_projection_never_reads_template_body(tmp_path: Path) -> None:
     """限制 SQLite 读取列，确保历史存在性、游标和查询均不依赖正文。"""
     path = tmp_path / "project.sqlite3"
     with open_database(path) as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         first = store.create(
             "observer",
             request_id="one",
@@ -367,7 +367,7 @@ def test_summary_pages_include_cursor_and_escaped_singletons(tmp_path: Path) -> 
     tags += [chr(i) + chr(1) * 127 for i in range(14, 28)]
     tags += [str(i).zfill(2) + chr(1) * 126 for i in range(26)]
     with open_database(tmp_path / "project.sqlite3") as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         expected = []
         for i in range(25):
             large = i in (21, 24)
@@ -404,7 +404,7 @@ def test_page_budget_includes_utf8_envelope_and_last_cursor(
 ) -> None:
     """正好容纳两条时保留两条，缩小一个字节就从第一条后续读。"""
     with open_database(tmp_path / "project.sqlite3") as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         first = store.create("observer", request_id="one", config=_config()).value
         ref = {"template_id": first["template_id"]}
         for revision in (1, 2):
@@ -425,7 +425,7 @@ def test_page_budget_includes_utf8_envelope_and_last_cursor(
 
 def test_templates_paginates_multiple_revisions_of_same_identity(tmp_path):
     with open_database(tmp_path / "project.sqlite3") as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         value = store.create("observer", request_id="first", config=_config()).value
         template_id = value["template_id"]
         for number in range(1, 24):
@@ -442,7 +442,7 @@ def test_templates_paginates_multiple_revisions_of_same_identity(tmp_path):
 
 async def test_template_protocol_queries_members_of_latest_or_specified_revision(tmp_path):
     with open_database(tmp_path / "project.sqlite3") as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         created = store.create(
             "observer", request_id="members", config=_config(available_members=[MEMBER])
         ).value
@@ -486,7 +486,7 @@ async def test_agentconf_port_only_returns_llm_endpoint_names(tmp_path):
             "fixture", "vector", "embedding", "openai", model_type="embedding"
         )
     with open_database(tmp_path / "project.sqlite3") as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         conn = compose_templates(
             db, None, database=path, agentconf=None, formats=None, abilities=None
         )

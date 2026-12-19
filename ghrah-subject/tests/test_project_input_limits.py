@@ -7,8 +7,8 @@ from contextlib import asynccontextmanager, closing
 import pytest
 from aiohttp import web
 from ghrah_subject.storage import open_database
-from ghrah_subject.template_store import Templates
 from project_execution_fixture import model_edition
+from template_fixture import TemplateFixture
 from test_project_execution import _create_agent, _edition, _wait_delivery, _wait_state
 from test_project_managed_tools import _READ_REF, _function, _reply
 
@@ -30,7 +30,7 @@ def test_template_retains_all_distinct_members(tmp_path):
         for i in range(65)
     ]
     with open_database(tmp_path / "subject.db") as db:
-        template = Templates(db).create(
+        template = TemplateFixture(db).create(
             "observer",
             request_id="all",
             config={

@@ -87,7 +87,9 @@ class SQLiteCreationStore:
             raise _pending()
         return relation(row)
 
-    def accept(self, principal: str, request: ProjectAgentCreateInputDTO) -> Accepted:
+    def accept(
+        self, principal: str, request: ProjectAgentCreateInputDTO, *, allow_new: bool = True
+    ) -> Accepted:
         """先按主体和客户号识别旧意图。只有首次请求读取精确模板正文。"""
         key = principal, request_key(request.request_id)
         resource_id(request.project_id)
@@ -115,6 +117,8 @@ class SQLiteCreationStore:
                     else None
                 )
                 return Accepted(intent, False, current)
+            if not allow_new:
+                raise SubjectError("CREATION_PAUSED", "项目 Agent 创建已暂停，未受理新请求")
             require_project(self._db, request.project_id, writable=True)
             snapshot = self._templates.detail(request.template_id, request.template_revision)
             if snapshot is None:

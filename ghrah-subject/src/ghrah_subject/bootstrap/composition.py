@@ -48,7 +48,10 @@ def project_agents(
         if type(enabled) is not bool:
             raise ValueError("agent_creation_recovery 必须是布尔值")
         recovery = CreationRecovery(store, core if enabled else None)
-    service = AgentCreation(store, core, recovery)
+    paused = config.get("agent_creation_paused", False)
+    if type(paused) is not bool:
+        raise ValueError("agent_creation_paused 必须是布尔值")
+    service = AgentCreation(store, core, recovery, paused=paused)
     return ProjectAgentFacade(service), recovery if config.get("agent_creation_recovery") else None
 
 

@@ -46,6 +46,7 @@ INPUT_ERRORS = {
     "ROOM_READ_ONLY": 409,
     "WAITING_HUMAN_INPUT": 409,
     "PROJECT_ARCHIVED": 409,
+    "CREATION_PAUSED": 409,
     "TEMPLATE_ARCHIVED": 409,
     "TOO_LARGE": 413,
     "MESSAGE_TOO_LARGE": 413,
@@ -60,6 +61,7 @@ INPUT_ERRORS = {
     "TIMED_OUT": 504,
     "UNSUPPORTED_ARCHIVE": 415,
     "INVALID_PACKAGE": 422,
+    "TEMPLATE_CONFIG_UNSUPPORTED": 422,
     "ABILITY_UNAVAILABLE": 422,
     "TOOL_UNAVAILABLE": 422,
     "MCP_UNSUPPORTED_TRANSPORT": 422,
@@ -125,7 +127,10 @@ async def invoke(
                     if result.error
                     and (
                         code == "TOOL_NAME_CONFLICT"
-                        or (action == "project_agent_create" and code == "CREATION_PENDING")
+                        or (
+                            action == "project_agent_create"
+                            and code in {"CREATION_PENDING", "TEMPLATE_CONFIG_UNSUPPORTED"}
+                        )
                     )
                     else None
                 )

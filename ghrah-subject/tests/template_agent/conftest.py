@@ -4,7 +4,7 @@ import pytest
 from ghrah_subject.entity import ProjectAgentCreateInputDTO
 from ghrah_subject.projects import Projects
 from ghrah_subject.storage import open_database
-from ghrah_subject.template_store import Templates
+from template_fixture import TemplateFixture
 
 
 @pytest.fixture
@@ -12,7 +12,7 @@ def creation(tmp_path):
     with open_database(tmp_path / "project.sqlite3") as db:
         project = Projects(db).create("owner", request_id="p", name="项目").value
         template = (
-            Templates(db)
+            TemplateFixture(db)
             .create(
                 "owner",
                 request_id="t",
@@ -34,7 +34,7 @@ def creation(tmp_path):
             )
             .value
         )
-        Templates(db).update(
+        TemplateFixture(db).update(
             template_id=template["template_id"],
             expected_revision=1,
             config={"prompt": {"system_prompt": "新修订"}},

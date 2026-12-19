@@ -20,7 +20,7 @@ from ghrah_subject.agent_messages import CORE_PRINCIPAL, MANAGED_SEND
 from ghrah_subject.projects import Projects
 from ghrah_subject.protocol import ProjectProtocol
 from ghrah_subject.storage import SubjectError, open_database
-from ghrah_subject.template_store import Templates
+from template_fixture import TemplateFixture
 
 
 class LocalCoreCaller:
@@ -83,7 +83,7 @@ async def test_project_agent_message_uses_live_source_and_exact_recipient_branch
             Projects(db).create("admin", request_id="project", name="项目").value["project_id"]
         )
         template = (
-            Templates(db)
+            TemplateFixture(db)
             .create(
                 "admin",
                 request_id="template",

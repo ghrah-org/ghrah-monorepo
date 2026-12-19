@@ -11,7 +11,7 @@ from ghrah_subject.entity import ProjectAgentCreateInputDTO
 from ghrah_subject.entity.creation import CoreReceipt
 from ghrah_subject.projects import Projects
 from ghrah_subject.storage import SubjectError, open_database
-from ghrah_subject.template_store import Templates
+from template_fixture import TemplateFixture
 
 CONFIG = {"metadata": {"namespace": "demo", "name": "writer"}}
 
@@ -19,7 +19,7 @@ CONFIG = {"metadata": {"namespace": "demo", "name": "writer"}}
 @pytest.mark.parametrize("fault", ["receipt", "revision", "archive"])
 def test_injected_failure_rolls_back_complete_change(tmp_path, fault):
     with open_database(tmp_path / "subject.db") as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
 
         def create():
             return store.create("owner", request_id="create", config=CONFIG)
@@ -75,7 +75,7 @@ def test_concurrent_creators_share_receipt_or_reject_occupied_identity(tmp_path,
         def create(request_id):
             with closing(sqlite3.connect(path, isolation_level=None, timeout=5)) as connection:
                 connection.row_factory = sqlite3.Row
-                store = Templates(connection)
+                store = TemplateFixture(connection)
                 barrier.wait()
                 try:
                     return store.create("owner", request_id=request_id, config=CONFIG)
@@ -96,7 +96,7 @@ def test_concurrent_creators_share_receipt_or_reject_occupied_identity(tmp_path,
 
 def test_historical_identity_alone_prevents_reuse(tmp_path):
     with open_database(tmp_path / "subject.db") as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         store.create("owner", request_id="first", config=CONFIG)
         # 模拟只有历史记录的旧库，身份仍不能重新分配。
         db.execute("UPDATE agent_templates SET is_latest=0")
@@ -111,14 +111,18 @@ def test_historical_identity_alone_prevents_reuse(tmp_path):
 def test_concurrent_writers_observe_one_committed_revision(tmp_path, other):
     path = tmp_path / "subject.db"
     with open_database(path) as db:
-        ref = Templates(db).create("owner", request_id="first", config=CONFIG).value["template_id"]
+        ref = (
+            TemplateFixture(db)
+            .create("owner", request_id="first", config=CONFIG)
+            .value["template_id"]
+        )
         gate = Barrier(2, timeout=5)
 
         def submit(action):
             # 两个独立连接竞争同一写锁，服务实例仍持有原目录锁。
             with closing(sqlite3.connect(path, isolation_level=None, timeout=5)) as second:
                 second.row_factory = sqlite3.Row
-                store = Templates(second)
+                store = TemplateFixture(second)
                 gate.wait()
                 try:
                     if action == "update":
@@ -146,7 +150,7 @@ def test_concurrent_writers_observe_one_committed_revision(tmp_path, other):
 
 def test_reference_counts_come_from_registered_exact_revision_and_finished_tombstones(tmp_path):
     with open_database(tmp_path / "subject.db") as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         project = Projects(db).create("owner", request_id="project", name="project").value
         first = store.create("owner", request_id="id", config=CONFIG).value
         ref = first["template_id"]

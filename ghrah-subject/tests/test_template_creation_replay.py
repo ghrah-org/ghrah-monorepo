@@ -24,9 +24,9 @@ from ghrah_subject.projects import Projects
 from ghrah_subject.protocol import ProjectProtocol
 from ghrah_subject.routing.template_models import encode
 from ghrah_subject.storage import SubjectError, open_database
-from ghrah_subject.template_store import Templates
 from ghrah_subject.validation import PAGE_BYTES
 from ghrah_subject.workspaces import Workspaces
+from template_fixture import TemplateFixture
 
 _SAMPLE = Path(__file__).with_name("fixtures") / "template_creation_v15.json"
 _PROJECT = "1" * 32
@@ -104,7 +104,7 @@ def test_template_replays_original_columns_after_revision(tmp_path: Path) -> Non
     path = tmp_path / "subject.db"
     sample = _seed(path)
     with open_database(path) as db:
-        templates = Templates(db)
+        templates = TemplateFixture(db)
         assert templates.get(template_id=_TEMPLATE)["prompt"]["system_prompt"] == "第二版"
         old = templates.get(template_id=_TEMPLATE, revision=1)
         assert not old["is_latest"]
@@ -221,7 +221,7 @@ async def test_archived_template_prevents_dispatch_of_unsent_intent(
     path = tmp_path / "subject.db"
     sample = _seed(path)
     with open_database(path) as db:
-        Templates(db).archive(template_id=_TEMPLATE, expected_revision=2)
+        TemplateFixture(db).archive(template_id=_TEMPLATE, expected_revision=2)
     with (
         open_database(path) as db,
         open_core(tmp_path / "core.db") as core,
@@ -260,7 +260,9 @@ async def test_project_archived_after_core_commit(
         context = SimpleNamespace(principal="observer", invocation_id=None, deadline=None)
         project = Projects(db).create("observer", request_id="p", name="项目").value
         config = json.loads(_SAMPLE.read_text(encoding="utf-8"))["config"]
-        template = Templates(db).create("observer", request_id="t", config=config).value
+        config.pop("context_policy")
+        config["path_request"][0]["deny"] = False
+        template = TemplateFixture(db).create("observer", request_id="t", config=config).value
         scope = {"project_id": project["project_id"]}
         request = {**_AGENT, **scope, "template_id": template["template_id"]}
         api = _management(core)
@@ -320,7 +322,7 @@ def test_registered_agent_reference_and_effective_config(tmp_path: Path) -> None
     ):
         project = Projects(db).create("observer", request_id="p", name="项目").value
         config = json.loads(_SAMPLE.read_text(encoding="utf-8"))["config"]
-        templates = Templates(db)
+        templates = TemplateFixture(db)
         template = templates.create("observer", request_id="t", config=config).value
         request = {
             **_AGENT,
@@ -328,21 +330,38 @@ def test_registered_agent_reference_and_effective_config(tmp_path: Path) -> None
             "template_id": template["template_id"],
         }
         store = CreationFixture(db)
+        with pytest.raises(SubjectError, match="path_request") as error:
+            store.prepare("observer", **request, abilities=None)
+        assert error.value.code == "TEMPLATE_CONFIG_UNSUPPORTED"
+        assert _counts(db, core) == (0, 0, 0)
+        templates.update(
+            template_id=template["template_id"],
+            expected_revision=1,
+            config={
+                "context_policy": {},
+                "path_request": [{**config["path_request"][0], "deny": False}],
+            },
+        )
+        request["template_revision"] = 2
         payload, existing = store.prepare("observer", **request, abilities=None)
         assert existing is None
-        assert {"model_options", "permission_request", "path_request"}.isdisjoint(payload)
+        assert payload["model_options"] == {"temperature": 0.28}
+        assert {"permission_request", "path_request"}.isdisjoint(payload)
         receipt, created = _management(core).create(SUBJECT_PRINCIPAL, **payload)
         assert created and store.finish(payload["request_id"], receipt["agent_id"]).changed
         assert _counts(db, core) == (1, 1, 1)
         saved = templates.get(template_id=template["template_id"], revision=1)
-        assert saved["reference_count"] == 1
+        assert saved["reference_count"] == 0
         assert saved["model"]["model_overrides"]["temperature"] == 0.28
         assert saved["context_policy"]["window"]["size"] == 256
         assert saved["path_request"][0]["deny"]
         actual = json.loads(
             core.agents._db.execute("SELECT config FROM agent_instances").fetchone()[0]
         )
-        assert actual["model_overrides"]["temperature"] is None
+        revised = templates.get(template_id=template["template_id"], revision=2)
+        assert revised["reference_count"] == 1 and not revised["path_request"][0]["deny"]
+        assert revised["permission_request"]["auto_approve"] == ["sample"]
+        assert actual["model_overrides"]["temperature"] == 0.28
         assert actual["window"] is None and actual["context"] is None
 
 
@@ -351,7 +370,7 @@ def test_escaped_tags_exceed_page_budget_even_without_body(tmp_path: Path) -> No
     tags = [str(i).zfill(2) + chr(1) * 126 for i in range(48)]
     metadata = dict(namespace="a" * 100, name="b" * 100, title=chr(1) * 160, tags=tags)
     with open_database(tmp_path / "subject.db") as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         first = store.create("observer", request_id="edge", config={"metadata": metadata}).value
         row = {
             k: first[k]

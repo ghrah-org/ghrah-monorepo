@@ -534,3 +534,73 @@ test("登记中断后关闭页面，后台只读补登，重开后按原身份�
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("旧修订未受理时提示具体字段，修订后由用户明确切换再创建", async ({ page, request }) => {
+  const directory = await mkdtemp(join(tmpdir(), "ghrah-template-policy-"));
+  let runtime: Awaited<ReturnType<typeof start>> | undefined;
+  try {
+    const manifest = await writeAgentconfManifest(directory, join(directory, "agentconf.db"));
+    runtime = await start(manifest, join(directory, "control.sock"));
+    const url = runtime.url;
+    async function post(path: string, data: object) {
+      const response = await request.post(url + "/api/subject/" + path, { data });
+      expect(response.ok(), await response.text()).toBe(true);
+      return response.json();
+    }
+    const { project_id } = await post("project/project-create", { name: "配置项目", request_id: "p" });
+    const path = { scope: "agent", workspace_role: "default", access: "read" };
+    const { template_id } = await post("agent-templates/create", { request_id: "t", config: {
+      metadata: { namespace: "test", name: "writer" },
+      model: { model_overrides: { temperature: 0, max_tokens: 64 } },
+      context_policy: { window: { size: 256 }, overrides: { include_turn_number: true } },
+      permission_request: { auto_approve: ["sample"] },
+      path_request: [{ ...path, deny: true, subpath: "tmp" }, { ...path, deny: false, subpath: "docs" }],
+    } });
+    await page.goto(url);
+    await page.getByRole("button", { name: "配置项目", exact: true }).click();
+    await page.getByRole("button", { name: "Agent 管理", exact: true }).click();
+    await page.getByRole("button", { name: "新建 Agent" }).click();
+    await page.getByLabel("Agent 模板").selectOption(template_id);
+    const policy = page.getByRole("region", { name: "修订配置" });
+    await expect(policy).toContainText("温度 0");
+    await expect(policy).toContainText("1 条正向路径申请仅作记录");
+    await expect(policy).toContainText("context_policy.window");
+    const create = page.getByRole("button", { name: "创建 Agent", exact: true });
+    const rejected = page.waitForResponse("**/api/subject/project/project-agent-create");
+    await create.click();
+    expect(await (await rejected).json()).toMatchObject({
+      error: "TEMPLATE_CONFIG_UNSUPPORTED", effect: "PROVIDER_REPORTED_NO_EFFECT",
+    });
+    await expect(page.getByText(/path_request\[\d+\].deny/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "按原请求重试" })).toHaveCount(0);
+    await policy.getByRole("button", { name: "编辑模板最新修订" }).click();
+    const editor = page.getByRole("dialog", { name: "编辑 Agent 模板" });
+    await expect(editor.getByLabel("最大输出 Token 数")).toHaveValue("64");
+    await editor.getByRole("button", { name: /清除无法执行的窗口/ }).click();
+    await editor.getByRole("button", { name: /清除无法执行的上下文/ }).click();
+    await editor.getByLabel(/从新修订移除/).check();
+    await editor.getByRole("button", { name: "保存模板" }).click();
+    await expect(editor).toBeHidden();
+    await expect(page.getByLabel("模板修订")).toHaveValue("1");
+    await policy.getByRole("button", { name: "切换到已保存的 v2" }).click();
+    await expect(policy).toContainText("v2");
+    const second = await post("agent-templates/get", { template_id, revision: 2 });
+    expect(second).toMatchObject({ permission_request: { auto_approve: ["sample"] },
+      path_request: [{ deny: false, subpath: "docs" }], model: { model_overrides: { temperature: 0, max_tokens: 64 } } });
+    const created = page.waitForResponse("**/api/subject/project/project-agent-create");
+    await create.click();
+    const { agent_id } = await (await created).json();
+    expect(await post("project/project-agent-get", { project_id, agent_id })).toMatchObject({
+      template_revision: 2, core: { model_options: { temperature: 0, max_output_tokens: 64 } },
+    });
+    const db = new DatabaseSync(join(directory, "subject", "project.sqlite3"), { readOnly: true });
+    try {
+      expect(db.prepare("SELECT agent_id FROM agent_creations").all()).toEqual([{ agent_id }]);
+    } finally {
+      db.close();
+    }
+  } finally {
+    if (runtime) await runtime.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

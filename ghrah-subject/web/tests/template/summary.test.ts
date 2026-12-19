@@ -14,7 +14,7 @@ const full = {
   ...summary, metadata: { ...summary.metadata, description: "", icon: "" },
   prompt: { system_prompt: "原文" }, model: { endpoint_name: "llm", model_overrides: { a: 1, b: 2 } },
   context_policy: { max_iterations: -1, communication_timeout: 300, overrides: null, window: null },
-  available_members: [],
+  permission_request: {}, path_request: [], available_members: [],
 };
 const patch = {
   title: "写作", description: "", icon: "", deprecated: false, tags: ["b", "a", "b"],
@@ -107,4 +107,36 @@ test("并发更新和更新后再修订均保留草稿，不向新修订重新�
     assert.deepEqual(calls.map((call) => call.action), ["update", "get"]);
     assert.equal(patch.system_prompt, "原文");
   }
+});
+
+test("只改标题不重写模型、上下文、审批和路径，移除拒绝规则保留正向申请", async () => {
+  const paths = [{ deny: false, subpath: "docs" }, { deny: true, subpath: "tmp" }];
+  const item = { ...full, path_request: paths, permission_request: { auto_approve: ["sample"] } };
+  const { api, calls } = scenario(item, { ...item, revision: 2 }, { ...item, revision: 2 });
+  const current = await api.get(ref, signal);
+  await api.update(current, { ...patch, title: "只改标题", model_overrides: current.model_overrides }, signal);
+  const config = (calls[1]!.body as { config: object }).config;
+  for (const key of ["model", "context_policy", "permission_request", "path_request"]) {
+    assert.equal(Object.hasOwn(config, key), false);
+  }
+  await api.update(current, { ...patch, path_request: current.path_request!.filter((p) => !p.deny) }, signal);
+  assert.deepEqual((calls[2]!.body as { config: { path_request: unknown } }).config.path_request, [paths[0]]);
+});
+
+test("预览保留零值、旧别名及未编辑的扩展，标识冲突和无法执行的配置", async () => {
+  const { changeOption, optionValue, preview } = await import("../../src/template-policy.ts");
+  const old = { max_tokens: 10, unknown: { x: 1 } };
+  assert.equal(optionValue(old, "max_output_tokens"), 10);
+  const changed = changeOption(old, "temperature", "0");
+  assert.deepEqual(changed, { ...old, temperature: 0 });
+  assert.deepEqual(changeOption(changed, "max_output_tokens", "20"),
+    { max_output_tokens: 20, temperature: 0, unknown: old.unknown });
+  assert.equal(changeOption({ max_tokens: 10 }, "max_output_tokens", ""), null);
+  const policy = preview({ ...patch, model_overrides: { ...old, temperature: 0, max_output_tokens: 20 },
+    path_request: [{ deny: false }, { deny: true }], window: { size: 256 }, overrides: { include_turn_number: true } });
+  assert.equal(policy.requested, 1);
+  assert.equal(policy.issues.length, 5);
+  assert.ok(policy.options.includes("温度 0"));
+  assert.deepEqual(preview({ ...patch, window: {}, overrides: { include_turn_number: false },
+    model_overrides: { extra_params: {}, top_p: 0 } }).issues, []);
 });

@@ -27,7 +27,7 @@ from ghrah_subject.routing.template_models import encode
 from ghrah_subject.service.project_agents.creation import AgentCreation
 from ghrah_subject.service.project_agents.recovery import CreationRecovery
 from ghrah_subject.storage import open_database
-from ghrah_subject.template_store import Templates
+from template_fixture import TemplateFixture
 
 CTX = CallContext("owner", "/browser", None, None)
 LOOKUP = "agent_creation_get"
@@ -219,7 +219,7 @@ async def test_restart_two_databases_after_lost_receipt(tmp_path, state):
     ):
         pid = Projects(db).create("owner", request_id="p", name="项目").value["project_id"]
         tid = (
-            Templates(db)
+            TemplateFixture(db)
             .create(
                 "owner",
                 request_id="t",
@@ -322,7 +322,7 @@ async def test_late_commit_isolated_from_other_principal_and_shared_after_faults
 ):
     db, request = creation
     tid = (
-        Templates(db)
+        TemplateFixture(db)
         .create(
             "owner", request_id="clean", config={"metadata": {"namespace": "test", "name": "clean"}}
         )
@@ -390,7 +390,7 @@ async def test_restart_after_acceptance_before_any_dispatch(tmp_path, archive):
     with open_database(subject_path) as db, open_core(core_path) as core:
         pid = Projects(db).create("owner", request_id="p", name="项目").value["project_id"]
         tid = (
-            Templates(db)
+            TemplateFixture(db)
             .create(
                 "owner",
                 request_id="t",
@@ -412,7 +412,7 @@ async def test_restart_after_acceptance_before_any_dispatch(tmp_path, archive):
         if archive == "project":
             Projects(db).archive(project_id=pid, expected_revision=0)
         if archive == "template":
-            Templates(db).archive(template_id=tid, expected_revision=1)
+            TemplateFixture(db).archive(template_id=tid, expected_revision=1)
 
     with (
         open_database(subject_path) as db,
@@ -451,3 +451,22 @@ async def test_restart_after_acceptance_before_any_dispatch(tmp_path, archive):
         assert [c.args[1] for c in caller.invoke.await_args_list] == [LOOKUP, LOOKUP] + (
             [] if archive else ["agent_create"]
         )
+
+
+@pytest.mark.parametrize("enabled", [True, None])
+async def test_paused_never_accepts_or_redispatches_even_when_writable(creation, enabled):
+    db, request = creation
+    store = SQLiteCreationStore(db)
+    key = store.accept("owner", request).intent.payload.request_id
+    caller = caller_for({"request_id": key, "state": "absent"})
+    config = {"agent_creation_paused": True}
+    if enabled:
+        config["agent_creation_recovery"] = True
+    service, _ = project_agents(db, caller, "core", config)
+    with pytest.raises(CreationError, match="暂停") as pending:
+        await service.create(CTX, request)
+    assert pending.value.effect == "NO_EFFECT" and pending.value.code == "CREATION_PENDING"
+    assert [c.args[1] for c in caller.invoke.await_args_list] == ([LOOKUP] if enabled else [])
+    assert store.load_pending(key) is not None
+    with pytest.raises(ValueError, match="agent_creation_paused"):
+        project_agents(db, caller, "core", {"agent_creation_paused": 1})

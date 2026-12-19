@@ -5,7 +5,7 @@ from creation_fixture import CreationFixture
 from ghrah_subject.agent_access import ProjectAgentAccess
 from ghrah_subject.projects import Projects
 from ghrah_subject.storage import SubjectError, open_database
-from ghrah_subject.template_store import Templates
+from template_fixture import TemplateFixture
 
 
 def test_active_agent_resolution_rechecks_membership_and_withdraws_exact_instance(tmp_path):
@@ -14,7 +14,7 @@ def test_active_agent_resolution_rechecks_membership_and_withdraws_exact_instanc
         a = projects.create("admin", request_id="a", name="甲").value["project_id"]
         b = projects.create("admin", request_id="b", name="乙").value["project_id"]
         template = (
-            Templates(db)
+            TemplateFixture(db)
             .create(
                 "admin",
                 request_id="template",
