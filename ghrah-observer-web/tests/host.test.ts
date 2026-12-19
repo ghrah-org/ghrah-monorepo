@@ -37,7 +37,7 @@ class Upload {
   onabort?: Function;
   status = 0;
   responseText = "";
-  open() {}
+  open(_method: string, _url: string) {}
   send() { Upload.last = this; }
   abort() { this.onabort?.(); }
   reply(status: number, text: string) {
@@ -100,4 +100,47 @@ test("连接中断和上传进度都不能确认业务结果，取消后忽略�
     await assert.rejects(host.request("/api/x", "POST", { signal: c.signal }), e => e === c.signal.reason);
   }
   assert.deepEqual(progress, [1]);
+});
+
+test("非业务地址、跨源和歧义路径在传输前拒绝，不回显查询令牌", async t => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  let uploads = 0;
+  Object.assign(globalThis, { XMLHttpRequest: class { constructor() { uploads++; } } });
+  t.after(() => Reflect.deleteProperty(globalThis, "XMLHttpRequest"));
+  for (const path of ["https://elsewhere.invalid/api/a", "//host/api/a", "/observer/directory",
+    "data:text/plain,hello", "/api", "/api/a/", "/api//a", "/api/a/../b", "/api/./x",
+    "/api/%2e/x", "/api/a%2fb", "/api/a\\b", "/api/a#x", "/api/x?upload_token=private",
+    "/api/x?upload_token=" + "0".repeat(32) + "&upload_token=private", "/api/x?other=1"]) {
+    for (const call of [host.request(path), host.upload(path, file)]) {
+      await assert.rejects(call, (error: Error & { kind?: string; effect?: string }) =>
+        error.kind === "validation" && error.effect === "NOT_DISPATCHED" && !error.message.includes("private"));
+    }
+  }
+  await assert.rejects(host.request("/api/test", "GET", { body: {} }), { kind: "validation" });
+  await assert.rejects(host.request("/api/test", "PUT" as "POST"), { kind: "validation" });
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(uploads, 0);
+});
+
+test("同源跨构件调用与上传查询原样交付，调用来源不取自页面 base", async t => {
+  const origin = "https://observer.test";
+  const path = "/api/subject/agent-templates/create";
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  let uploadUrl = "";
+  Object.assign(globalThis, { location: { origin }, XMLHttpRequest: class extends Upload {
+    open(_method: string, url: string) { uploadUrl = url; }
+  } });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "location");
+    Reflect.deleteProperty(globalThis, "XMLHttpRequest");
+  });
+  await host.request(path, "POST");
+  await host.request(origin + path, "POST");
+  assert.deepEqual(fetch.mock.calls.map(c => c.arguments[0]), [origin + path, origin + path]);
+  await assert.rejects(host.request(origin + ".invalid/api/test"), { kind: "validation" });
+  const tokenPath = "/api/project-room/attachment-upload?upload_token=" + "f".repeat(32);
+  const result = host.upload(tokenPath, file);
+  assert.equal(uploadUrl, origin + tokenPath);
+  Upload.last.reply(200, "null");
+  await result;
 });

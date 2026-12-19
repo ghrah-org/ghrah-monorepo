@@ -45,7 +45,7 @@ export interface ObserverConnection {
 
 export interface ObserverRequestError extends Error {
   readonly status?: number;
-  readonly kind?: "http" | "transport" | "decode" | "aborted";
+  readonly kind?: "http" | "transport" | "decode" | "aborted" | "validation";
   readonly stage?: "begin" | "append" | "finish";
   readonly code?: string;
   readonly effect?: string;
