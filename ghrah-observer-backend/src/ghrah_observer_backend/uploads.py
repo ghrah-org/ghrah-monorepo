@@ -5,10 +5,10 @@ from collections.abc import AsyncIterator
 
 from aiohttp import BodyPartReader, MultipartReader, web
 
+from .adapters.targets import Invoke
 from .entity.gateway import CallOutcome, ForwardError, UploadRoute
-from .forward import invoke
-from .registration import Route
-from .registry import Publication, Registry
+from .entity.publication import Publication, Route
+from .registry import Registry
 from .service.upload import transfer
 
 CHUNK_BYTES = 32 << 10
@@ -40,11 +40,11 @@ async def _read_file(
 
 
 async def upload(
-    request: web.Request, registry: Registry, publication: Publication, route: Route
+    request: web.Request, registry: Registry, publication: Publication, route: Route, bound: Invoke
 ) -> CallOutcome:
     """转交文件名、块与提交动作，上传失败时取消会话。"""
-    config, handle = route.upload, publication.handle
-    assert config is not None and handle is not None
+    config = route.upload
+    assert config is not None
     parts, part, arguments = await _read_file(request, config)
 
     def live() -> bool:
@@ -52,7 +52,7 @@ async def upload(
         return current is not None and current[0] is publication and current[1] is route
 
     async def call(action: str, args: dict[str, str], timeout_ms: int) -> CallOutcome:
-        return await invoke(registry.caller, handle, action, args, timeout_ms=timeout_ms)
+        return await bound(action, args, timeout_ms=timeout_ms)
 
     async def blocks() -> AsyncIterator[bytes]:
         try:

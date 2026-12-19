@@ -5,7 +5,7 @@ import json
 import tomllib
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from aiohttp import FormData
@@ -13,8 +13,8 @@ from aiohttp.test_utils import TestClient, TestServer
 from ghrah_kernel.kernel_client import CallResult
 from ghrah_kernel.provider import ProviderFault
 from ghrah_observer_backend.registration import parse_route
-from ghrah_observer_backend.registry import Publication, Registry
 from ghrah_observer_backend.server import application
+from registry_fixture import published
 
 ROOT = Path(__file__).parents[2]
 ROUTES = [
@@ -43,13 +43,11 @@ def test_uploads_have_only_stage_budgets():
 
 @pytest.fixture(params=ROUTES, ids=lambda desc: desc["action"])
 async def upload(request, tmp_path):
-    route = parse_route(request.param)
-    config = replace(route.upload, max_bytes=32769)
-    route = replace(route, upload=config)
     caller = AsyncMock()
-    registry = Registry(caller, {})
-    pub = Publication("test", "d", "original", "x", tmp_path, "node.js", (route,))
-    registry.publications["test"] = pub
+    desc = request.param | {"upload": request.param["upload"] | {"max_bytes": 32769}}
+    registry = await published(caller, tmp_path, desc)
+    pub, route = registry.route("POST", desc["path"])
+    config = route.upload
     caller.invoke.side_effect = lambda handle, action, args, **kw: action
 
     async def observe(action, **kwargs):
@@ -60,7 +58,7 @@ async def upload(request, tmp_path):
     path = route.path + ("?upload_token=" + TOKEN if config.requires_upload_token else "")
     async with TestClient(TestServer(application(registry, tmp_path))) as client:
         yield client, path, pub, route, caller, registry
-    assert pub.inflight == 0
+    assert registry.targets.inflight(pub.publication_id) == 0
     assert all(item.args[0] == "original" for item in caller.invoke.await_args_list)
     assert caller.close.await_count == caller.invoke.await_count
 
@@ -106,7 +104,7 @@ async def test_failed_stage_keeps_evidence_and_compensates_only_original(upload,
         if failure == "bad_id":
             return CallResult(action, "COMPLETED", "DISPATCHED", EFFECT, {"upload_id": ""}, None)
         if failure == "replaced" and action == config.append:
-            registry.publications["test"] = replace(pub, handle="replacement")
+            registry.route = Mock(return_value=(replace(pub, publication_id="replacement"), route))
         if (failure == "lost" and action == config.finish) or (
             failure == "append" and action == config.append
         ):

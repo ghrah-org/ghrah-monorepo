@@ -11,8 +11,8 @@ from aiohttp.test_utils import TestClient, TestServer
 from ghrah_kernel.integration.identity import Subject
 from ghrah_observer_backend.desktop.protocol import dispatch, encode
 from ghrah_observer_backend.desktop.state import Action, Command, Desktop
-from ghrah_observer_backend.registry import Registry
 from ghrah_observer_backend.server import application
+from registry_fixture import Registry
 
 CONTRACT = Path(__file__).parents[2] / "contracts/observer/desktop-v1.json"
 
@@ -21,7 +21,7 @@ async def _publish(registry, key, tmp_path):
     domain = key + "-domain"
     module = key + ".js"
     (tmp_path / module).touch()
-    registry.admit(key, domain)
+    await registry.admit(key, domain)
     context = SimpleNamespace(
         principal=Subject("ghrah", key, "service").ref, caller_domain_id=domain
     )

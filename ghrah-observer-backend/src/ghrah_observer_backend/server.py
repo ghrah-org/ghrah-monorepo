@@ -16,6 +16,7 @@ from .catalog import Program
 from .desktop.adapter import Adapters
 from .desktop.display import Displays
 from .desktop.socket import serve_desktop
+from .entity.context import RegistryError
 from .gateway import dispatch
 from .registration import DEFAULT_REQUEST_BODY_BYTES
 from .registry import Registry
@@ -71,9 +72,13 @@ def application(
 
     async def module(request: web.Request) -> web.FileResponse:
         item = registry.visible(request.match_info["component"])
-        if item is None or request.match_info["asset"] not in (item.module_asset, item.module.name):
+        if item is None or request.match_info["asset"] not in (item.module_asset, item.module):
             raise web.HTTPNotFound()
-        return web.FileResponse(item.module, headers=revalidate)
+        try:
+            path = registry.artifacts.path(item.component, item.module)
+        except RegistryError as exc:
+            raise web.HTTPNotFound() from exc
+        return web.FileResponse(path, headers=revalidate)
 
     displays = Displays()
     bindings = dict(adapters or {})

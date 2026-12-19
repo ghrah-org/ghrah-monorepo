@@ -15,8 +15,8 @@ from ghrah_kernel.kernel_client import CallResult
 from ghrah_kernel.provider import ProviderFault
 from ghrah_kernel.rpc_requests import request_capacity
 from ghrah_observer_backend.registration import MAX_REQUEST_BODY_BYTES, parse_route
-from ghrah_observer_backend.registry import Registry
 from ghrah_observer_backend.server import application
+from registry_fixture import Registry
 
 
 class Caller:
@@ -33,11 +33,11 @@ class Caller:
 
 
 @pytest.fixture
-def setup(tmp_path):
+async def setup(tmp_path):
     (tmp_path / "counter.js").touch()
     caller = Caller()
     registry = Registry(caller, {"first": tmp_path, "second": tmp_path})
-    registry.admit("first", "domain:1")
+    await registry.admit("first", "domain:1")
     context = ProviderContext(
         Subject("ghrah", "first", "service").ref,
         "session:1",
@@ -64,12 +64,12 @@ async def test_conflict_leaves_previous_routes_and_directory_unchanged(setup):
     rival = replace(
         context, caller_domain_id=caller.domain, principal=Subject("ghrah", "second", "service").ref
     )
-    registry.admit("second", caller.domain)
+    await registry.admit("second", caller.domain)
     with pytest.raises(ProviderFault, match="已登记"):
         await registry.publish(rival, {**payload, "component": "second", "node": "other"})
     assert registry.snapshot() == before
     assert registry.route("GET", "/api/counter")[0].domain_id == context.caller_domain_id
-    assert caller.closed == ["handle:domain:2"]
+    assert caller.closed == []
 
 
 async def test_registration_and_withdraw_check_instance_ownership(setup):
@@ -79,7 +79,7 @@ async def test_registration_and_withdraw_check_instance_ownership(setup):
         await registry.publish(context, payload)
     assert registry.snapshot()["nodes"] == []
     assert await registry.withdraw("domain:1")
-    registry.admit("first", caller.domain)
+    await registry.admit("first", caller.domain)
     await registry.publish(replace(context, caller_domain_id=caller.domain), payload)
     assert not await registry.withdraw("domain:1")
     assert registry.snapshot()["nodes"][0]["owner"] == "domain:2"
@@ -102,7 +102,7 @@ async def test_module_urls_change_with_content_at_the_same_node(setup, tmp_path)
             await response.read()
         for content in (b"export default 1;", b"export default 2;"):
             asset.write_bytes(content)
-            registry.admit("first", context.caller_domain_id)
+            await registry.admit("first", context.caller_domain_id)
             assert await registry.publish(context, payload)
             directory = await client.get("/observer/directory")
             node = (await directory.json())["nodes"][0]
@@ -136,7 +136,7 @@ async def test_delivered_value_survives_cleanup_failure(setup, tmp_path) -> None
         async with client.get("/api/counter") as response:
             assert response.status == 200
             assert await response.json() == {"count": 1}
-    assert registry.visible("first").inflight == 0
+    assert registry.targets.inflight(registry.visible("first").publication_id) == 0
     caller.invoke.assert_awaited_once()
     caller.close.assert_awaited_once_with("one")
 
@@ -165,7 +165,7 @@ async def test_withdraw_fences_registration_waiting_for_open(setup, monkeypatch)
 async def test_nested_child_is_hidden_with_parent_and_reparented_on_republish(setup):
     caller, flat, parent, payload = setup
     registry = Registry(caller, flat.assets, {"second": {"parent": "first", "slot": "composer"}})
-    registry.admit("first", "domain:1")
+    await registry.admit("first", "domain:1")
     child = replace(
         parent, caller_domain_id="domain:2", principal=Subject("ghrah", "second", "service").ref
     )
@@ -175,7 +175,7 @@ async def test_nested_child_is_hidden_with_parent_and_reparented_on_republish(se
         "node": "child.node",
         "routes": [{"method": "GET", "path": "/api/child", "action": "read"}],
     }
-    registry.admit("second", "domain:2")
+    await registry.admit("second", "domain:2")
     caller.domain = "domain:2"
     with pytest.raises(ProviderFault, match="父构件或插槽"):
         await registry.publish(child, child_payload)
@@ -195,7 +195,7 @@ async def test_nested_child_is_hidden_with_parent_and_reparented_on_republish(se
     assert "second" in registry.publications
 
     caller.domain = "domain:3"
-    registry.admit("first", caller.domain)
+    await registry.admit("first", caller.domain)
     await registry.publish(
         replace(parent, caller_domain_id=caller.domain), {**payload, "slots": ["composer"]}
     )
@@ -207,7 +207,7 @@ async def test_nested_child_is_hidden_with_parent_and_reparented_on_republish(se
     assert [node["owner"] for node in registry.snapshot()["nodes"]] == ["domain:3"]
 
 
-def test_reject_cyclic_node_placements(setup):
+async def test_reject_cyclic_node_placements(setup):
     caller, registry, _, _ = setup
     with pytest.raises(ValueError, match="父子关系成环"):
         Registry(

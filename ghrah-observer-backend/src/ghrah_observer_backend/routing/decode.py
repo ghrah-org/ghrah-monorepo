@@ -50,13 +50,13 @@ def _instance(data: dict) -> InstanceDTO:
 _INSTANCE = ("project_id", "agent_id", "instance_id")
 
 
-def ready(value: object) -> ReadyInputDTO:
+def ready(value: object, _max_body: int = 0) -> ReadyInputDTO:
     """就绪查询只允许空对象。"""
     _fields(value, set())
     return ReadyInputDTO()
 
 
-def admit(value: object) -> AdmitInputDTO:
+def admit(value: object, _max_body: int = 0) -> AdmitInputDTO:
     """管理接纳。兼容 Manager 附带完整实例标识的依赖通知。"""
     required = {"service", "domain_id"}
     if isinstance(value, dict) and value.keys() == required.union(_INSTANCE, {"config_revision"}):
@@ -72,7 +72,7 @@ def admit(value: object) -> AdmitInputDTO:
     return AdmitInputDTO(_text(data["service"]), _text(data["domain_id"]), _generation(data))
 
 
-def withdraw(value: object) -> WithdrawInputDTO:
+def withdraw(value: object, _max_body: int = 0) -> WithdrawInputDTO:
     """接收完整受管三元组或旧式依赖撤回。"""
     if isinstance(value, dict) and value.keys() == {"domain_id", *_INSTANCE}:
         return WithdrawInputDTO(_text(value["domain_id"]), instance=_instance(value))

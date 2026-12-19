@@ -9,15 +9,15 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from ghrah_kernel.integration.identity import Subject
 from ghrah_observer_backend.desktop.native import Operation, Signal, WindowEvent
-from ghrah_observer_backend.registry import Registry
 from ghrah_observer_backend.server import application
+from registry_fixture import Registry
 
 
 @asynccontextmanager
 async def _server(root, adapter):
     (root / "gui.js").touch()
     registry = Registry(None, {"gui": root})
-    registry.admit("gui", "gui-domain")
+    await registry.admit("gui", "gui-domain")
     await registry.publish(
         SimpleNamespace(
             principal=Subject("ghrah", "gui", "service").ref, caller_domain_id="gui-domain"

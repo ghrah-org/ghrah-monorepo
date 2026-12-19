@@ -52,12 +52,3 @@ def parse_route(item: dict) -> Route:
         return resolve_route(decode.route(item, MAX_REQUEST_BODY_BYTES), request_capacity())
     except RegistryError as exc:
         raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
-
-
-def check_fields(value: dict, required: set[str], optional: frozenset[str] = frozenset()) -> None:
-    """拒绝缺失的必填字段和未声明的扩展。"""
-    if not isinstance(value, dict) or not required <= value.keys() <= required | optional:
-        raise ProviderFault("INVALID_ARGUMENT", "注册字段不完整", effect="NO_EFFECT")
-
-
-valid_slot = decode.valid_slot

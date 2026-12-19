@@ -9,9 +9,8 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from ghrah_kernel.kernel_client import CallResult
 from ghrah_kernel.protocol import ErrorRecord
-from ghrah_observer_backend.registration import Route
-from ghrah_observer_backend.registry import Publication, Registry
 from ghrah_observer_backend.server import application
+from registry_fixture import published
 
 SAMPLES = json.loads(
     (Path(__file__).parents[2] / "contracts/observer/gateway-errors.json").read_text()
@@ -21,9 +20,12 @@ PATH = "/api/test"
 
 @pytest.fixture
 async def gateway(tmp_path):
-    registry = Registry(AsyncMock(), {})
-    route = Route("POST", PATH, "save", request_body_bytes=16)
-    publication = Publication("test", "d", "h", "test", tmp_path, "test.js", (route,))
+    registry = await published(
+        AsyncMock(),
+        tmp_path,
+        {"method": "POST", "path": PATH, "action": "save", "request_body_bytes": 16},
+    )
+    publication, route = registry.route("POST", PATH)
     registry.route = Mock(return_value=(publication, route))
     return registry, publication, TestClient(TestServer(application(registry, tmp_path)))
 
@@ -58,7 +60,7 @@ async def test_before_dispatch(gateway, failure, status, code):
         if status in (403, 404, 413):
             assert {"status": status, "body": payload} in SAMPLES
     registry.caller.invoke.assert_not_called()
-    assert publication.inflight == 0
+    assert registry.targets.inflight(publication.publication_id) == 0
 
 
 @pytest.mark.parametrize(
@@ -80,7 +82,7 @@ async def test_remote_failures(gateway, sample):
         assert response.status == sample["status"]
         assert await response.json() == body
     registry.caller.invoke.assert_awaited_once()
-    assert publication.inflight == 0
+    assert registry.targets.inflight(publication.publication_id) == 0
 
 
 async def test_encoding_error_retains_reported_effect(gateway):
@@ -100,4 +102,4 @@ async def test_encoding_error_retains_reported_effect(gateway):
             "effect": "PROVIDER_REPORTED_EFFECT",
         }
     registry.caller.invoke.assert_awaited_once()
-    assert publication.inflight == 0
+    assert registry.targets.inflight(publication.publication_id) == 0

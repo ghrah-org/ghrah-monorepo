@@ -6,7 +6,6 @@ import json
 from aiohttp import web
 
 from .entity.gateway import ForwardError
-from .forward import invoke
 from .http_errors import error, failure
 from .registry import Registry
 from .uploads import upload
@@ -54,24 +53,15 @@ async def dispatch(registry: Registry, request: web.Request) -> web.Response:
     current = registry.route(request.method, request.path)
     if current is None or current[0] is not publication or current[1] is not route:
         return error("ROUTE_UNAVAILABLE", 404)
-    assert publication.handle is not None
-    publication.acquire()
-    try:
-        if route.upload is not None:
-            result = await upload(request, registry, publication, route)
-        else:
-            result = await invoke(
-                registry.caller,
-                publication.handle,
-                route.action,
-                arguments,
-                timeout_ms=route.timeout_ms,
-            )
+    with registry.targets.borrow(publication.publication_id) as call:
         try:
-            return web.json_response(result.value, dumps=_encode)
-        except ValueError, TypeError, RecursionError:
-            return failure(ForwardError("PROTOCOL_ERROR", result.effect))
-    except ForwardError as exc:
-        return failure(exc)
-    finally:
-        publication.release()
+            if route.upload is not None:
+                result = await upload(request, registry, publication, route, call)
+            else:
+                result = await call(route.action, arguments, timeout_ms=route.timeout_ms)
+            try:
+                return web.json_response(result.value, dumps=_encode)
+            except ValueError, TypeError, RecursionError:
+                return failure(ForwardError("PROTOCOL_ERROR", result.effect))
+        except ForwardError as exc:
+            return failure(exc)

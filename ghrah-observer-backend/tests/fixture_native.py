@@ -18,8 +18,8 @@ from ghrah_observer_backend.desktop.native import (
     Signal,
     WindowEvent,
 )
-from ghrah_observer_backend.registry import Registry
 from ghrah_observer_backend.server import application
+from registry_fixture import Registry
 
 
 async def _main() -> None:
@@ -57,7 +57,7 @@ async def _main() -> None:
         root = Path(directory)
         (root / "gui.js").write_text('throw Error("native entry imported as Web component")')
         registry = Registry(None, {"gui": root})
-        registry.admit("gui", "gui-domain")
+        await registry.admit("gui", "gui-domain")
         await registry.publish(
             SimpleNamespace(
                 principal=Subject("ghrah", "gui", "service").ref, caller_domain_id="gui-domain"
