@@ -83,12 +83,24 @@ async def test_template_and_agent_resource_contracts(tmp_path: Path, reverse: bo
                     [2, 1] if action == "template_revisions" else [2]
                 )
                 assert result["next_cursor"] is None
-                # 当前列表仅裁剪元数据，仍附带正文和成员。
                 metadata = {
                     key: second["metadata"][key]
                     for key in ("namespace", "name", "title", "tags", "deprecated")
                 }
-                assert result["items"][0] == {**second, "metadata": metadata}
+                expected = {
+                    key: second[key]
+                    for key in (
+                        "template_id",
+                        "revision",
+                        "format",
+                        "is_latest",
+                        "reference_count",
+                        "created_at",
+                        "updated_at",
+                        "archived_at",
+                    )
+                }
+                assert result["items"][0] == {**expected, "metadata": metadata}
 
         project = await client.call(browser, "project_create", {"name": "项目", "request_id": "p"})
         pid = project["project_id"]

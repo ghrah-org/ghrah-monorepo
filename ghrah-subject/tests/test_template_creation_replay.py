@@ -367,6 +367,7 @@ def test_escaped_tags_exceed_page_budget_even_without_body(tmp_path: Path) -> No
             k: first["metadata"][k] for k in ("namespace", "name", "title", "tags", "deprecated")
         }
         assert len(json.dumps(row, ensure_ascii=False).encode()) > PAGE_BYTES
-        with pytest.raises(SubjectError) as too_large:
-            store.list()
-        assert too_large.value.code == "RECORD_TOO_LARGE"
+        expected = {"items": [row], "next_cursor": None}
+        assert store.list() == expected
+        assert store.revisions(template_id=first["template_id"]) == expected
+        assert len(json.dumps(expected, ensure_ascii=False).encode()) <= 40 * 1024

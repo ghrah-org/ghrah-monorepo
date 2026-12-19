@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { ObserverHost } from "@ghrah/observer-web/host";
+import { errorMessage, templatesApi } from "../../src/template-client.ts";
+import { archiveTemplate, updateTemplate } from "../../src/template-receipts.ts";
+
+const signal = new AbortController().signal;
+const ref = { template_id: "a".repeat(32), revision: 1 };
+const summary = {
+  ...ref, is_latest: true, created_at: "2026-12-19", archived_at: null,
+  metadata: { namespace: "test", name: "writer", title: "写作", tags: ["a", "b"], deprecated: false },
+};
+const full = {
+  ...summary, metadata: { ...summary.metadata, description: "", icon: "" },
+  prompt: { system_prompt: "原文" }, model: { endpoint_name: "llm", model_overrides: { a: 1, b: 2 } },
+  context_policy: { max_iterations: -1, communication_timeout: 300, overrides: null, window: null },
+  available_members: [],
+};
+const patch = {
+  title: "写作", description: "", icon: "", deprecated: false, tags: ["b", "a", "b"],
+  endpoint_name: "llm", model_overrides: { b: 2, a: 1 }, max_iterations: -1, communication_timeout: 300,
+  overrides: null, window: null, available_members: [], system_prompt: "原文",
+};
+
+function scenario(...responses: unknown[]) {
+  const calls: { action: string; body: unknown }[] = [];
+  const api = templatesApi({
+    async request(path, method, { body } = {}) {
+      assert.equal(method, "POST");
+      calls.push({ action: path.split("/").at(-1)!, body });
+      const result = responses.shift();
+      if (result instanceof Error) throw result;
+      return result;
+    },
+  } as ObserverHost);
+  return { api, calls };
+}
+
+test("新旧列表解码同一摘要，按修订读取时拒绝缺失的详情或错误身份", async () => {
+  const page = (row: unknown) => ({ items: [row], next_cursor: null });
+  const { api } = scenario(page(summary), page(full), summary, { ...full, revision: 2 },
+    { ...full, template_id: "other" }, { ...full, model: { endpoint_name: "llm" } }, full);
+  const list = await api.list("", false, false, null, signal);
+  assert.deepEqual(await api.revisions(ref.template_id, signal), list.items);
+  assert.equal("system_prompt" in list.items[0]!, false);
+  for (let i = 0; i < 4; i++) await assert.rejects(api.get(ref, signal), TypeError);
+  assert.equal((await api.get(ref, signal)).system_prompt, "原文");
+});
+
+test("历史按复合游标前进，拒绝重复游标、空页续传和其他模板", async () => {
+  const page = { items: [summary], next_cursor: ref };
+  const { api, calls } = scenario(page, page, { items: [], next_cursor: ref }, page);
+  await assert.rejects(api.revisions(ref.template_id, signal), /游标/);
+  assert.deepEqual(calls[1]?.body, { template_id: ref.template_id, cursor: ref });
+  await assert.rejects(api.list("", false, false, null, signal), /游标/);
+  await assert.rejects(api.revisions("other", signal), /归属/);
+});
+
+test("归档后连接断开或 413 已生效，只读回原模板，不重复写入", async () => {
+  for (const error of [new TypeError("断开"), Object.assign(new Error("413"), {
+    code: "MESSAGE_TOO_LARGE", effect: "PROVIDER_REPORTED_EFFECT",
+  })]) {
+    const { api, calls } = scenario(error, { ...full, archived_at: "2026-12-20" });
+    assert.equal((await archiveTemplate(api, ref, signal)).archived_at, "2026-12-20");
+    assert.deepEqual(calls, [
+      { action: "archive", body: { template_id: ref.template_id, expected_revision: 1 } },
+      { action: "get", body: { template_id: ref.template_id } },
+    ]);
+  }
+});
+
+test("拒绝、取消与核对失败均不自动重写或误报已归档", async () => {
+  for (const effect of ["PROVIDER_REPORTED_NO_EFFECT", "NOT_DISPATCHED"]) {
+    const error = Object.assign(new Error("拒绝"), { effect });
+    const { api, calls } = scenario(error);
+    await assert.rejects(archiveTemplate(api, ref, signal), /拒绝/);
+    assert.equal(calls.length, 1);
+  }
+  const { api, calls } = scenario(new Error("断开"), full, new Error("页面已关闭"));
+  await assert.rejects(archiveTemplate(api, ref, signal), /尚未确认/);
+  await assert.rejects(archiveTemplate(api, ref, AbortSignal.abort()), /页面已关闭/);
+  assert.deepEqual(calls.map((call) => call.action), ["archive", "get", "archive"]);
+});
+
+test("服务端报告已生效时，详情也超限仍保留提交证据", async () => {
+  const error = Object.assign(new Error("413"), { code: "MESSAGE_TOO_LARGE", effect: "PROVIDER_REPORTED_EFFECT" });
+  const { api } = scenario(error, new Error("无法读取详情"));
+  await assert.rejects(archiveTemplate(api, ref, signal), (failure) => {
+    assert.match(errorMessage(failure, "未知"), /已写入/);
+    return true;
+  });
+});
+
+test("更新丢回包只认可紧邻修订与完整补丁一致的结果", async () => {
+  const { api, calls } = scenario(new TypeError("断开"), { ...full, revision: 2 });
+  assert.equal((await updateTemplate(api, ref, patch, signal)).revision, 2);
+  assert.deepEqual(calls.map((call) => call.action), ["update", "get"]);
+});
+
+test("并发更新和更新后再修订均保留草稿，不向新修订重新提交", async () => {
+  for (const current of [{ ...full, revision: 2, prompt: { system_prompt: "别人" } }, { ...full, revision: 3 }]) {
+    const error = Object.assign(new Error("冲突"), {
+      code: "REVISION_CONFLICT", effect: "PROVIDER_REPORTED_NO_EFFECT",
+    });
+    const { api, calls } = scenario(error, current);
+    await assert.rejects(updateTemplate(api, ref, patch, signal), { code: "REVISION_CONFLICT" });
+    assert.deepEqual(calls.map((call) => call.action), ["update", "get"]);
+    assert.equal(patch.system_prompt, "原文");
+  }
+});

@@ -224,6 +224,7 @@ def test_template_member_options_contract_routes_and_grants_stay_aligned():
         "template_create": ["request", "result"],
         "template_update": ["request", "result"],
         "template_get": ["result"],
+        "template_archive": ["result"],
         "template_members": ["result"],
         "template_member_options": ["result"],
     }

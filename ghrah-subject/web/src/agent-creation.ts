@@ -4,7 +4,7 @@ import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef, watch } fr
 import type { Arguments } from "./api.ts";
 import { fieldValue, notice, submit } from "./controls.ts";
 import type { Template, TemplateCursor, TemplateMember, TemplateSummary } from "./template-client.ts";
-import { identity, memberKey, packageName, templatesApi } from "./template-client.ts";
+import { allPages, identity, memberKey, packageName, templatesApi } from "./template-client.ts";
 
 function kindLabel(member: TemplateMember) {
   if (member.type === "skill") return "技能";
@@ -36,14 +36,9 @@ export const AgentCreation = defineComponent({
 
     onMounted(async () => {
       try {
-        const records = [];
-        let cursor: TemplateCursor | null = null;
-        do {
-          const page = await api.list("", false, false, cursor, lifetime.signal);
-          records.push(...page.items);
-          cursor = page.next;
-        } while (cursor !== null);
-        templates.value = records;
+        const records = await allPages<TemplateSummary, TemplateCursor>((cursor) =>
+          api.list("", false, false, cursor, lifetime.signal));
+        if (!lifetime.signal.aborted) templates.value = records;
       } catch {
         if (!lifetime.signal.aborted) error.value = "无法读取 Agent 模板。";
       } finally {
@@ -97,11 +92,16 @@ export const AgentCreation = defineComponent({
       chosen.value = new Set();
       if (!revision) return;
       selection?.abort();
+      error.value = "";
       const request = new AbortController();
       selection = request;
       try {
         const record = await api.get({ template_id: selected.value, revision: Number(revision) }, request.signal);
-        if (!request.signal.aborted) {
+        if (!request.signal.aborted && record.template_id === selected.value && String(record.revision) === version.value) {
+          if (record.archived_at) {
+            error.value = "模板已归档，请重新选择。";
+            return;
+          }
           const members = record.available_members;
           name.value = record.title || record.name;
           description.value = record.description;

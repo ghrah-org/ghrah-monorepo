@@ -1,12 +1,16 @@
 import json
+import sqlite3
 from contextlib import closing
+from pathlib import Path
 from sqlite3 import connect
 
 import pytest
 from agentconf import AgentsConfig
+from ghrah_subject import template_store
 from ghrah_subject.storage import APPLICATION_ID, SCHEMA_VERSION, SubjectError, open_database
 from ghrah_subject.template_protocol import TemplateProtocol
 from ghrah_subject.template_store import Templates
+from ghrah_subject.validation import PAGE_BYTES, PAGE_SIZE
 
 MEMBER = {
     "namespace": "example",
@@ -291,6 +295,131 @@ def test_template_records_explicit_kernel_versions_and_rejects_mixed_versions(tm
                 ),
             )
         assert conflict.value.code == "TEMPLATE_VERSION_CONFLICT"
+
+
+def test_summary_projection_never_reads_template_body(tmp_path: Path) -> None:
+    """限制 SQLite 读取列，确保历史存在性、游标和查询均不依赖正文。"""
+    path = tmp_path / "project.sqlite3"
+    with open_database(path) as db:
+        store = Templates(db)
+        first = store.create(
+            "observer",
+            request_id="one",
+            config=_config(
+                metadata={
+                    "namespace": "demo",
+                    "name": "sample",
+                    "title": "中文\x00标题",
+                    "tags": ["示例"],
+                }
+            ),
+        ).value
+        other = store.create("observer", request_id="two", config=_config()).value
+        db.execute("ALTER TABLE agent_templates ADD COLUMN private TEXT DEFAULT '不应泄漏'")
+        db.execute("PRAGMA query_only=ON")
+        allowed = {
+            "template_id",
+            "revision",
+            "is_latest",
+            "format",
+            "metadata",
+            "created_at",
+            "updated_at",
+            "archived_at",
+            "reference_count",
+        }
+
+        def authorize(action, table, column, database, trigger):
+            if (
+                action == sqlite3.SQLITE_READ
+                and table == "agent_templates"
+                and column not in allowed
+            ):
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        db.set_authorizer(authorize)
+        ref = {"template_id": first["template_id"]}
+        history = store.revisions(**ref)
+        assert history == store.list(query="示例")
+        (row,) = history["items"]
+        assert row.keys() == allowed
+        assert row["metadata"]["title"] == "中文\x00标题"
+        assert (
+            store.list(cursor={**ref, "revision": 1})["items"][0]["template_id"]
+            == other["template_id"]
+        )
+        for bad in [0, True, 2, 2**53]:
+            with pytest.raises(SubjectError) as failure:
+                store.list(cursor={**ref, "revision": bad})
+            assert failure.value.code == "INVALID_ARGUMENT"
+        with pytest.raises(SubjectError, match="游标"):
+            store.revisions(**ref, cursor={"template_id": other["template_id"], "revision": 1})
+        with pytest.raises(SubjectError) as missing:
+            store.revisions(template_id="0" * 32)
+        assert missing.value.code == "NOT_FOUND"
+
+
+def test_summary_pages_include_cursor_and_escaped_singletons(tmp_path: Path) -> None:
+    """满页、超预算中间项、尾项与相邻普通项均恰好一次，标签不截断。"""
+    tags = [chr(i) + chr(1) * 127 for i in range(1, 9)]
+    tags += [chr(i) + chr(1) * 127 for i in range(14, 28)]
+    tags += [str(i).zfill(2) + chr(1) * 126 for i in range(26)]
+    with open_database(tmp_path / "project.sqlite3") as db:
+        store = Templates(db)
+        expected = []
+        for i in range(25):
+            large = i in (21, 24)
+            metadata = {
+                "namespace": "a" * 100,
+                "name": "b" * 98 + str(i).zfill(2),
+                "title": chr(1) * 160 if large else "中文",
+                "tags": tags if large else [],
+            }
+            value = store.create("observer", request_id=str(i), config={"metadata": metadata}).value
+            expected.append(value["template_id"])
+        actual = []
+        lengths = []
+        cursor = None
+        for _ in expected:
+            page = store.list(cursor=cursor)
+            items = page["items"]
+            lengths.append(len(items))
+            actual.extend(item["template_id"] for item in items)
+            size = len(json.dumps(page, ensure_ascii=False).encode())
+            if size > PAGE_BYTES:
+                assert len(items) == 1 and size <= 40 * 1024
+                assert items[0]["metadata"]["tags"] == sorted(tags)
+            cursor = page["next_cursor"]
+            if cursor is None:
+                break
+            assert cursor == {"template_id": actual[-1], "revision": 1}
+        assert cursor is None and actual == expected
+        assert lengths == [PAGE_SIZE, 1, 1, 2, 1]
+
+
+def test_page_budget_includes_utf8_envelope_and_last_cursor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """正好容纳两条时保留两条，缩小一个字节就从第一条后续读。"""
+    with open_database(tmp_path / "project.sqlite3") as db:
+        store = Templates(db)
+        first = store.create("observer", request_id="one", config=_config()).value
+        ref = {"template_id": first["template_id"]}
+        for revision in (1, 2):
+            store.update(**ref, expected_revision=revision, config={"title": "中文" * 60})
+        rows = store.revisions(**ref)["items"]
+        two = {"items": rows[:2], "next_cursor": {**ref, "revision": 2}}
+        exact = len(json.dumps(two, ensure_ascii=False).encode())
+        monkeypatch.setattr(template_store, "PAGE_BYTES", exact)
+        assert store.revisions(**ref) == two
+        monkeypatch.setattr(template_store, "PAGE_BYTES", exact - 1)
+        first_page = store.revisions(**ref)
+        assert first_page == {"items": rows[:1], "next_cursor": {**ref, "revision": 3}}
+        assert store.revisions(**ref, cursor=first_page["next_cursor"]) == {
+            "items": rows[1:],
+            "next_cursor": None,
+        }
 
 
 def test_templates_paginates_multiple_revisions_of_same_identity(tmp_path):

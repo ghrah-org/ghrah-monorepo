@@ -2,6 +2,7 @@ import type { ObserverHost, ObserverJson, ObserverSettingsPageScope } from "@ghr
 import type { PropType } from "vue";
 import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useId, watch } from "vue";
 import TemplateAbilities from "./template-abilities.ts";
+import { updateTemplate } from "./template-receipts.ts";
 import type { Template, TemplateContent, TemplateMember, TemplatePackageOptions } from "./template-client.ts";
 import { distinctMembers, errorMessage, templatesApi } from "./template-client.ts";
 
@@ -169,7 +170,7 @@ export default defineComponent({
       try {
         let result;
         if (props.template) {
-          result = await api.update(props.template, config, life.signal);
+          result = await updateTemplate(api, props.template, config, life.signal);
         } else {
           const body = { ...config, namespace: form.namespace.trim(), name: form.name.trim() };
           const payload = JSON.stringify(body);
@@ -181,7 +182,8 @@ export default defineComponent({
           emit("saved", result);
         }
       } catch (error) {
-        if (!life.signal.aborted) failure.value = errorMessage(error, "保存模板失败，请重试。");
+        if (!life.signal.aborted) failure.value = errorMessage(error,
+          "保存结果尚未确认，草稿已保留。请核对模板列表。");
       } finally {
         if (!life.signal.aborted) pending.value = false;
       }

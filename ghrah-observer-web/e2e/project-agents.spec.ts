@@ -61,9 +61,34 @@ test("按指定模板修订创建 Project Agent，受管启停保持 Workspace �
     await page.getByRole("button", { name: "迁移项目", exact: true }).click();
     await page.getByRole("button", { name: "Agent 管理", exact: true }).click();
     await page.getByRole("button", { name: "新建 Agent" }).click();
+    // 暂留默认的 v2 详情，等用户选定 v1 并输入名称后再交付。
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const delivered = Promise.withResolvers<void>();
+    await page.route("**/api/subject/agent-templates/get", async (route) => {
+      if (route.request().postDataJSON().revision !== 2) return route.continue();
+      const response = await route.fetch();
+      held.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+      delivered.resolve();
+    }, { times: 1 });
+    const history = page.waitForResponse("**/api/subject/agent-templates/revisions");
     await page.getByLabel("Agent 模板").selectOption(template.template_id);
+    const revisions = (await (await history).json()).items;
+    expect(revisions.map((row: { revision: number }) => row.revision)).toEqual([2, 1]);
+    for (const row of revisions) expect(row).not.toHaveProperty("available_members");
+    await held.promise;
+    const selected = page.waitForResponse((response) => response.url().endsWith("/agent-templates/get")
+      && response.request().postDataJSON().revision === 1);
     await page.getByLabel("模板修订").selectOption("1");
+    expect(await (await selected).json()).toMatchObject({
+      template_id: template.template_id, revision: 1, prompt: { system_prompt: "历史提示词" },
+    });
     await page.getByLabel("Agent 名称").fill("历史实例");
+    release.resolve();
+    await delivered.promise;
+    await expect(page.getByLabel("模板修订")).toHaveValue("1");
     await expect(page.getByRole("checkbox", { name: /conversation/ })).toBeChecked();
     await expect(page.getByRole("checkbox", { name: /end_task/ })).toBeChecked();
     await page.getByRole("checkbox", { name: /end_task/ }).uncheck();

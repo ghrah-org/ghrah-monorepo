@@ -174,6 +174,8 @@ test("模型设置、Project Agent 启动与受管对话共用 Agentconf 端点"
     await expect(templateEditor).toBeHidden();
     expect(await post("subject/agent-templates/endpoints")).toMatchObject({ items: [endpointName] });
     const { items: [template] } = await post("subject/agent-templates/list");
+    expect(template).not.toHaveProperty("prompt");
+    expect(template).not.toHaveProperty("model");
     expect((await post("subject/agent-templates/get", { template_id: template.template_id })).model.endpoint_name).toBe(endpointName);
     const { project_id } = await project("project-create", { request_id: "project", name: "模型接线项目" });
     await project("workspace-attach", {
@@ -184,6 +186,43 @@ test("模型设置、Project Agent 启动与受管对话共用 Agentconf 端点"
       template_revision: 1, abilities: [],
     });
     const scope = { project_id, agent_id };
+    const templates = settings.getByRole("region", { name: "Agent 模板管理" });
+    await templates.getByRole("button", { name: "编辑", exact: true }).click();
+    const editing = settings.getByRole("dialog", { name: "编辑 Agent 模板" });
+    await editing.getByLabel("显示标题").fill("本地草稿");
+    await post("subject/agent-templates/update", {
+      template_id: template.template_id, expected_revision: 1, config: { title: "其他人的更新" },
+    });
+    await editing.getByRole("button", { name: "保存模板" }).click();
+    await expect(editing.getByText(/草稿已保留/)).toBeVisible();
+    await expect(editing.getByLabel("显示标题")).toHaveValue("本地草稿");
+    expect(await post("subject/agent-templates/get", { template_id: template.template_id })).toMatchObject({
+      revision: 2, metadata: { title: "其他人的更新" },
+    });
+    await editing.getByRole("button", { name: "关闭", exact: true }).click();
+    await templates.getByRole("alertdialog", { name: "放弃模板编辑" })
+      .getByRole("button", { name: "放弃更改" }).click();
+    await templates.getByRole("button", { name: "刷新", exact: true }).click();
+    await expect(templates.getByText("其他人的更新").first()).toBeVisible();
+    // 先让真实归档提交，再丢弃 HTTP 回包，界面只能通过一次点查确认。
+    let archives = 0;
+    await page.route("**/api/subject/agent-templates/archive", async (route) => {
+      archives++;
+      const receipt = await route.fetch();
+      expect(receipt.ok()).toBeTruthy();
+      expect((await receipt.json()).archived_at).toBeTruthy();
+      await route.abort("failed");
+    });
+    await settings.getByRole("button", { name: "归档", exact: true }).click();
+    const confirmed = page.waitForResponse((response) =>
+      response.url().endsWith("/agent-templates/get") && response.request().postDataJSON().revision === undefined);
+    await settings.getByRole("button", { name: "确认归档" }).click();
+    expect(await (await confirmed).json()).toMatchObject({
+      template_id: template.template_id, revision: 2, archived_at: expect.any(String),
+    });
+    await expect(settings.getByText("已归档 test.default", { exact: true })).toBeVisible();
+    expect(archives).toBe(1);
+    expect((await post("subject/agent-templates/list")).items).toHaveLength(0);
     const started = await project("project-agent-start", scope);
     expect(started).toMatchObject({ phase: "ready" });
     expect(started.pid).toBeGreaterThan(0);
