@@ -286,22 +286,10 @@ class EndpointModel:
         if self.token_limits is not None:
             self.token_limits.cap_response(self.format, body)
         messages = body.get("messages", body.get("input", []))
-        tools = body.get("tools", body.get("functions", []))
         LOGGER.info(
             "模型调用实际请求 \n%s",
             json.dumps(messages, ensure_ascii=False, indent=4),
         )
-        LOGGER.info("============================================================")
-        LOGGER.info(
-            "实际工具注入 \n%s",
-            json.dumps(tools, ensure_ascii=False, indent=4),
-        )
-        LOGGER.info("============================================================")
-        LOGGER.info(
-            "📋 检查每轮的上下文注入 \n%s",
-            messages[-1]["content"],
-        )
-
 
         try:
             async with self.session.post(

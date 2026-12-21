@@ -109,5 +109,5 @@ async def test_failed_model_step_records_correlatable_diagnostics_without_output
     assert "call_id=step-example" in caplog.text and diagnostic in caplog.text
     assert "模型调用实际请求" in caplog.text
     assert '"content": "列目录"' in caplog.text
-    assert '"name": "list_directory"' in caplog.text
+    assert "实际工具注入" not in caplog.text
     assert "模型原文留在传输边界" not in caplog.text and arguments not in caplog.text
