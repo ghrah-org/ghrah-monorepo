@@ -288,16 +288,13 @@ class EndpointModel:
         messages = body.get("messages", body.get("input", []))
         tools = body.get("tools", body.get("functions", []))
         LOGGER.info(
-            "模型调用实际请求 %s",
-            json.dumps(
-                {
-                    "model": self.model,
-                    "messages": messages,
-                    "tools": tools,
-                },
-                ensure_ascii=False,
-                default=str,
-            ),
+            "模型调用实际请求 \n%s",
+            json.dumps(messages, ensure_ascii=False, indent=4),
+        )
+        LOGGER.info("============================================================")
+        LOGGER.info(
+            "实际工具注入 \n%s",
+            json.dumps(tools, ensure_ascii=False, indent=4),
         )
         try:
             async with self.session.post(

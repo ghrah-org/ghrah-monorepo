@@ -9,6 +9,7 @@
 """
 
 import asyncio
+import json
 import logging
 import sqlite3
 import traceback
@@ -205,13 +206,6 @@ class TurnExecutor:
         execution = TurnExecution(
             claim, self._state(claim), self._chains.head(claim.turn), human_input
         )
-        turn_log.turn_started(
-            turn_id,
-            claim.run.agent_id,
-            claim.turn.delivery.branch_id,
-            claim.turn.delivery.delivery_id,
-            resumed=claim.checkpoint is not None,
-        )
         try:
             # 生成阶段只修改 execution；正常返回意味着 state.reply 已有最终文本。
             await self._generate(execution, model, signal)
@@ -296,7 +290,10 @@ class TurnExecutor:
         history = (start, len(inputs))
         # 本轮用户提示固定追加在最后，不属于可压缩的旧历史。
         inputs.append(claim.turn.message.prompt())
-        turn_log.context(claim.turn.turn_id, inputs)
+        logger.info(
+            "🧠 inputs-装配侧: \n %s",
+            json.dumps(inputs, ensure_ascii=False, indent=4, default=str),
+        )
         return ExecutionCheckpoint(
             inputs, endpoint_revision=claim.endpoint_revision, uncompressed_history=history
         )

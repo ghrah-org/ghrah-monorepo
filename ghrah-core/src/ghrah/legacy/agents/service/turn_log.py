@@ -10,9 +10,9 @@ from typing import Any
 from ghrah.logging_format import LogTopic
 
 _TURN = LogTopic("🔄", "轮次", "36;1")
-_INPUT = LogTopic("🧠", "模型输入", "35;1")
+_INPUT = LogTopic("🧠", "inputs", "35;1")
 _STATE = LogTopic("📋", "执行状态", "33;1")
-_TOOLS = LogTopic("🧰", "工具清单", "94;1")
+_TOOLS = LogTopic("🧰", "工具清单-装配侧清单 \n", "94;1")
 _REQUEST = LogTopic("📡", "模型请求", "96;1")
 _REPLY = LogTopic("💬", "模型回复", "92;1")
 _TOOL_CALL = LogTopic("🛠", "工具调用", "93;1")

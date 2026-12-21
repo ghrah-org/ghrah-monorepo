@@ -42,7 +42,7 @@ def test_context_defaults_to_composition_and_latest_preview() -> None:
     TurnLog(logger).context(_TURN_ID, inputs)
 
     rendered = stream.getvalue()
-    assert "🧠 模型输入 │ turn=4f2a1b9c…  messages=4" in rendered
+    assert "🧠 inputs │ turn=4f2a1b9c…  messages=4" in rendered
     assert "│ 组成  system=1  user=1  tool_call=1  tool_result=1" in rendered
     assert "│ 最新  [tool_result] 返回结果 ok" in rendered
     assert "你是助手" not in rendered
@@ -90,7 +90,8 @@ def test_state_and_tools_render_readable_sections() -> None:
     assert "│ 回复  未生成" in rendered
     assert "│ 端点代次  12" in rendered
     assert "│ 可见历史区间  1..2" in rendered
-    assert "🧰 工具清单 │ turn=4f2a1b9c…  count=1" in rendered
+    assert "🧰 工具清单-装配侧清单" in rendered
+    assert "│ turn=4f2a1b9c…  count=1" in rendered
     assert "│ 1. read_file  [ghrah.read-file@1.0.0/read]  ·  读取工作区文件" in rendered
     assert "│ 本轮没有可声明的工具" in rendered
 
