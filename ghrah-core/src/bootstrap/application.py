@@ -1,6 +1,7 @@
 """装配并运行 Core 管理宿主；只有这里知道完整对象图和进程入口。"""
 
 import asyncio
+import logging
 import os
 from pathlib import Path
 
@@ -63,6 +64,21 @@ from bootstrap.validation import (
     load_manifest,
     validate_contract,
 )
+
+
+def _configure_core_logging(data_dir: Path) -> None:
+    """将 Core 受管宿主日志追加到持久文件，避免 Windows 服务输出被丢弃。
+
+    ``GHRAH_CORE_LOG`` 可覆盖日志文件路径；未设置时写入实例数据目录的
+    ``core.log``，与 ``core.sqlite3`` 同目录。沿用受管模型工作进程的约定，
+    配置根记录器并输出时间、级别、模块与消息。
+    """
+    target = Path(os.environ.get("GHRAH_CORE_LOG") or data_dir / "core.log")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    handler = logging.FileHandler(target, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
+
 
 _SUBJECT_ACTIONS = (set(AGENT_ACTIONS) - {"project_agent_model"}) | set(ROOM_ACTIONS) | {COMMIT}
 SCHEMES = [
@@ -233,6 +249,7 @@ async def run() -> None:
         config = worker.configuration
         publish_action = "publish_ui" if "observer_publication" in config else "publish"
         database = Path(config["data_dir"]).resolve() / "core.sqlite3"
+        _configure_core_logging(database.parent)
         with open_core(database) as core:
             application = CoreApplication(
                 worker=worker,
