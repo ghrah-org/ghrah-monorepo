@@ -138,15 +138,18 @@ async def _model_input(
 
 
 def _configure_worker_logging() -> None:
-    """将受管工作进程的模型请求日志追加到持久文件，避免 Windows 服务输出被丢弃。"""
+    """将受管工作进程的模型请求日志追加到持久文件并同步输出到会话标准错误流。"""
     target = Path(
         os.environ.get("GHRAH_MODEL_REQUEST_LOG")
         or Path(tempfile.gettempdir()) / "ghrah-model-requests.log"
     )
     target.parent.mkdir(parents=True, exist_ok=True)
+    formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
     handler = logging.FileHandler(target, encoding="utf-8")
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
-    logging.basicConfig(level=logging.INFO, handlers=[handler])
+    handler.setFormatter(formatter)
+    stream = logging.StreamHandler()
+    stream.setFormatter(formatter)
+    logging.basicConfig(level=logging.INFO, handlers=[handler, stream])
 
 
 async def run() -> None:

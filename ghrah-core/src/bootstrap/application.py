@@ -67,7 +67,7 @@ from bootstrap.validation import (
 
 
 def _configure_core_logging(data_dir: Path) -> None:
-    """将 Core 受管宿主日志追加到持久文件，避免 Windows 服务输出被丢弃。
+    """将 Core 受管宿主日志追加到持久文件并同步输出到会话标准错误流。
 
     ``GHRAH_CORE_LOG`` 可覆盖日志文件路径；未设置时写入实例数据目录的
     ``core.log``，与 ``core.sqlite3`` 同目录。沿用受管模型工作进程的约定，
@@ -75,9 +75,12 @@ def _configure_core_logging(data_dir: Path) -> None:
     """
     target = Path(os.environ.get("GHRAH_CORE_LOG") or data_dir / "core.log")
     target.parent.mkdir(parents=True, exist_ok=True)
+    formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
     handler = logging.FileHandler(target, encoding="utf-8")
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
-    logging.basicConfig(level=logging.INFO, handlers=[handler])
+    handler.setFormatter(formatter)
+    stream = logging.StreamHandler()
+    stream.setFormatter(formatter)
+    logging.basicConfig(level=logging.INFO, handlers=[handler, stream])
 
 
 _SUBJECT_ACTIONS = (set(AGENT_ACTIONS) - {"project_agent_model"}) | set(ROOM_ACTIONS) | {COMMIT}
