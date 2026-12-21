@@ -1,18 +1,18 @@
 from contextlib import closing
 
 import pytest
-from builtin_abilities import core_tools
-from legacy.ability.package.library import AbilityLibrary
-from legacy.ability.records import ToolRef
-from legacy.agents.entity.directory import AgentRun
-from legacy.agents.entity.execution_policy import SlotLimits
-from legacy.agents.service.management import AgentManagement
-from legacy.agents.service.scheduler import RunExecution
-from legacy.core import open_core
-from legacy.errors import CoreError
-from project_runtime.contracts import SUBJECT_PRINCIPAL
-from project_runtime.project_agents import ProjectAgents
-from project_runtime.room_messages import RoomMessages
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.agents.entity.directory import AgentRun
+from ghrah.legacy.agents.entity.execution_policy import SlotLimits
+from ghrah.legacy.agents.service.management import AgentManagement
+from ghrah.legacy.agents.service.scheduler import RunExecution
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.project_runtime.contracts import SUBJECT_PRINCIPAL
+from ghrah.project_runtime.project_agents import ProjectAgents
+from ghrah.project_runtime.room_messages import RoomMessages
 
 
 def test_generic_creation_is_atomic_and_independent_of_project_sources(tmp_path):

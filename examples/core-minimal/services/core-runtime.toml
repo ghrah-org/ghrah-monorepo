@@ -7,7 +7,7 @@ service_kind = "core"
 [entry]
 type = "python-module"
 artifact = "wheel"
-module = "runtime"
+module = "ghrah.runtime"
 
 [schemes.ability]
 contract = "ghrah.abilities/v1"

@@ -2,18 +2,18 @@ from contextlib import contextmanager
 from unittest.mock import AsyncMock
 
 import pytest
-from ghrah_kernel.payloads import encode_payload
-from legacy.agents.entity.directory import AgentRun
-from legacy.chat.actor import (
+from ghrah.legacy.agents.entity.directory import AgentRun
+from ghrah.legacy.chat.actor import (
     Message,
     ModelError,
 )
-from legacy.chat.content import ContentBlock
-from project_runtime.project_model import (
+from ghrah.legacy.chat.content import ContentBlock
+from ghrah.project_runtime.project_model import (
     MAX_INPUT_BYTES,
     ProjectTextModel,
 )
-from project_runtime.room_model_assets import TOKEN_BYTES
+from ghrah.project_runtime.room_model_assets import TOKEN_BYTES
+from ghrah_kernel.payloads import encode_payload
 
 
 async def test_text_budget_matches_actual_ipc_and_rejects_before_model_contact(monkeypatch):

@@ -1,9 +1,9 @@
 """核验执行链管理服务的控制范围、分支命令投影、压缩通知与成员委派。"""
 
 import pytest
-from entity.common import ActionOutcome
-from legacy.agents.service.action_chain import init_id
-from legacy.communication.records import (
+from ghrah.entity.common import ActionOutcome
+from ghrah.legacy.agents.service.action_chain import init_id
+from ghrah.legacy.communication.records import (
     DeliveryRecord,
     DeliveryState,
     MessageKind,
@@ -11,8 +11,8 @@ from legacy.communication.records import (
     RoomAddress,
     TurnRecord,
 )
-from legacy.errors import CoreError
-from service.agents import AgentManagerService
+from ghrah.legacy.errors import CoreError
+from ghrah.service.agents import AgentManagerService
 
 AGENT_ID = "agent-1"
 BRANCH_ID = "branch-1"

@@ -7,7 +7,7 @@ service_kind = "core"
 [entry]
 type = "python-module"
 artifact = "wheel"
-module = "project_runtime.core_management"
+module = "ghrah.project_runtime.core_management"
 
 [schemes.ability]
 contract = "ghrah.abilities/v1"

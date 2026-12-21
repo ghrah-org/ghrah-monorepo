@@ -3,30 +3,30 @@ from contextlib import closing
 from dataclasses import asdict, replace
 
 import pytest
-from legacy.ability.records import (
+from ghrah.legacy.ability.records import (
     AbilityPackage,
     ToolRef,
     ToolSpec,
 )
-from legacy.ability.system_entries import EXECUTE_TOOL
-from legacy.agents.entity.directory import AgentTemplate
-from legacy.agents.entity.execution_policy import SlotLimits
-from legacy.agents.entity.model_usage import MeteredReply
-from legacy.agents.entity.turn_state import (
+from ghrah.legacy.ability.system_entries import EXECUTE_TOOL
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.execution_policy import SlotLimits
+from ghrah.legacy.agents.entity.model_usage import MeteredReply
+from ghrah.legacy.agents.entity.turn_state import (
     ExecutionCheckpoint,
     ToolCall,
     ToolResult,
 )
-from legacy.agents.service.turn_signal import TurnSignal
-from legacy.chat.actor import Message
-from legacy.communication.records import (
+from ghrah.legacy.agents.service.turn_signal import TurnSignal
+from ghrah.legacy.chat.actor import Message
+from ghrah.legacy.communication.records import (
     BranchTarget,
     TurnControlCommand,
 )
-from legacy.communication.submission import Submission
-from legacy.core import open_core
-from legacy.errors import CoreError
-from legacy.persistence.schema import SCHEMA_VERSION
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.legacy.persistence.schema import SCHEMA_VERSION
 
 CONVERSATION = ToolRef("ghrah.core", "0.1.0", "conversation")
 FIRST = ToolRef("example.tools", "1.0", "example")

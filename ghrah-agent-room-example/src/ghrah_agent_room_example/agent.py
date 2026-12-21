@@ -8,25 +8,25 @@ from contextlib import AsyncExitStack
 from dataclasses import asdict
 from pathlib import Path
 
+from ghrah.legacy.chat.actor import (
+    ActorAgent,
+    Message,
+    ModelError,
+)
+from ghrah.legacy.chat.session import (
+    Chat,
+    open_chat,
+)
+from ghrah.legacy.communication.submission import (
+    InputError,
+    Submission,
+)
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 from ghrah_subject.agent_runtime.models import open_model
 from ghrah_subject.agent_runtime.settings import AgentSettings, ConfigurationError, load_settings
-from legacy.chat.actor import (
-    ActorAgent,
-    Message,
-    ModelError,
-)
-from legacy.chat.session import (
-    Chat,
-    open_chat,
-)
-from legacy.communication.submission import (
-    InputError,
-    Submission,
-)
 
 SCHEMES = [
     {"name": "agent", "contract": "ghrah.agents/v1", "actions": ["status"]},

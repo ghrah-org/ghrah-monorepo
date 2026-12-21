@@ -117,8 +117,8 @@ async def test_real_scheme_targets_scope_actions_and_survive_service_restart(tmp
 def test_project_agent_and_message_contracts_match_components_and_distributions():
     import tomllib
 
+    from ghrah.project_runtime.core_management import SCHEMES as CORE_SCHEMES
     from ghrah_subject.__main__ import SCHEMES as SUBJECT_SCHEMES
-    from project_runtime.core_management import SCHEMES as CORE_SCHEMES
 
     def load(path):
         return tomllib.loads((ROOT / path).read_text(encoding="utf-8"))

@@ -7,10 +7,9 @@ from types import SimpleNamespace
 from typing import Any, get_args, get_origin, get_type_hints
 
 import pytest
-from entity import ActionOutcome, CallContext, InputDTO
-from ghrah_kernel.provider import ProviderResult
-from routing import Action
-from routing.facades import (
+from ghrah.entity import ActionOutcome, CallContext, InputDTO
+from ghrah.routing import Action
+from ghrah.routing.facades import (
     AbilityFacade,
     AgentFacade,
     ExecutorFacade,
@@ -20,6 +19,7 @@ from routing.facades import (
     ProjectInputFacade,
     RoomFacade,
 )
+from ghrah_kernel.provider import ProviderResult
 
 IMPORT_ACTIONS = {
     Action.CATALOG_IMPORT_STATUS,

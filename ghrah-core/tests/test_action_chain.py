@@ -2,22 +2,22 @@ import asyncio
 from contextlib import closing
 
 import pytest
-from builtin_abilities import core_tools
-from legacy.ability.package.library import AbilityLibrary
-from legacy.ability.records import (
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.records import (
     AbilityPackage,
     ToolRef,
     ToolSpec,
 )
-from legacy.agents.entity.directory import AgentTemplate
-from legacy.agents.entity.turn_state import (
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.turn_state import (
     ToolCall,
     ToolResult,
 )
-from legacy.communication.records import DeliveryState
-from legacy.communication.submission import Submission
-from legacy.core import open_core
-from legacy.errors import CoreError
+from ghrah.legacy.communication.records import DeliveryState
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 
 TOOL = ToolRef("example", "1.0.0", "echo")
 PACKAGE = AbilityPackage("example", "1.0.0", (ToolSpec("echo", "返回测试文本"),))

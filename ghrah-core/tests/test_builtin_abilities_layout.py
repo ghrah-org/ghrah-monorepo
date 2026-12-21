@@ -5,10 +5,10 @@ from importlib.util import find_spec
 from pathlib import Path
 
 import yaml
-from builtin_abilities import BUILTIN_ROOT, core_tools
-from legacy.ability.package.library import AbilityLibrary
-from legacy.ability.records import ToolRef
-from legacy.core import open_core
+from ghrah.builtin_abilities import BUILTIN_ROOT, core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.core import open_core
 
 EXPECTED_PACKAGES = {
     "ability_builder": ("ghrah.ability-builder", "0.1.1"),
@@ -72,7 +72,9 @@ def _package_directory(package: str, version: str) -> Path:
 
 
 def test_builtin_packages_co_locate_manifests_and_implementations() -> None:
-    assert BUILTIN_ROOT == Path(__file__).resolve().parents[1] / "src" / "builtin_abilities"
+    assert (
+        BUILTIN_ROOT == Path(__file__).resolve().parents[1] / "src" / "ghrah" / "builtin_abilities"
+    )
     directories = {
         path.name
         for path in BUILTIN_ROOT.iterdir()
@@ -111,5 +113,5 @@ def test_builtin_handlers_have_colocated_operation_files(tmp_path: Path) -> None
 
 
 def test_old_builtin_package_path_is_removed() -> None:
-    assert find_spec("legacy.ability.builtin") is None
+    assert find_spec("ghrah.legacy.ability.builtin") is None
     assert not (BUILTIN_ROOT.parent / "legacy" / "ability" / "builtin").exists()

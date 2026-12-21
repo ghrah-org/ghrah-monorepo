@@ -5,14 +5,14 @@ from hashlib import sha256
 from types import SimpleNamespace
 
 import pytest
-from entity.messages import (
+from ghrah.entity.messages import (
     ROOM_INPUT_ASK,
     ROOM_INPUT_WORKSPACE_SHELL,
     ROOM_INPUT_WORKSPACE_WRITE,
 )
-from legacy.agents.service.ask import ASK_KIND, ask_answers
-from legacy.agents.service.tool_approval import approval_answer
-from legacy.communication.records import (
+from ghrah.legacy.agents.service.ask import ASK_KIND, ask_answers
+from ghrah.legacy.agents.service.tool_approval import approval_answer
+from ghrah.legacy.communication.records import (
     BranchTarget,
     DeliveryRecord,
     DeliveryState,
@@ -22,9 +22,9 @@ from legacy.communication.records import (
     RoomAddress,
     TurnRecord,
 )
-from legacy.errors import CoreError
-from service.messages.room_views import encode_room_payload, turn_detail_wire
-from service.messages.rooms import DETAIL_BYTES, SENDER, RoomService
+from ghrah.legacy.errors import CoreError
+from ghrah.service.messages.room_views import encode_room_payload, turn_detail_wire
+from ghrah.service.messages.rooms import DETAIL_BYTES, SENDER, RoomService
 
 AGENT_ID = "agent-1"
 BRANCH_ID = "branch-1"

@@ -4,7 +4,7 @@ import base64
 import binascii
 from collections.abc import Awaitable, Callable
 
-from legacy.chat.actor import (
+from ghrah.legacy.chat.actor import (
     Message,
     ModelError,
 )

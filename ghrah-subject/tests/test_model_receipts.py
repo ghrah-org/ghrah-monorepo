@@ -4,11 +4,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from ghrah.legacy.agents.entity.model_usage import TokenUsage
 from ghrah_subject.agent_runtime.endpoint_options import CHAT
 from ghrah_subject.agent_runtime.model_receipts import read_usage
 from ghrah_subject.agent_runtime.models import EndpointModel
 from ghrah_subject.agent_runtime.project_model import generate_step
-from legacy.agents.entity.model_usage import TokenUsage
 
 
 @pytest.mark.parametrize(

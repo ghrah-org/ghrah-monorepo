@@ -4,7 +4,7 @@ import asyncio
 from collections import deque
 
 import pytest
-from entity import (
+from ghrah.entity import (
     ApprovalGrant,
     CallerIdentity,
     ExecutionReply,
@@ -20,12 +20,12 @@ from entity import (
     RegisterExecutorCommand,
     ToolReference,
 )
-from legacy.errors import CoreError
-from ports import (
+from ghrah.legacy.errors import CoreError
+from ghrah.ports import (
     ExecutorPortError,
     ExecutorWaitTimeoutError,
 )
-from service.executor import (
+from ghrah.service.executor import (
     EXECUTE,
     PLAN,
     ExecutorService,

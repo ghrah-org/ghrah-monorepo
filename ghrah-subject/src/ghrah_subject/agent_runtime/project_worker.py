@@ -7,22 +7,15 @@ import tempfile
 from pathlib import Path
 
 from aiohttp import ClientSession
-from ghrah_kernel.client import RemoteError
-from ghrah_kernel.context import ProviderContext
-from ghrah_kernel.integration.identity import StaticIdentityConfig
-from ghrah_kernel.kernel_client import KernelClient
-from ghrah_kernel.payloads import decode_payload, encode_payload
-from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
-from ghrah_kernel.worker import connect_worker
-from legacy.agents.entity.model_options import ModelOptions
-from legacy.chat.actor import ModelError
-from legacy.errors import CoreError
-from legacy.validation import (
+from ghrah.legacy.agents.entity.model_options import ModelOptions
+from ghrah.legacy.chat.actor import ModelError
+from ghrah.legacy.errors import CoreError
+from ghrah.legacy.validation import (
     identifier,
     text_value,
 )
-from project_runtime import room_model_assets
-from project_runtime.model_contract import (
+from ghrah.project_runtime import room_model_assets
+from ghrah.project_runtime.model_contract import (
     ACTION,
     CONTRACT,
     CORE_AGENT_PATH,
@@ -30,10 +23,17 @@ from project_runtime.model_contract import (
     MAX_INPUT_BYTES,
     SCHEME,
 )
-from project_runtime.provider_calls import (
+from ghrah.project_runtime.provider_calls import (
     call_provider,
     provider_reference,
 )
+from ghrah_kernel.client import RemoteError
+from ghrah_kernel.context import ProviderContext
+from ghrah_kernel.integration.identity import StaticIdentityConfig
+from ghrah_kernel.kernel_client import KernelClient
+from ghrah_kernel.payloads import decode_payload, encode_payload
+from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
+from ghrah_kernel.worker import connect_worker
 
 from .model_results import ModelResults
 from .models import EndpointModel, ProjectModels

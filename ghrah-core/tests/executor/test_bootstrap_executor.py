@@ -3,12 +3,12 @@
 from pathlib import Path
 
 import pytest
-from bootstrap.executor import (
+from ghrah.bootstrap.executor import (
     build_executor_service,
     parse_publishers,
 )
-from entity import LifecycleCommand
-from legacy.errors import CoreError
+from ghrah.entity import LifecycleCommand
+from ghrah.legacy.errors import CoreError
 
 
 def _config(**overrides):

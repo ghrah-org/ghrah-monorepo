@@ -20,9 +20,9 @@ from ..provider import ProviderFault, ProviderResult
 from .identity import StaticIdentityConfig
 
 if TYPE_CHECKING:
-    from legacy.agents.base import ActorAgent
-    from legacy.context.manager import ContextManager
-    from legacy.context.persistence.sqlite_backend import SqliteBackend
+    from ghrah.legacy.agents.base import ActorAgent
+    from ghrah.legacy.context.manager import ContextManager
+    from ghrah.legacy.context.persistence.sqlite_backend import SqliteBackend
 
 AGENT_SCHEMES = [
     {
@@ -91,8 +91,8 @@ class ScriptedModel:
 
     async def generate(self, messages: list[Any], tools: list[dict] | None = None) -> Any:
         """返回 Core 的真实响应对象，保留正常迭代与 Conversation hook。"""
-        from legacy.chat.content import TextBlock
-        from legacy.chat.format import LLMResponse
+        from ghrah.legacy.chat.content import TextBlock
+        from ghrah.legacy.chat.format import LLMResponse
 
         self.configure_tools(tools or [])
         if self.calls >= len(self.responses):
@@ -115,13 +115,13 @@ class AgentResources:
 
 async def create_resources(configuration: dict, run_id: str) -> AgentResources:
     """显式依赖注入；先恢复已有检查点，避免初始化覆盖持久历史。"""
-    from legacy.ability.builtin.core.operations.conversation import ConversationAbility
-    from legacy.ability.execution.executor import LocalAbilityExecutor
-    from legacy.agents.base import ActorAgent
-    from legacy.chat.factory import ChatMessageFactory
-    from legacy.context.manager import ContextManager
-    from legacy.context.persistence.sqlite_backend import SqliteBackend
-    from legacy.types.config_types import AgentConfig
+    from ghrah.legacy.ability.builtin.core.operations.conversation import ConversationAbility
+    from ghrah.legacy.ability.execution.executor import LocalAbilityExecutor
+    from ghrah.legacy.agents.base import ActorAgent
+    from ghrah.legacy.chat.factory import ChatMessageFactory
+    from ghrah.legacy.context.manager import ContextManager
+    from ghrah.legacy.context.persistence.sqlite_backend import SqliteBackend
+    from ghrah.legacy.types.config_types import AgentConfig
 
     validate_configuration(configuration)
     principal = configuration["principal"]
@@ -258,7 +258,7 @@ class AgentProvider:
                     ),
                     "NO_EFFECT",
                 )
-            from legacy.core.message import (
+            from ghrah.legacy.core.message import (
                 AgentMessage,
                 MessageType,
             )

@@ -3,21 +3,21 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from ghrah_subject.agent_runtime.endpoint_options import RESPONSES
-from ghrah_subject.agent_runtime.models import EndpointModel
-from legacy.agents.entity.turn_state import (
+from ghrah.legacy.agents.entity.turn_state import (
     ToolCall,
     ToolResult,
 )
-from legacy.agents.service.model_tool_wire import (
+from ghrah.legacy.agents.service.model_tool_wire import (
     read_responses_calls,
     responses_dialogue,
 )
-from legacy.chat.actor import (
+from ghrah.legacy.chat.actor import (
     Message,
     ModelError,
 )
-from legacy.chat.content import ContentBlock
+from ghrah.legacy.chat.content import ContentBlock
+from ghrah_subject.agent_runtime.endpoint_options import RESPONSES
+from ghrah_subject.agent_runtime.models import EndpointModel
 
 
 def test_responses_dialogue_keeps_tool_history_and_instructions():

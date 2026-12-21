@@ -12,8 +12,8 @@ from pathlib import Path
 from time import monotonic
 
 import regex
-from legacy.ability.records import JsonValue
-from legacy.errors import CoreError
+from ghrah.legacy.ability.records import JsonValue
+from ghrah.legacy.errors import CoreError
 
 from . import fs_paths
 from .fs_read_page import read_page

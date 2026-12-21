@@ -1,11 +1,11 @@
 """Room Provider 兼容门面的单元测试：参数绑定、归属核对与结果信封。"""
 
 import pytest
-from bootstrap.room_provider import RoomProvider
-from entity.common import ActionOutcome
-from entity.messages import ROOM_APPEND, ROOM_READ
-from legacy.errors import CoreError
-from project_runtime.contracts import SUBJECT_PRINCIPAL
+from ghrah.bootstrap.room_provider import RoomProvider
+from ghrah.entity.common import ActionOutcome
+from ghrah.entity.messages import ROOM_APPEND, ROOM_READ
+from ghrah.legacy.errors import CoreError
+from ghrah.project_runtime.contracts import SUBJECT_PRINCIPAL
 
 AGENT_ID = "agent-1"
 BRANCH_ID = "branch-1"

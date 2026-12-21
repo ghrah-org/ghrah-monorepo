@@ -3,7 +3,14 @@
 from contextlib import closing
 
 import pytest
-from builtin_abilities import core_tools
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.agents.service.management import AgentManagement
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.message_management import MessageProvider
+from ghrah.project_runtime.contracts import SUBJECT_PRINCIPAL
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import CallResult
 from ghrah_kernel.protocol import ErrorRecord
@@ -14,13 +21,6 @@ from ghrah_subject.projects import Projects
 from ghrah_subject.protocol import ProjectProtocol
 from ghrah_subject.storage import SubjectError, open_database
 from ghrah_subject.template_store import Templates
-from legacy.ability.package.library import AbilityLibrary
-from legacy.agents.service.management import AgentManagement
-from legacy.communication.submission import Submission
-from legacy.core import open_core
-from legacy.errors import CoreError
-from message_management import MessageProvider
-from project_runtime.contracts import SUBJECT_PRINCIPAL
 
 
 class LocalCoreCaller:

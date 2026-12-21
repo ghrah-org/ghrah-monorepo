@@ -3,32 +3,32 @@ from contextlib import closing
 from dataclasses import asdict
 
 import pytest
-from legacy.ability.records import (
+from ghrah.legacy.ability.records import (
     AbilityPackage,
     ToolRef,
     ToolSpec,
 )
-from legacy.agents.entity.directory import AgentTemplate
-from legacy.agents.entity.model_usage import MeteredReply
-from legacy.agents.entity.turn_state import (
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.model_usage import MeteredReply
+from ghrah.legacy.agents.entity.turn_state import (
     ToolCall,
     ToolResult,
 )
-from legacy.agents.service.ask import (
+from ghrah.legacy.agents.service.ask import (
     ASK,
     ASK_KIND,
     ask_answers,
 )
-from legacy.agents.service.turn_signal import TurnSignal
-from legacy.communication import human_input
-from legacy.communication.records import (
+from ghrah.legacy.agents.service.turn_signal import TurnSignal
+from ghrah.legacy.communication import human_input
+from ghrah.legacy.communication.records import (
     BranchTarget,
     RoomAddress,
     TurnControlCommand,
 )
-from legacy.communication.submission import Submission
-from legacy.core import open_core
-from legacy.errors import CoreError
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 
 _DIALOGUE = ToolRef("ghrah.core", "0.1.0", "conversation")
 _QUESTIONS = [

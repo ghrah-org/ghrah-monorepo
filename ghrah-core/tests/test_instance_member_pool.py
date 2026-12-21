@@ -3,14 +3,14 @@ import json
 from contextlib import closing
 
 import pytest
-from ability_management.ability_api import AbilityApi
-from builtin_abilities import core_tools
-from legacy.ability.package.library import AbilityLibrary
-from legacy.ability.records import ToolRef
-from legacy.agents.service.management import AgentManagement
-from legacy.core import open_core
-from legacy.errors import CoreError
-from project_runtime.agent_manager import AgentManager
+from ghrah.ability_management.ability_api import AbilityApi
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.agents.service.management import AgentManagement
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.project_runtime.agent_manager import AgentManager
 
 
 def test_instance_member_pool_uses_catalog_names_and_runtime_refs(tmp_path):

@@ -4,8 +4,8 @@ import pytest
 from agentconf import AgentsConfig
 from agentconf.models.capability_profile import CapabilityProfile
 from aiohttp import web
+from ghrah.project_runtime.endpoint_token_budget import EndpointTokenLimits
 from project_execution_fixture import model_edition
-from project_runtime.endpoint_token_budget import EndpointTokenLimits
 from test_project_execution import _create_agent, _edition, _wait_state
 
 _AGENT = "project/project-agent-"

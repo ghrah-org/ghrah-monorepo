@@ -1,6 +1,6 @@
 import pytest
+from ghrah.legacy.errors import CoreError
 from ghrah_subject.fs_tools import OPERATIONS, WorkspaceFileScope, read
-from legacy.errors import CoreError
 
 
 def test_subject_filesystem_read_extent_and_implementation(tmp_path):

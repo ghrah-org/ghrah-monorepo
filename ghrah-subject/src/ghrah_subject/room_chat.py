@@ -2,11 +2,11 @@
 
 import sqlite3
 
+from ghrah.legacy.agents.service.ask import ASK_KIND
+from ghrah.message_management import MOUNT as CORE
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault, ProviderResult
-from legacy.agents.service.ask import ASK_KIND
-from message_management import MOUNT as CORE
 
 from .agent_store import AgentStore
 from .message_port import call_message_port

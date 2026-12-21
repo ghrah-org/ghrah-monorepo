@@ -3,13 +3,13 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-from legacy.chat import open_chat
-from legacy.chat.actor import (
+from ghrah.legacy.chat import open_chat
+from ghrah.legacy.chat.actor import (
     ActorAgent,
     ModelError,
 )
-from legacy.chat.store import open_store
-from legacy.communication.submission import (
+from ghrah.legacy.chat.store import open_store
+from ghrah.legacy.communication.submission import (
     InputError,
     Submission,
 )

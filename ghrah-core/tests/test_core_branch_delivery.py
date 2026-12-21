@@ -2,25 +2,25 @@ from contextlib import closing
 from dataclasses import asdict
 
 import pytest
-from builtin_abilities import core_tools
-from legacy.ability.package.library import AbilityLibrary
-from legacy.ability.records import ToolRef
-from legacy.agents.entity.directory import AgentTemplate
-from legacy.agents.entity.execution_policy import SlotLimits
-from legacy.agents.entity.turn_contracts import TextOnlyModel
-from legacy.agents.entity.turn_state import ExecutionCheckpoint
-from legacy.agents.service.turn_signal import TurnSignal
-from legacy.chat.actor import Message
-from legacy.chat.content import ContentBlock
-from legacy.communication.records import (
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.execution_policy import SlotLimits
+from ghrah.legacy.agents.entity.turn_contracts import TextOnlyModel
+from ghrah.legacy.agents.entity.turn_state import ExecutionCheckpoint
+from ghrah.legacy.agents.service.turn_signal import TurnSignal
+from ghrah.legacy.chat.actor import Message
+from ghrah.legacy.chat.content import ContentBlock
+from ghrah.legacy.communication.records import (
     BranchTarget,
     DeliveryState,
     RoomAddress,
     TurnControlCommand,
 )
-from legacy.communication.submission import Submission
-from legacy.core import open_core
-from legacy.errors import CoreError
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 
 
 def test_branch_addresses_are_frozen_and_claimed_serially(tmp_path):

@@ -8,20 +8,20 @@ from hashlib import sha256
 from pathlib import Path
 from time import perf_counter_ns
 
-from legacy.agents.service.action_chain import ActionNode
-from legacy.persistence.action_chain_archive_file import (
+from ghrah.legacy.agents.service.action_chain import ActionNode
+from ghrah.legacy.persistence.action_chain_archive_file import (
     AgentArchive,
     ArchivePublication,
     BlockExtent,
     PreparedArchive,
     prepare_archive,
 )
-from legacy.persistence.action_chain_archive_format import (
+from ghrah.legacy.persistence.action_chain_archive_format import (
     ArchiveScope,
     BlockInfo,
 )
-from legacy.persistence.action_chain_archive_wire import ArchiveError
-from legacy.persistence.database import transaction
+from ghrah.legacy.persistence.action_chain_archive_wire import ArchiveError
+from ghrah.legacy.persistence.database import transaction
 
 SCHEMA = """
 CREATE TABLE hot (

@@ -6,13 +6,13 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 
 import pytest
-from bootstrap import (
+from ghrah.bootstrap import (
     load_manifest,
     validate_contract,
 )
-from entity import ActionOutcome, InputDTO
-from project_runtime.core_management import SCHEMES
-from routing import (
+from ghrah.entity import ActionOutcome, InputDTO
+from ghrah.project_runtime.core_management import SCHEMES
+from ghrah.routing import (
     Action,
     Dispatcher,
     InvalidActionError,
@@ -22,7 +22,7 @@ from routing import (
     RoutingError,
     build_routes,
 )
-from routing.codec import (
+from ghrah.routing.codec import (
     decode_input,
     encode_output,
 )

@@ -8,34 +8,34 @@ from pathlib import Path
 from runpy import run_path
 
 import pytest
-from builtin_abilities import core_tools
-from legacy.ability.execution import skill_process
-from legacy.ability.execution.invocation import HostInvocation
-from legacy.ability.execution.trust import (
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.execution import skill_process
+from ghrah.legacy.ability.execution.invocation import HostInvocation
+from ghrah.legacy.ability.execution.trust import (
     ExecutablePin,
     ScriptPin,
 )
-from legacy.ability.package.library import AbilityLibrary
-from legacy.ability.package.lock import read_lock
-from legacy.ability.records import ToolRef
-from legacy.ability.system_entries import (
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.package.lock import read_lock
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.ability.system_entries import (
     EXECUTE_TOOL,
     RUN_SCRIPT,
     SEARCH_SKILLS,
 )
-from legacy.agents.entity.directory import AgentTemplate
-from legacy.agents.entity.managed_effects import ManagedCallAddress
-from legacy.agents.entity.model_usage import MeteredReply
-from legacy.agents.entity.turn_state import (
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.managed_effects import ManagedCallAddress
+from ghrah.legacy.agents.entity.model_usage import MeteredReply
+from ghrah.legacy.agents.entity.turn_state import (
     ToolCall,
     ToolResult,
 )
-from legacy.agents.service.turn_signal import TurnSignal
-from legacy.chat.actor import Message
-from legacy.communication.records import BranchTarget
-from legacy.communication.submission import Submission
-from legacy.core import open_core
-from legacy.errors import CoreError
+from ghrah.legacy.agents.service.turn_signal import TurnSignal
+from ghrah.legacy.chat.actor import Message
+from ghrah.legacy.communication.records import BranchTarget
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 
 CONVERSATION = ToolRef("ghrah.core", "0.1.0", "conversation")
 LOCAL = ToolRef("example.report", "1.0.0", "render")

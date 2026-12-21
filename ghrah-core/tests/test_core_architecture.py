@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from importlib.util import find_spec
 from pathlib import Path
 
-PACKAGE = Path(__file__).resolve().parents[1] / "src"
+PACKAGE = Path(__file__).resolve().parents[1] / "src" / "ghrah"
 LAYERS = ("entity", "ports", "routing", "service", "adapters", "bootstrap")
 LEGACY_LAYER = "legacy"
 TOP_LEVEL_PACKAGES = frozenset(
@@ -45,6 +45,14 @@ def _module_name(path: Path) -> str:
     return ".".join(parts)
 
 
+def _core_target(name: str) -> str | None:
+    """把 ghrah 命名空间下的导入目标还原为 Core 内的分层路径。"""
+    parts = name.split(".")
+    if len(parts) > 1 and parts[0] == "ghrah" and parts[1] in INTERNAL_TOP_LEVEL:
+        return ".".join(parts[1:])
+    return None
+
+
 def _internal_imports(path: Path) -> Iterator[str]:
     """产出文件中指向 Core 内部模块的导入目标。"""
     module = _module_name(path)
@@ -53,8 +61,9 @@ def _internal_imports(path: Path) -> Iterator[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name.split(".")[0] in INTERNAL_TOP_LEVEL:
-                    yield alias.name
+                target = _core_target(alias.name)
+                if target is not None:
+                    yield target
         elif isinstance(node, ast.ImportFrom):
             if node.level:
                 keep = len(package_parts) - (node.level - 1)
@@ -62,13 +71,37 @@ def _internal_imports(path: Path) -> Iterator[str]:
                 if node.module:
                     base.append(node.module)
                 target = ".".join(base)
+            elif node.module == "ghrah":
+                for alias in node.names:
+                    if alias.name != "*":
+                        resolved = _core_target(f"ghrah.{alias.name}")
+                        if resolved is not None:
+                            yield resolved
+                continue
             else:
-                target = node.module or ""
+                target = _core_target(node.module or "") or ""
             if target.split(".")[0] in INTERNAL_TOP_LEVEL:
                 yield target
                 for alias in node.names:
                     if alias.name != "*":
                         yield f"{target}.{alias.name}"
+
+
+def test_internal_absolute_imports_use_ghrah_namespace() -> None:
+    """Core 内部的绝对导入统一带 ghrah 前缀，不再回到裸顶层路径。"""
+    violations: list[str] = []
+    for path in sorted(PACKAGE.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            names: list[str] = []
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+                names = [node.module]
+            for name in names:
+                if name.split(".")[0] in INTERNAL_TOP_LEVEL:
+                    violations.append(f"{path.relative_to(PACKAGE)} -> {name}")
+    assert violations == []
 
 
 def _is_module(target: str, module: str) -> bool:
@@ -109,20 +142,20 @@ def test_bootstrap_imports_are_explicitly_contained() -> None:
             assert not any(_is_module(target, module) for target in targets), (path, module)
     entry = PACKAGE / "project_runtime" / "core_management.py"
     assert entry.read_text(encoding="utf-8").count("\n") < 20
-    assert "bootstrap.application" in entry.read_text(encoding="utf-8")
+    assert "ghrah.bootstrap.application import" in entry.read_text(encoding="utf-8")
 
 
 def test_old_dispatch_module_is_removed() -> None:
-    assert find_spec("project_runtime.core_actions") is None
+    assert find_spec("ghrah.project_runtime.core_actions") is None
     assert not (PACKAGE / "project_runtime" / "core_actions.py").exists()
 
 
 def test_legacy_model_paths_only_reexport_adapters() -> None:
-    import model as legacy_model
-    from adapters.kernel.model_inputs import ProjectModelInputs as NewInputs
-    from adapters.model import ChatExecution as NewExecution
-    from adapters.model import ChatModel as NewModel
-    from project_runtime import model_inputs as legacy_inputs
+    import ghrah.model as legacy_model
+    from ghrah.adapters.kernel.model_inputs import ProjectModelInputs as NewInputs
+    from ghrah.adapters.model import ChatExecution as NewExecution
+    from ghrah.adapters.model import ChatModel as NewModel
+    from ghrah.project_runtime import model_inputs as legacy_inputs
 
     assert legacy_model.ChatModel is NewModel
     assert legacy_model.ChatExecution is NewExecution
@@ -130,15 +163,15 @@ def test_legacy_model_paths_only_reexport_adapters() -> None:
 
 
 def test_legacy_message_provider_only_reexports_bootstrap_adapter() -> None:
-    from bootstrap.message_provider import MessageProvider as NewProvider
-    from message_management import MessageProvider as LegacyProvider
+    from ghrah.bootstrap.message_provider import MessageProvider as NewProvider
+    from ghrah.message_management import MessageProvider as LegacyProvider
 
     assert LegacyProvider is NewProvider
 
 
 def test_legacy_room_messages_only_reexports_bootstrap_adapter() -> None:
-    from bootstrap.room_provider import RoomProvider as NewProvider
-    from project_runtime.room_messages import RoomMessages as LegacyProvider
+    from ghrah.bootstrap.room_provider import RoomProvider as NewProvider
+    from ghrah.project_runtime.room_messages import RoomMessages as LegacyProvider
 
     assert issubclass(LegacyProvider, NewProvider)
 

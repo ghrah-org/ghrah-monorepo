@@ -4,9 +4,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from adapters.catalog.component_tools import ComponentToolsCatalog
-from adapters.kernel.executor_runtime import KernelExecutorRuntime
-from entity import (
+from ghrah.adapters.catalog.component_tools import ComponentToolsCatalog
+from ghrah.adapters.kernel.executor_runtime import KernelExecutorRuntime
+from ghrah.entity import (
     ApprovalGrant,
     ExecutionReply,
     ExecutionRequest,
@@ -16,17 +16,17 @@ from entity import (
     PublisherPackage,
     ToolReference,
 )
-from ghrah_kernel.client import RemoteError
-from ghrah_kernel.protocol import ErrorRecord
-from legacy.ability.component_tools import ComponentAbility
-from legacy.ability.component_tools import ExecutorInstance as NativeInstance
-from legacy.ability.records import ToolRef
-from legacy.agents.entity.managed_effects import ManagedCallAddress
-from legacy.agents.entity.tool_approval import ApprovedPlan
-from ports import (
+from ghrah.legacy.ability.component_tools import ComponentAbility
+from ghrah.legacy.ability.component_tools import ExecutorInstance as NativeInstance
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.agents.entity.managed_effects import ManagedCallAddress
+from ghrah.legacy.agents.entity.tool_approval import ApprovedPlan
+from ghrah.ports import (
     ExecutorPortError,
     ExecutorWaitTimeoutError,
 )
+from ghrah_kernel.client import RemoteError
+from ghrah_kernel.protocol import ErrorRecord
 
 ADDRESS = ManagedAddress(
     "agent-1", "instance-1", None, "branch-1", "delivery-1", "turn-1", 1, 2, 0, "binding-1"

@@ -12,22 +12,22 @@ from urllib.parse import urlsplit
 
 from agentconf.models.resolved import ResolvedModelEndpoint
 from aiohttp import ClientError, ClientSession, ClientTimeout
-from legacy.agents.entity.model_options import ModelOptions
-from legacy.agents.entity.model_tool_wire import ToolDefinition
-from legacy.agents.entity.turn_state import ModelInput
-from legacy.agents.service.model_tool_wire import (
+from ghrah.legacy.agents.entity.model_options import ModelOptions
+from ghrah.legacy.agents.entity.model_tool_wire import ToolDefinition
+from ghrah.legacy.agents.entity.turn_state import ModelInput
+from ghrah.legacy.agents.service.model_tool_wire import (
     chat_wire,
     input_wire,
     read_chat_calls,
     read_responses_calls,
     responses_wire,
 )
-from legacy.chat.actor import (
+from ghrah.legacy.chat.actor import (
     Message,
     ModelError,
     TextModel,
 )
-from project_runtime.endpoint_token_budget import (
+from ghrah.project_runtime.endpoint_token_budget import (
     FALLBACK_OUTPUT_TOKENS,
     EndpointTokenLimits,
 )

@@ -6,17 +6,17 @@ import os
 import sqlite3
 from contextlib import ExitStack
 
+from ghrah.legacy.errors import CoreError
+from ghrah.project_runtime.manager_contract import (
+    BRANCH_CONFIGURATION,
+    BRANCH_CONFIGURE,
+)
+from ghrah.project_runtime.provider_calls import call_provider
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.wire import MAX_MESSAGE_BYTES
 from ghrah_kernel.worker import connect_worker
-from legacy.errors import CoreError
-from project_runtime.manager_contract import (
-    BRANCH_CONFIGURATION,
-    BRANCH_CONFIGURE,
-)
-from project_runtime.provider_calls import call_provider
 
 from . import agent_messages, appearance, room_attachments, room_chat, storage_settings
 from .agent_access import ACTION as RESOLVE_AGENT

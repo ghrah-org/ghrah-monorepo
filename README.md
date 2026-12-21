@@ -183,4 +183,4 @@ v0.3.0 开发期间不迁移旧数据库。当前 Core 使用 v38，Subject 项�
 
 在没有 Subject、Room 和 Observer 的环境中也能使用 ASK。在发行版的访问规则中，将 `read_human_input` 和 `respond_human_input` 授给受信答复服务。答复服务通过 `/scheme/message/default` 按分支和轮次读取原问题，用原请求标识提交答案。Core 持久保存答复并继续原轮次。没有获准答复的渠道时，ASK 调用返回 `HUMAN_INPUT_UNAVAILABLE`。
 
-Python 使用 `from legacy.core import open_core`，旧领域实现位于 `legacy.agents`、`legacy.communication`、`legacy.ability`、`legacy.mcp`、`legacy.chat` 和 `legacy.persistence`。`ghrah-core/src/` 直接承载 `entity`、`ports`、`service`、`adapters`、`routing`、`bootstrap` 分层、兼容根模块与 `legacy/`；旧的 `ghrah`、`ghrah_core` 导入路径已移除。
+Python 使用 `from ghrah.legacy.core import open_core`，旧领域实现位于 `ghrah.legacy.agents`、`ghrah.legacy.communication`、`ghrah.legacy.ability`、`ghrah.legacy.mcp`、`ghrah.legacy.chat` 和 `ghrah.legacy.persistence`。`ghrah-core/src/ghrah/` 承载 `entity`、`ports`、`service`、`adapters`、`routing`、`bootstrap` 分层、兼容根模块与 `legacy/`；Core 不再提供顶层（非 `ghrah` 命名空间）导入路径。

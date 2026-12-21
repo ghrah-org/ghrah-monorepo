@@ -3,21 +3,21 @@ from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
-from builtin_abilities import core_tools
-from legacy.ability.package.definition import definition_from_data
-from legacy.ability.package.import_mcp import McpDeclaration
-from legacy.ability.package.installer import (
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.definition import definition_from_data
+from ghrah.legacy.ability.package.import_mcp import McpDeclaration
+from ghrah.legacy.ability.package.installer import (
     PreparedPackage,
     install_package,
     prepare_archive,
 )
-from legacy.ability.package.library import AbilityLibrary
-from legacy.ability.package.lock import read_lock
-from legacy.ability.package.schema_fields import DEFAULT_EXECUTION
-from legacy.ability.records import ToolRef
-from legacy.agents.entity.directory import AgentTemplate
-from legacy.core import open_core
-from legacy.errors import CoreError
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.package.lock import read_lock
+from ghrah.legacy.ability.package.schema_fields import DEFAULT_EXECUTION
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 
 
 def _archive(tmp_path: Path, name: str, unpacked: str, entries: dict[str, str]):

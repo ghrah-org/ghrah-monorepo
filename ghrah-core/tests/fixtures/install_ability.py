@@ -4,19 +4,19 @@ import sys
 from pathlib import Path
 
 import yaml
-from legacy.ability.package.digest import (
+from ghrah.legacy.ability.package.digest import (
     DIGEST_ALGORITHM,
     collect_files,
     tree_digest,
 )
-from legacy.ability.package.lock import (
+from ghrah.legacy.ability.package.lock import (
     InstallLock,
     InstallSource,
     McpLock,
     lock_filename,
     write_lock,
 )
-from legacy.ability.package.schema_fields import DEFAULT_EXECUTION
+from ghrah.legacy.ability.package.schema_fields import DEFAULT_EXECUTION
 
 SCHEMA = {
     "type": "object",
@@ -25,7 +25,7 @@ SCHEMA = {
     "additionalProperties": False,
 }
 PYTHON = """from pydantic import BaseModel
-from legacy.types.results import ActionOutcome, ActionResult
+from ghrah.legacy.types.results import ActionOutcome, ActionResult
 from ._helper import PREFIX
 
 class Input(BaseModel, extra="forbid"):

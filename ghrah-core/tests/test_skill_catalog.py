@@ -5,27 +5,27 @@ from html import escape
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from builtin_abilities import core_tools
-from legacy.ability.package.library import AbilityLibrary
-from legacy.ability.records import ToolRef
-from legacy.ability.system_entries import (
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.ability.system_entries import (
     DISCOVERY_ENTRIES,
     SEARCH_SKILLS,
 )
-from legacy.agents.entity.directory import AgentTemplate
-from legacy.agents.entity.model_usage import MeteredReply
-from legacy.agents.entity.turn_contracts import ModelInputBudget
-from legacy.agents.entity.turn_state import (
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.model_usage import MeteredReply
+from ghrah.legacy.agents.entity.turn_contracts import ModelInputBudget
+from ghrah.legacy.agents.entity.turn_state import (
     ExecutionCheckpoint,
     ToolCall,
     ToolResult,
 )
-from legacy.agents.service.turn_budget import TurnBudget
-from legacy.agents.service.turn_signal import TurnSignal
-from legacy.chat.actor import Message
-from legacy.communication.records import BranchTarget
-from legacy.communication.submission import Submission
-from legacy.core import open_core
+from ghrah.legacy.agents.service.turn_budget import TurnBudget
+from ghrah.legacy.agents.service.turn_signal import TurnSignal
+from ghrah.legacy.chat.actor import Message
+from ghrah.legacy.communication.records import BranchTarget
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
 from test_component_tools import DIALOGUE
 
 SKILL = ToolRef("ghrah.ability-builder", "0.1.1", "ability-package-development-guide")

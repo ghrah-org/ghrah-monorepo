@@ -2,20 +2,20 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-from legacy.agents.entity.directory import AgentTemplate
-from legacy.chat.content import ContentBlock
-from legacy.communication.records import (
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.chat.content import ContentBlock
+from ghrah.legacy.communication.records import (
     BranchTarget,
     DeliveryState,
     MessageKind,
     RoomAddress,
 )
-from legacy.communication.submission import Submission
-from legacy.core import (
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import (
     Core,
     open_core,
 )
-from legacy.errors import CoreError
+from ghrah.legacy.errors import CoreError
 
 
 def _target(core: Core, name: str) -> BranchTarget:

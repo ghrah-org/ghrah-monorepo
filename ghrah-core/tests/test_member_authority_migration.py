@@ -1,8 +1,8 @@
 import json
 import sqlite3
 
-from legacy.persistence.database import APPLICATION_ID
-from legacy.persistence.schema import (
+from ghrah.legacy.persistence.database import APPLICATION_ID
+from ghrah.legacy.persistence.schema import (
     SCHEMA_VERSION,
     initialize_database,
 )

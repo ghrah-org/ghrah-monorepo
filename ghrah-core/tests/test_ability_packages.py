@@ -5,29 +5,29 @@ from runpy import run_path
 
 import pytest
 import yaml
-from builtin_abilities import core_tools
-from legacy.ability.execution.trust import ExecutablePin
-from legacy.ability.package.digest import (
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.execution.trust import ExecutablePin
+from ghrah.legacy.ability.package.digest import (
     collect_files,
     tree_digest,
 )
-from legacy.ability.package.library import AbilityLibrary
-from legacy.ability.package.lock import (
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.package.lock import (
     InstallSource,
     McpLock,
     read_lock,
     write_lock,
 )
-from legacy.ability.package.sources import capture_packages
-from legacy.ability.records import (
+from ghrah.legacy.ability.package.sources import capture_packages
+from ghrah.legacy.ability.records import (
     AbilityPackage,
     ToolRef,
     ToolSpec,
 )
-from legacy.agents.entity.directory import AgentTemplate
-from legacy.agents.entity.managed_effects import DIRECTED_SEND
-from legacy.core import open_core
-from legacy.errors import CoreError
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.managed_effects import DIRECTED_SEND
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 
 
 @pytest.fixture

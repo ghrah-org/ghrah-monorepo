@@ -3,15 +3,15 @@
 from inspect import signature
 
 import pytest
-from ability_management.ability_api import AbilityApi
-from builtin_abilities import core_tools
-from legacy.ability.package.library import AbilityLibrary
-from legacy.agents.entity.directory import AgentTemplate
-from legacy.core import open_core
-from legacy.errors import CoreError
-from project_runtime.agent_manager import AgentManager
-from project_runtime.contracts import SUBJECT_PRINCIPAL
-from project_runtime.manager_contract import (
+from ghrah.ability_management.ability_api import AbilityApi
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.project_runtime.agent_manager import AgentManager
+from ghrah.project_runtime.contracts import SUBJECT_PRINCIPAL
+from ghrah.project_runtime.manager_contract import (
     ABILITY_LIST,
     ABILITY_UPDATE_MEMBERS,
     BRANCH_COMPACT,
@@ -30,7 +30,7 @@ from project_runtime.manager_contract import (
     TURN_PAUSE,
     TURN_RESUME,
 )
-from project_runtime.project_agents import ProjectAgents
+from ghrah.project_runtime.project_agents import ProjectAgents
 
 
 def test_agent_manager_handlers_preserve_legacy_parameter_binding(tmp_path) -> None:

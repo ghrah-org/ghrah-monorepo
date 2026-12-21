@@ -2,9 +2,9 @@ import json
 from contextlib import contextmanager
 
 import pytest
-from legacy.agents.entity.action_chain import ActionBranch
-from legacy.agents.service.action_chain import init_id
-from legacy.communication.records import (
+from ghrah.legacy.agents.entity.action_chain import ActionBranch
+from ghrah.legacy.agents.service.action_chain import init_id
+from ghrah.legacy.communication.records import (
     DeliveryRecord,
     DeliveryState,
     MessageKind,
@@ -12,9 +12,9 @@ from legacy.communication.records import (
     RoomAddress,
     TurnRecord,
 )
-from legacy.errors import CoreError
-from legacy.persistence.action_chain_record import ActionNode
-from service.agents import AgentChainQueryService
+from ghrah.legacy.errors import CoreError
+from ghrah.legacy.persistence.action_chain_record import ActionNode
+from ghrah.service.agents import AgentChainQueryService
 
 AGENT_ID = "agent-1"
 BRANCH_ID = "branch-1"

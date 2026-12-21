@@ -2,9 +2,9 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-from legacy.core import open_core
-from legacy.persistence.database import APPLICATION_ID
-from legacy.persistence.schema import SCHEMA_VERSION
+from ghrah.legacy.core import open_core
+from ghrah.legacy.persistence.database import APPLICATION_ID
+from ghrah.legacy.persistence.schema import SCHEMA_VERSION
 
 
 @pytest.mark.parametrize("version", [1, 27, 35, SCHEMA_VERSION - 2])

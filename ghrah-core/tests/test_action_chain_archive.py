@@ -13,59 +13,59 @@ from pathlib import Path
 
 import pytest
 from archive_catalog_fixture import ArchiveCatalog
-from builtin_abilities import core_tools
-from legacy.ability.package.library import AbilityLibrary
-from legacy.ability.records import (
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.records import (
     AbilityPackage,
     ToolRef,
     ToolSpec,
 )
-from legacy.agents.entity.action_chain import ActionBranch
-from legacy.agents.entity.branch_compaction_queue import BranchCompactionLease
-from legacy.agents.entity.directory import AgentTemplate
-from legacy.agents.entity.execution_policy import SlotLimits
-from legacy.agents.entity.model_usage import (
+from ghrah.legacy.agents.entity.action_chain import ActionBranch
+from ghrah.legacy.agents.entity.branch_compaction_queue import BranchCompactionLease
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.execution_policy import SlotLimits
+from ghrah.legacy.agents.entity.model_usage import (
     MeteredReply,
     TokenUsage,
 )
-from legacy.agents.entity.turn_state import (
+from ghrah.legacy.agents.entity.turn_state import (
     ExecutionCheckpoint,
     ToolCall,
     ToolResult,
 )
-from legacy.agents.service.action_chain import ActionNode
-from legacy.communication.records import (
+from ghrah.legacy.agents.service.action_chain import ActionNode
+from ghrah.legacy.communication.records import (
     BranchTarget,
     TurnControlCommand,
     TurnRecord,
 )
-from legacy.communication.submission import Submission
-from legacy.core import (
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import (
     Core,
     open_core,
 )
-from legacy.errors import CoreError
-from legacy.persistence import action_chain_archive_file as archive_files
-from legacy.persistence.action_chain_archive_file import (
+from ghrah.legacy.errors import CoreError
+from ghrah.legacy.persistence import action_chain_archive_file as archive_files
+from ghrah.legacy.persistence.action_chain_archive_file import (
     PACK_FILE,
     AgentArchive,
     ArchiveWriter,
 )
-from legacy.persistence.action_chain_archive_format import (
+from ghrah.legacy.persistence.action_chain_archive_format import (
     ArchiveScope,
     BlockReader,
     encode_block,
 )
-from legacy.persistence.action_chain_archive_index import (
+from ghrah.legacy.persistence.action_chain_archive_index import (
     IndexReader,
     NodePosition,
     encode_index,
 )
-from legacy.persistence.action_chain_archive_wire import (
+from ghrah.legacy.persistence.action_chain_archive_wire import (
     ArchiveError,
     Region,
 )
-from legacy.persistence.schema import SCHEMA_VERSION
+from ghrah.legacy.persistence.schema import SCHEMA_VERSION
 
 ECHO = ToolRef("archive-test", "1.0.0", "echo")
 CONVERSATION = ToolRef("ghrah.core", "0.1.0", "conversation")
@@ -274,7 +274,7 @@ def _main(history: HotHistory):
 def test_block_and_index_preserve_fields_and_read_only_one_frame_or_page(hot_history):
     scope, nodes = _main(hot_history)
     block = encode_block(scope, nodes, frame_nodes=2)
-    from legacy.persistence.action_chain_archive_wire import HEADER
+    from ghrah.legacy.persistence.action_chain_archive_wire import HEADER
 
     assert HEADER.unpack_from(block)[1] == 2
     assert scope.agent_id.encode() in block and scope.branch_id.encode() in block
@@ -554,8 +554,8 @@ def test_v1_fixed_sample_block_is_rejected():
 
 
 def test_bounded_frame_counts_and_decoded_sizes(hot_history, monkeypatch):
-    from legacy.persistence import action_chain_archive_format as block_format
-    from legacy.persistence import action_chain_archive_wire as wire
+    from ghrah.legacy.persistence import action_chain_archive_format as block_format
+    from ghrah.legacy.persistence import action_chain_archive_wire as wire
 
     scope, nodes = _main(hot_history)
     block = encode_block(scope, nodes[:5], frame_nodes=2)

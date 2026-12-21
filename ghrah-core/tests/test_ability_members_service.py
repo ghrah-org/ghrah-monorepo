@@ -4,15 +4,15 @@ import re
 from types import SimpleNamespace
 
 import pytest
-from adapters.ability import AbilityMembersAdapter
-from entity import ActionOutcome
-from entity.ability import (
+from ghrah.adapters.ability import AbilityMembersAdapter
+from ghrah.entity import ActionOutcome
+from ghrah.entity.ability import (
     local_member,
     qualified_member,
 )
-from legacy.ability.records import ToolRef
-from legacy.errors import CoreError
-from service.ability import InstanceMembersService
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.errors import CoreError
+from ghrah.service.ability import InstanceMembersService
 
 
 def _key(ref: dict[str, str]) -> tuple[str, str, str]:

@@ -7,7 +7,7 @@ from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from legacy.persistence.file_lock import file_lock
+from ghrah.legacy.persistence.file_lock import file_lock
 
 APPLICATION_ID = 0x4748504A
 SCHEMA_VERSION = 14

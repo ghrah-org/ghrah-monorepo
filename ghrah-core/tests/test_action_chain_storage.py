@@ -2,9 +2,9 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-from legacy.agents.entity.directory import AgentTemplate
-from legacy.communication.records import BranchTarget
-from legacy.core import open_core
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.communication.records import BranchTarget
+from ghrah.legacy.core import open_core
 
 
 def _create(core):
@@ -40,7 +40,7 @@ def test_hot_high_water_survives_tail_removal_and_root_remains_addressable(tmp_p
 
 
 def test_origin_write_rolls_back_claim_and_head_together(tmp_path):
-    from legacy.communication.submission import Submission
+    from ghrah.legacy.communication.submission import Submission
 
     path = tmp_path / "core.db"
     with open_core(path, templates=(AgentTemplate("worker"),)) as core:

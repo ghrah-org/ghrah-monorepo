@@ -4,22 +4,22 @@ from contextlib import closing
 from multiprocessing import get_context
 
 import pytest
-from legacy.agents.entity.directory import AgentTemplate
-from legacy.chat.content import ContentBlock
-from legacy.communication.queries import turn_has_attachments
-from legacy.communication.records import (
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.chat.content import ContentBlock
+from ghrah.legacy.communication.queries import turn_has_attachments
+from ghrah.legacy.communication.records import (
     BranchTarget,
     RoomAddress,
 )
-from legacy.communication.submission import Submission
-from legacy.core import open_core
-from legacy.errors import CoreError
-from legacy.persistence.action_chain_archive_file import (
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.legacy.persistence.action_chain_archive_file import (
     PACK_FILE,
     AgentArchive,
     ArchiveWriter,
 )
-from legacy.persistence.action_chain_archives import ActionArchives
+from ghrah.legacy.persistence.action_chain_archives import ActionArchives
 from test_action_chain_archive import ECHO, _echo
 from test_action_chain_archive import hot_history as hot_history
 
@@ -117,7 +117,7 @@ def test_derived_model_context_uses_visible_prefixes_across_rooms(tmp_path, monk
 
 
 def test_cold_head_fork_context_continue_and_reopen(hot_history):
-    from legacy.communication.records import TurnControlCommand
+    from ghrah.legacy.communication.records import TurnControlCommand
 
     data = hot_history
     main = (data.agent, data.main)
@@ -203,7 +203,7 @@ def test_cold_head_fork_context_continue_and_reopen(hot_history):
 
 
 def _crash_on_publish(db, scope, phase):
-    from legacy.persistence import action_chain_archives
+    from ghrah.legacy.persistence import action_chain_archives
 
     if phase == "before":
 
@@ -259,8 +259,8 @@ def test_core_reopen_recovers_sql_publication_cut(hot_history, phase):
 
 
 def test_seal_rechecks_branch_activity_before_publish(hot_history, monkeypatch):
-    from legacy.communication.records import BranchTarget
-    from legacy.communication.submission import Submission
+    from ghrah.legacy.communication.records import BranchTarget
+    from ghrah.legacy.communication.submission import Submission
 
     data = hot_history
     scope = (data.agent, data.main)

@@ -1,16 +1,16 @@
 """在 Project 授权边界转交受管 Agent 的定向消息。"""
 
-from ghrah_kernel.context import ProviderContext
-from ghrah_kernel.integration.identity import Subject
-from ghrah_kernel.kernel_client import KernelClient
-from ghrah_kernel.provider import ProviderResult
-from message_management import (
+from ghrah.message_management import (
     COMMIT,
     GET_SENT,
     MOUNT,
     SEND_FROM,
 )
-from project_runtime.contracts import MANAGED_SEND
+from ghrah.project_runtime.contracts import MANAGED_SEND
+from ghrah_kernel.context import ProviderContext
+from ghrah_kernel.integration.identity import Subject
+from ghrah_kernel.kernel_client import KernelClient
+from ghrah_kernel.provider import ProviderResult
 
 from .agent_access import ProjectAgentAccess
 from .agent_store import AgentStore

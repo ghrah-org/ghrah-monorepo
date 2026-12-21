@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 from aiohttp import ClientSession, web
-from legacy.communication.records import (
+from ghrah.legacy.communication.records import (
     BranchTarget,
     DeliveryState,
     RoomAddress,
 )
-from legacy.communication.submission import Submission
-from legacy.core import open_core
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
 from project_execution_fixture import ROOT, model_edition
 
 CONVERSATION = {

@@ -1,11 +1,11 @@
 """核验能力目录服务的分页、投影与重载语义，以及旧运行态适配器的边界转换。"""
 
 import pytest
-from adapters.ability import AbilityCatalogAdapter
-from entity import ActionOutcome
-from legacy.ability.records import ToolRef
-from legacy.errors import CoreError
-from service.ability import CatalogService
+from ghrah.adapters.ability import AbilityCatalogAdapter
+from ghrah.entity import ActionOutcome
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.errors import CoreError
+from ghrah.service.ability import CatalogService
 
 
 def _ref(index: int) -> dict[str, str]:

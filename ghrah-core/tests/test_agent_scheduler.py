@@ -2,21 +2,21 @@ import asyncio
 from contextlib import closing
 
 import pytest
-from builtin_abilities import core_tools
-from legacy.ability.package.library import AbilityLibrary
-from legacy.ability.records import ToolRef
-from legacy.agents.entity.directory import AgentTemplate
-from legacy.agents.entity.execution_policy import SlotLimits
-from legacy.agents.service.scheduler import (
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.execution_policy import SlotLimits
+from ghrah.legacy.agents.service.scheduler import (
     AgentScheduler,
     RunExecution,
 )
-from legacy.communication.records import (
+from ghrah.legacy.communication.records import (
     BranchTarget,
     TurnControlCommand,
 )
-from legacy.communication.submission import Submission
-from legacy.core import open_core
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
 
 CONVERSATION = ToolRef("ghrah.core", "0.1.0", "conversation")
 

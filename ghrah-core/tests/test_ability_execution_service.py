@@ -4,17 +4,17 @@ import asyncio
 from typing import Any
 
 import pytest
-from legacy.ability.records import (
+from ghrah.legacy.ability.records import (
     BoundTool,
     GrantDecision,
     ToolRef,
     ToolSpec,
 )
-from legacy.agents.entity.directory import AgentRun
-from legacy.agents.entity.managed_effects import ManagedCallAddress
-from legacy.agents.entity.tool_approval import ApprovedPlan
-from legacy.errors import CoreError
-from service.ability import ToolExecutionService
+from ghrah.legacy.agents.entity.directory import AgentRun
+from ghrah.legacy.agents.entity.managed_effects import ManagedCallAddress
+from ghrah.legacy.agents.entity.tool_approval import ApprovedPlan
+from ghrah.legacy.errors import CoreError
+from ghrah.service.ability import ToolExecutionService
 
 REF = ToolRef("pkg", "1.0.0", "echo")
 BOUND = BoundTool("binding", "echo", REF, ToolSpec("echo", "回显"))

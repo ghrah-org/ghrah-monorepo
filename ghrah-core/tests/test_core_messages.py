@@ -2,15 +2,15 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-from legacy.agents.entity.directory import AgentTemplate
-from legacy.communication.records import (
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.communication.records import (
     BranchTarget,
     DeliveryState,
     MessageKind,
 )
-from legacy.communication.submission import Submission
-from legacy.core import open_core
-from legacy.errors import CoreError
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 
 
 def test_directed_messages_keep_per_agent_fifo_and_correlate_offline_replies(tmp_path):

@@ -1,17 +1,17 @@
 from contextlib import closing
 
 import pytest
-from builtin_abilities import core_tools
-from legacy.ability.package.library import AbilityLibrary
-from legacy.agents.entity.directory import AgentTemplate
-from legacy.agents.entity.turn_state import ToolCall
-from legacy.agents.service.managed_tools import ManagedToolLedger
-from legacy.communication.records import RoomAddress
-from legacy.core import open_core
-from legacy.errors import CoreError
-from project_runtime.contracts import SUBJECT_PRINCIPAL
-from project_runtime.project_agents import ProjectAgents
-from project_runtime.room_messages import RoomMessages
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.turn_state import ToolCall
+from ghrah.legacy.agents.service.managed_tools import ManagedToolLedger
+from ghrah.legacy.communication.records import RoomAddress
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.project_runtime.contracts import SUBJECT_PRINCIPAL
+from ghrah.project_runtime.project_agents import ProjectAgents
+from ghrah.project_runtime.room_messages import RoomMessages
 
 
 def create_agent(core, request):

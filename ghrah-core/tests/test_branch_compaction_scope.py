@@ -1,13 +1,13 @@
-from legacy.agents.entity.branch_compaction_queue import BranchCompactionLease
-from legacy.agents.entity.directory import AgentTemplate
-from legacy.agents.entity.execution_policy import SlotLimits
-from legacy.agents.entity.turn_contracts import ModelInputBudget
-from legacy.communication.records import (
+from ghrah.legacy.agents.entity.branch_compaction_queue import BranchCompactionLease
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.execution_policy import SlotLimits
+from ghrah.legacy.agents.entity.turn_contracts import ModelInputBudget
+from ghrah.legacy.communication.records import (
     BranchTarget,
     RoomAddress,
 )
-from legacy.communication.submission import Submission
-from legacy.core import open_core
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
 
 
 class _Model:

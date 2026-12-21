@@ -2,8 +2,8 @@
 
 from types import SimpleNamespace
 
-from adapters.agents import AgentCommandAdapter
-from legacy.communication.records import BranchTarget, TurnControlCommand
+from ghrah.adapters.agents import AgentCommandAdapter
+from ghrah.legacy.communication.records import BranchTarget, TurnControlCommand
 
 AGENT_ID = "agent-1"
 BRANCH_ID = "branch-1"

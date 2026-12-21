@@ -3,8 +3,7 @@
 from collections.abc import Awaitable, Callable
 from functools import partial
 
-from ghrah_kernel.provider import ProviderResult
-from project_runtime.manager_contract import (
+from ghrah.project_runtime.manager_contract import (
     ABILITY_LIST,
     ABILITY_UPDATE_MEMBERS,
     BRANCH_COMPACT,
@@ -24,6 +23,7 @@ from project_runtime.manager_contract import (
     TURN_ADMISSION,
     TURN_RESUME,
 )
+from ghrah_kernel.provider import ProviderResult
 
 from .agent_manager_contract import BRANCH_CREATE, EXECUTION_CONFIGURE
 from .agent_store import AgentStore
