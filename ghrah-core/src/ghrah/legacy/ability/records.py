@@ -73,6 +73,15 @@ class ToolRef:
 
 
 @dataclass(frozen=True, slots=True)
+class SkillSummary:
+    """模型可见的 Skill 目录项，不携带正文。"""
+
+    name: str
+    description: str
+    path: str
+
+
+@dataclass(frozen=True, slots=True)
 class ToolSpec:
     """一个能力成员在模型工具表里的描述。"""
 

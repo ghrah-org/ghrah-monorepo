@@ -1,4 +1,3 @@
-import json
 from contextlib import closing
 from dataclasses import asdict
 from types import SimpleNamespace
@@ -103,13 +102,14 @@ async def test_bound_skill_catalog_is_ephemeral_and_loads_body_on_demand(tmp_pat
                         "列出技能\n\n<system-reminder>\n<available_skills>"
                     )
                     catalog = inputs[-1].text.removeprefix("列出技能\n\n")
-                    encoded = json.dumps(asdict(SKILL), ensure_ascii=False, separators=(",", ":"))
                     assert catalog.startswith("<system-reminder>\n<available_skills>")
+                    assert "- name: ability-package-development-guide" in catalog
+                    assert "  description: 定义一个 Ability 包的标准结构" in catalog
                     assert (
-                        "- `ability-package-development-guide`: 定义一个 Ability 包的标准结构"
-                        in catalog
+                        "  path: ghrah/ability-builder/skills/"
+                        "ability-package-development-guide/SKILL.md" in catalog
                     )
-                    assert f"ref: `{encoded}`" in catalog
+                    assert "ref:" not in catalog and "{" not in catalog
                     assert "load_skill" in catalog
                     assert "# Ability 包开发指南" not in catalog
                     assert "## 术语" not in catalog

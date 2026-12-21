@@ -30,6 +30,7 @@ from ghrah.legacy.ability.records import (
     BoundTool,
     GrantDecision,
     JsonValue,
+    SkillSummary,
     ToolHandler,
     ToolOutcome,
     ToolRef,
@@ -65,6 +66,7 @@ class AbilityAccess(MemberAccessMixin):
         self._package_handlers: dict[ToolRef, ToolHandler] = {}
         self._hosted: dict[ToolRef, HostedTool] = {}
         self._skills: set[ToolRef] = set()
+        self._skill_paths: dict[ToolRef, str] = {}
         self._skill_scripts: dict[ToolRef, tuple[str, ...]] = {}
         self._conversations: frozenset[ToolRef] = frozenset()
         self._managed_declarations: frozenset[ToolRef] = frozenset()
@@ -88,6 +90,7 @@ class AbilityAccess(MemberAccessMixin):
         managed_effects: Iterable[ToolRef] = (),
         managed_declarations: Iterable[ToolRef] = (),
         hosted: Mapping[ToolRef, HostedTool] | None = None,
+        skill_paths: Mapping[ToolRef, str] | None = None,
         skill_scripts: Mapping[ToolRef, tuple[str, ...]] | None = None,
         transactional_actions: Iterable[ToolRef] = (),
     ) -> None:
@@ -95,6 +98,7 @@ class AbilityAccess(MemberAccessMixin):
         self._package_handlers = dict(handlers)
         self._hosted = dict(hosted or {})
         self._skills = set(skills)
+        self._skill_paths = dict(skill_paths or {})
         self._skill_scripts = dict(skill_scripts or {})
         self._conversations = frozenset(conversations)
         self._readonly = frozenset(readonly) & handlers.keys()
@@ -251,30 +255,32 @@ class AbilityAccess(MemberAccessMixin):
         require_agent(self._db, agent_id)
         return self._validate_bound_entries(self._bound_entries(agent_id))
 
-    def bound_skill_catalog(self, agent_id: str) -> tuple[tuple[ToolRef, str], ...]:
-        """读取全部已绑定技能的目录摘要，缺实现或缺说明时显式失败。"""
+    def bound_skill_catalog(self, agent_id: str) -> tuple[SkillSummary, ...]:
+        """读取全部已绑定技能的目录摘要，缺实现、说明或路径时显式失败。"""
         require_agent(self._db, agent_id)
-        result: list[tuple[ToolRef, str]] = []
+        result: list[SkillSummary] = []
         for entry in self._bound_entries(agent_id):
             ref = bound_member_ref(entry)
+            path = self._skill_paths.get(ref)
             skill = self.skill_available(ref)
             if not skill:
                 component = self.component_tools.version(ref.package, ref.version)
                 skill = bool(
                     component and component.definition and ref.member in component.definition.skills
                 )
+                path = component.skill_paths().get(ref) if component and skill else None
             if not skill:
                 continue
             problem = self.member_problem(ref)
             spec = self.catalog.tool_spec(ref)
-            if problem is None and spec is None:
+            if problem is None and (spec is None or path is None):
                 problem = "技能说明未装配"
-            if problem is not None or spec is None:
+            if problem is not None or spec is None or path is None:
                 raise CoreError(
                     "BOUND_MEMBER_MISSING",
                     f"绑定的能力成员缺失：{member_label(entry)}（{problem}）",
                 )
-            result.append((ref, spec.description))
+            result.append(SkillSummary(ref.member, spec.description, path))
         return tuple(result)
 
     def apply_template_grants(self, agent_id: str, refs: Iterable[ToolRef]) -> None:

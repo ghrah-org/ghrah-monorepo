@@ -23,6 +23,7 @@ from ghrah.legacy.ability.package.installed_store import (
 )
 from ghrah.legacy.ability.package.paths import check_relative_path
 from ghrah.legacy.ability.package.schema_fields import DEFINITION_FILE_NAME
+from ghrah.legacy.ability.records import ToolRef
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +61,18 @@ class PackageVersion:
         if f"sha256:{hashlib.sha256(data).hexdigest()}" != expected:
             raise ValueError("能力包文件摘要已改变")
         return data
+
+    def skill_paths(self) -> dict[ToolRef, str]:
+        """返回精确技能引用对应的正文展示路径。"""
+        if self.definition is None:
+            return {}
+        prefix = f"{self.namespace}/{self.name or self.namespace}/"
+        if self.origin != "builtin":
+            prefix += f"{self.version}/"
+        return {
+            ToolRef(self.full_name, self.version, key): prefix + skill.body.path
+            for key, skill in self.definition.skills.items()
+        }
 
     def available(self) -> bool:
         """校验安装记录和实际版本目录仍与捕获结果一致。"""

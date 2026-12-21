@@ -1,7 +1,6 @@
 """在每次模型请求前注入实例绑定的 Skill 目录摘要。"""
 
-import json
-from dataclasses import asdict, replace
+from dataclasses import replace
 
 from ghrah.legacy.ability.access import AbilityAccess
 from ghrah.legacy.agents.entity.turn_state import ModelInput
@@ -34,14 +33,14 @@ def bound_skills_message(abilities: AbilityAccess, agent_id: str) -> str | None:
     lines = [
         "<system-reminder>",
         "<available_skills>",
-        "以下 Skill 已绑定到当前 Agent，仅列出名称、用途与精确引用；正文不会随请求注入。"
-        "需要使用某个技能时，调用已提供的 `load_skill` 按需读取，"
-        "并按工具参数要求传技能名或精确引用。",
+        "以下 Skill 已绑定到当前 Agent，仅列出名称、用途与正文路径；正文不会随请求注入。"
+        "需要使用某个技能时，先调用 `search_skills` 获取精确引用，"
+        "再调用 `load_skill` 按需读取。",
     ]
-    for ref, description in skills:
-        encoded = json.dumps(asdict(ref), ensure_ascii=False, separators=(",", ":"))
-        summary = " ".join(description.split()) or "未提供用途说明"
-        lines.append(f"- `{ref.member}`: {summary}")
-        lines.append(f"  ref: `{encoded}`")
+    for skill in skills:
+        description = " ".join(skill.description.split()) or "未提供用途说明"
+        lines.append(f"- name: {skill.name}")
+        lines.append(f"  description: {description}")
+        lines.append(f"  path: {skill.path}")
     lines.extend(("</available_skills>", "</system-reminder>"))
     return "\n".join(lines)

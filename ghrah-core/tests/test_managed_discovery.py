@@ -99,9 +99,9 @@ async def test_managed_discovery_lists_exact_versions_and_executes_unbound_targe
                 if not any(isinstance(item, ToolResult) for item in inputs):
                     assert user is inputs[-1]
                     assert user.text.startswith("读取\n\n<system-reminder>\n<available_skills>")
-                    encoded = json.dumps(asdict(SKILL), ensure_ascii=False, separators=(",", ":"))
-                    assert f"ref: `{encoded}`" in user.text
-                    assert user.text.count("- `ability-package-development-guide`: ") == 1
+                    assert "- name: ability-package-development-guide" in user.text
+                    assert "ref:" not in user.text and "{" not in user.text
+                    assert user.text.count("- name: ability-package-development-guide") == 1
                     assert "# Ability 包开发指南" not in user.text
                     assert "<bound_skills>" not in user.text and "<skill " not in user.text
                     return _reply(
@@ -113,7 +113,7 @@ async def test_managed_discovery_lists_exact_versions_and_executes_unbound_targe
                     )
                 assert isinstance(inputs[-1], ToolResult)
                 assert user.text.startswith("读取\n\n<system-reminder>\n<available_skills>")
-                assert user.text.count("- `ability-package-development-guide`: ") == 1
+                assert user.text.count("- name: ability-package-development-guide") == 1
                 assert "# Ability 包开发指南" not in user.text
                 assert [item for item in inputs if isinstance(item, Message)] == [user]
                 results = {

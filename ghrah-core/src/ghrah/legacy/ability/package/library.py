@@ -120,7 +120,7 @@ class AbilityLibrary:
         handlers: dict[ToolRef, ToolHandler] = {}
         hosted: dict[ToolRef, HostedTool] = {}
         declarations: set[ToolRef] = set()
-        skills: set[ToolRef] = set()
+        skills: dict[ToolRef, str] = {}
         components = {
             (row.full_name, row.version): row
             for row in self._core.abilities.component_tools.versions()
@@ -176,13 +176,14 @@ class AbilityLibrary:
             hosted[RUN_SCRIPT] = run_script_handler(self._core, self)
         self._core.abilities.replace_package_members(
             handlers,
-            skills,
+            skills.keys(),
             conversations=conversations,
             readonly=readonly,
             managed_effects=(DIRECTED_SEND,) if DIRECTED_SEND in declared else (),
             managed_declarations=declared | declarations,
             hosted=hosted,
             skill_scripts=scripts,
+            skill_paths=skills,
             transactional_actions=declared.intersection(TRANSACTIONAL_ACTIONS),
         )
         changed = (self._available, self._rows) != (available, loaded)
@@ -332,7 +333,7 @@ class AbilityLibrary:
         handlers: dict[ToolRef, ToolHandler],
         hosted: dict[ToolRef, HostedTool],
         declarations: set[ToolRef],
-        skills: set[ToolRef],
+        skills: dict[ToolRef, str],
     ) -> None:
         definition = row.definition
         if definition is None or row.problem is not None or row.digest is None:
@@ -373,7 +374,7 @@ class AbilityLibrary:
             if source is not None:
                 handlers[ref] = source
                 hosted[ref] = source
-        skills.update(ToolRef(row.full_name, row.version, key) for key in definition.skills)
+        skills.update(row.skill_paths())
 
     def _script_keys(
         self, rows: Mapping[tuple[str, str], PackageVersion]
