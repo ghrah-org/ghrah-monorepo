@@ -2,11 +2,11 @@
 
 from dataclasses import dataclass
 
-from ghrah.entity.common import InputDTO
+from ghrah.entity.common import DTO
 
 
 @dataclass(frozen=True, slots=True)
-class AgentCreateInputDTO(InputDTO):
+class AgentCreateDTO(DTO):
     """创建受管 Agent 的输入。"""
 
     request_id: str
@@ -21,14 +21,14 @@ class AgentCreateInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class AgentGetInputDTO(InputDTO):
+class AgentGetDTO(DTO):
     """读取受管 Agent 的输入。"""
 
     agent_id: str
 
 
 @dataclass(frozen=True, slots=True)
-class AgentConfigureInputDTO(InputDTO):
+class AgentConfigureDTO(DTO):
     """修改 Agent 基础配置的输入。"""
 
     agent_id: str
@@ -41,7 +41,7 @@ class AgentConfigureInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class AgentExecutionConfigureInputDTO(InputDTO):
+class AgentExecutionConfigureDTO(DTO):
     """修改 Agent 执行配置的输入。"""
 
     agent_id: str
@@ -50,7 +50,7 @@ class AgentExecutionConfigureInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class AgentBranchCreateInputDTO(InputDTO):
+class AgentBranchCreateDTO(DTO):
     """为 Agent 创建分支的输入。"""
 
     agent_id: str
@@ -59,7 +59,7 @@ class AgentBranchCreateInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class AgentBranchConfigurationInputDTO(InputDTO):
+class AgentBranchConfigurationDTO(DTO):
     """读取 Agent 分支配置的输入。"""
 
     agent_id: str
@@ -67,7 +67,7 @@ class AgentBranchConfigurationInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class AgentBranchConfigureInputDTO(InputDTO):
+class AgentBranchConfigureDTO(DTO):
     """修改 Agent 分支配置的输入。"""
 
     agent_id: str
@@ -78,7 +78,7 @@ class AgentBranchConfigureInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class AgentStartInputDTO(InputDTO):
+class AgentStartDTO(DTO):
     """启动受管 Agent 的输入。"""
 
     agent_id: str
@@ -87,7 +87,7 @@ class AgentStartInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class AgentStopInputDTO(InputDTO):
+class AgentStopDTO(DTO):
     """停止受管 Agent 的输入。"""
 
     agent_id: str
@@ -95,7 +95,7 @@ class AgentStopInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class AgentRetireInputDTO(InputDTO):
+class AgentRetireDTO(DTO):
     """退役受管 Agent 的输入。"""
 
     agent_id: str
@@ -103,7 +103,7 @@ class AgentRetireInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class AdmitInputDTO(InputDTO):
+class AdmitDTO(DTO):
     """接纳 Agent 实例的输入；全部字段可选。"""
 
     agent_id: str | None = None
@@ -114,7 +114,7 @@ class AdmitInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class WithdrawInputDTO(InputDTO):
+class WithdrawDTO(DTO):
     """撤回 Agent 实例的输入。"""
 
     domain_id: str
@@ -123,7 +123,7 @@ class WithdrawInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class AgentAbilityUpdateMembersInputDTO(InputDTO):
+class AgentAbilityUpdateMembersDTO(DTO):
     """更新 Agent 实例成员池的输入。"""
 
     agent_id: str

@@ -6,7 +6,7 @@ from ghrah.entity import (
     ActionOutcome,
     CallContext,
 )
-from ghrah.entity.project_input import ProjectModelInputInputDTO
+from ghrah.entity.project_input import ProjectModelInputDTO
 from ghrah.routing.actions import Action
 from ghrah.routing.routes import RouteSpec
 
@@ -23,13 +23,13 @@ class ProjectInputFacade:
         return (
             RouteSpec(
                 Action.PROJECT_MODEL_INPUT,
-                ProjectModelInputInputDTO,
+                ProjectModelInputDTO,
                 self.project_model_input,
             ),
         )
 
     def project_model_input(
-        self, context: CallContext, arguments: ProjectModelInputInputDTO
+        self, context: CallContext, arguments: ProjectModelInputDTO
     ) -> ActionOutcome:
         """按一次性许可把模型输入快照写入本次共享映射窗口。"""
         window = self._model_inputs.publish(

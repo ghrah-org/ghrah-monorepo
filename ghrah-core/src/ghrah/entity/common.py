@@ -1,6 +1,6 @@
 """跨层共享的中性调用上下文与结果信封。"""
 
-from dataclasses import MISSING, dataclass, fields
+from dataclasses import MISSING, dataclass, fields, is_dataclass
 from typing import Any, Literal
 
 Effect = Literal["NO_EFFECT", "EFFECT_OCCURRED", "UNKNOWN"]
@@ -8,7 +8,7 @@ type JsonValue = None | bool | int | float | str | list[JsonValue] | dict[str, J
 
 
 @dataclass(frozen=True, slots=True)
-class InputDTO:
+class DTO:
     """路由输入 DTO 的公共边界；字段由各动作自己声明，不承载业务行为。"""
 
     def as_wire(self) -> dict[str, Any]:
@@ -56,6 +56,42 @@ class CallContext:
             scheme_id=scheme_id,
             provider_object_id=provider_object_id,
         )
+
+
+class VO:
+    """路由输出 VO 的公共边界；字段由各动作声明，并保留未建模的线上字段。"""
+
+    __slots__ = ("_extra", "_present")
+
+    def as_wire(self) -> dict[str, Any]:
+        """还原为协议线上字典，保留解码时实际出现的字段与扩展字段。"""
+        present = getattr(self, "_present", None)
+        wire: dict[str, Any] = {}
+        for item in fields(self):
+            if present is not None and item.name not in present:
+                continue
+            wire[item.name] = _output_value(getattr(self, item.name))
+        wire.update(getattr(self, "_extra", {}))
+        return wire
+
+
+def _output_value(value: Any) -> Any:
+    """把输出 VO 的嵌套值还原为可与 JSON 互操作的结构。"""
+    if isinstance(value, VO):
+        return value.as_wire()
+    if isinstance(value, list):
+        return [_output_value(item) for item in value]
+    if isinstance(value, tuple):
+        return [_output_value(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _output_value(item) for key, item in value.items()}
+    if is_dataclass(value) and not isinstance(value, type):
+        return {
+            item.name: _output_value(getattr(value, item.name))
+            for item in fields(value)
+            if item.init
+        }
+    return value
 
 
 @dataclass(frozen=True, slots=True)

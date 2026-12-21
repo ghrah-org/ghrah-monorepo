@@ -12,7 +12,7 @@ from ghrah.entity import (
 from ghrah.routing.actions import Action
 from ghrah.routing.codec import (
     decode_input,
-    encode_output,
+    encode_vo,
 )
 from ghrah.routing.errors import (
     InvalidActionError,
@@ -57,7 +57,7 @@ class Dispatcher:
         result = spec.handler(context, payload)
         if isawaitable(result):
             result = await result
-        return encode_output(result)
+        return encode_vo(result)
 
     def dispatch_sync(
         self, action: str | Action, context: CallContext, arguments: object
@@ -70,4 +70,4 @@ class Dispatcher:
             if close is not None:
                 close()
             raise RoutingError("INTERNAL_ERROR", "同步映射动作不能返回异步结果")
-        return encode_output(result)
+        return encode_vo(result)

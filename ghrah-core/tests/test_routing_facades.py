@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from typing import Any, get_args, get_origin, get_type_hints
 
 import pytest
-from ghrah.entity import ActionOutcome, CallContext, InputDTO
+from ghrah.entity import DTO, ActionOutcome, CallContext
 from ghrah.routing import Action
 from ghrah.routing.facades import (
     AbilityFacade,
@@ -73,7 +73,7 @@ def _sample_dto(dto_type: type[Any]) -> Any:
 
 @pytest.mark.asyncio
 async def test_all_facade_routes_declare_unique_typed_input_dtos() -> None:
-    """每个路由必须声明 InputDTO 子类，且不能复用其他动作的输入类型。"""
+    """每个路由必须声明 DTO 子类，且不能复用其他动作的输入类型。"""
     context = CallContext.for_test(principal="root", caller_domain_id="domain")
     facades = [
         AbilityFacade(
@@ -108,7 +108,7 @@ async def test_all_facade_routes_declare_unique_typed_input_dtos() -> None:
     all_actions: set[Action] = set()
     for facade in facades:
         for spec in facade.routes():
-            assert issubclass(spec.input_type, InputDTO)
+            assert issubclass(spec.input_type, DTO)
             assert spec.input_type not in seen, (spec.action, seen.get(spec.input_type))
             seen[spec.input_type] = spec.action
             all_actions.add(spec.action)
@@ -153,8 +153,9 @@ async def test_ability_facade_delegates_each_action_once() -> None:
         calls.clear()
         effect = "EFFECT_OCCURRED" if spec.action in IMPORT_ACTIONS else "NO_EFFECT"
         result = await spec.handler(context, dto)
-        assert result == ActionOutcome(
-            {"changed": True} if effect == "EFFECT_OCCURRED" else {"ok": True}, effect
+        assert result.effect == effect
+        assert result.value.as_wire() == (
+            {"changed": True} if effect == "EFFECT_OCCURRED" else {"ok": True}
         )
         assert calls == [
             ("import", "domain", spec.action.value, wire)
@@ -206,7 +207,8 @@ async def test_agent_executor_and_lifecycle_facades_preserve_action_and_permissi
         wire = dto.as_wire()
         calls.clear()
         result = await spec.handler(context, dto)
-        assert result == ActionOutcome({"changed": True}, "EFFECT_OCCURRED")
+        assert result.effect == "EFFECT_OCCURRED"
+        assert result.value.as_wire() == {"changed": True}
         if spec.action in CONTROL_ACTIONS:
             assert calls == [(spec.action.value, wire)]
         else:
@@ -233,10 +235,12 @@ async def test_agent_executor_and_lifecycle_facades_preserve_action_and_permissi
         result = await spec.handler(context, dto)
         if spec.action is Action.REGISTER_EXECUTOR:
             assert calls == [("register", "root", wire)]
-            assert result == ActionOutcome({"changed": True}, "NO_EFFECT")
+            assert result.value.as_wire() == {"changed": True}
+            assert result.effect == "NO_EFFECT"
         else:
             assert calls == [("lifecycle", spec.action.value, wire)]
-            assert result == ActionOutcome({"changed": False}, "NO_EFFECT")
+            assert result.value.as_wire() == {"changed": False}
+            assert result.effect == "NO_EFFECT"
 
     published: list[dict[str, Any]] = []
 
@@ -250,7 +254,8 @@ async def test_agent_executor_and_lifecycle_facades_preserve_action_and_permissi
     dto = _sample_dto(spec.input_type)
     result = await spec.handler(context, dto)
     assert published == [dto.as_wire()]
-    assert result == ActionOutcome({"url": "http://example.test"}, "EFFECT_OCCURRED")
+    assert result.effect == "EFFECT_OCCURRED"
+    assert result.value.as_wire() == {"url": "http://example.test"}
 
 
 @pytest.mark.asyncio

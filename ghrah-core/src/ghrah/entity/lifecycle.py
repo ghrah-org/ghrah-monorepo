@@ -2,11 +2,11 @@
 
 from dataclasses import dataclass
 
-from ghrah.entity.common import InputDTO
+from ghrah.entity.common import DTO
 
 
 @dataclass(frozen=True, slots=True)
-class PublishInputDTO(InputDTO):
+class PublishDTO(DTO):
     """发布 Core 受管构件到观测壳的输入；字段均可选。"""
 
     observer_domain: str | None = None

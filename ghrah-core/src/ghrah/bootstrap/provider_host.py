@@ -3,7 +3,7 @@
 import sqlite3
 from typing import Any
 
-from ghrah.entity import CallContext
+from ghrah.entity import VO, CallContext
 from ghrah.legacy.errors import CoreError
 from ghrah.routing.actions import Action
 from ghrah.routing.dispatch import Dispatcher
@@ -70,7 +70,8 @@ class CoreProviderHost:
             )
         except (CoreError, sqlite3.Error) as exc:
             raise self._fault(exc) from exc
-        return ProviderResult(outcome.value, outcome.effect)
+        value = outcome.value.as_wire() if isinstance(outcome.value, VO) else outcome.value
+        return ProviderResult(value, outcome.effect)
 
     def map_input(
         self,
@@ -92,6 +93,8 @@ class CoreProviderHost:
         except (CoreError, sqlite3.Error) as exc:
             raise self._fault(exc) from exc
         window = outcome.value
+        if isinstance(window, VO):
+            window = window.as_wire()
         if not isinstance(window, MappingWindow):
             raise ProviderFault("INTERNAL_ERROR", "模型输入映射返回了无效窗口", effect="NO_EFFECT")
         return window

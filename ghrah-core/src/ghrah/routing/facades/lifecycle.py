@@ -7,7 +7,7 @@ from ghrah.entity import (
     ActionOutcome,
     CallContext,
 )
-from ghrah.entity.lifecycle import PublishInputDTO
+from ghrah.entity.lifecycle import PublishDTO
 from ghrah.legacy.errors import CoreError
 from ghrah.routing.actions import Action
 from ghrah.routing.facades.base import as_outcome
@@ -26,10 +26,10 @@ class LifecycleFacade:
 
     def routes(self) -> tuple[RouteSpec, ...]:
         """显式列出生命周期发布动作路由。"""
-        return (RouteSpec(Action.PUBLISH, PublishInputDTO, self.publish),)
+        return (RouteSpec(Action.PUBLISH, PublishDTO, self.publish),)
 
-    async def publish(self, context: CallContext, arguments: PublishInputDTO) -> ActionOutcome:
+    async def publish(self, context: CallContext, arguments: PublishDTO) -> ActionOutcome:
         """发布 Core 受管构件到观测壳。"""
         if context.principal != self._administrator:
             raise CoreError("ACCESS_DENIED", "需要系统管理权限")
-        return as_outcome(await self._publish(dict(arguments.as_wire())))
+        return as_outcome(await self._publish(dict(arguments.as_wire())), Action.PUBLISH)

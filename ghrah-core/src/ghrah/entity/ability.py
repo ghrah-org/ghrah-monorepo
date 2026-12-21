@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from ghrah.entity.common import InputDTO
+from ghrah.entity.common import DTO
 
 CATALOG_ACTIONS = (
     "catalog_list",
@@ -37,26 +37,26 @@ def local_member(package: str, member: object) -> str:
 
 
 @dataclass(frozen=True, slots=True)
-class CatalogListInputDTO(InputDTO):
+class CatalogListDTO(DTO):
     """读取能力目录列表的输入。"""
 
     cursor: dict | None = None
 
 
 @dataclass(frozen=True, slots=True)
-class CatalogGroupsInputDTO(InputDTO):
+class CatalogGroupsDTO(DTO):
     """读取能力目录分组的输入。"""
 
 
 @dataclass(frozen=True, slots=True)
-class CatalogMemberInputDTO(InputDTO):
+class CatalogMemberDTO(DTO):
     """读取单个目录成员说明的输入。"""
 
     ref: dict
 
 
 @dataclass(frozen=True, slots=True)
-class CatalogProfileInputDTO(InputDTO):
+class CatalogProfileDTO(DTO):
     """读取能力包或成员配置档的输入。"""
 
     package: str
@@ -64,7 +64,7 @@ class CatalogProfileInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class CatalogReloadInputDTO(InputDTO):
+class CatalogReloadDTO(DTO):
     """重新装载能力目录的输入。"""
 
     package: str | None = None
@@ -72,19 +72,19 @@ class CatalogReloadInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class CatalogImportStatusInputDTO(InputDTO):
+class CatalogImportStatusDTO(DTO):
     """读取当前导入事务状态的输入。"""
 
 
 @dataclass(frozen=True, slots=True)
-class ImportBeginInputDTO(InputDTO):
+class ImportBeginDTO(DTO):
     """开始一次能力包导入的输入。"""
 
     filename: str
 
 
 @dataclass(frozen=True, slots=True)
-class ImportAppendInputDTO(InputDTO):
+class ImportAppendDTO(DTO):
     """向导入事务追加数据块的输入。"""
 
     upload_id: str
@@ -92,14 +92,14 @@ class ImportAppendInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class ImportFinishInputDTO(InputDTO):
+class ImportFinishDTO(DTO):
     """校验并完成能力包导入的输入。"""
 
     upload_id: str
 
 
 @dataclass(frozen=True, slots=True)
-class ImportAbortInputDTO(InputDTO):
+class ImportAbortDTO(DTO):
     """中止并清理能力包导入的输入。"""
 
     upload_id: str
@@ -108,16 +108,16 @@ class ImportAbortInputDTO(InputDTO):
 __all__ = [
     "CATALOG_ACTIONS",
     "MEMBER_KEYS",
-    "CatalogGroupsInputDTO",
-    "CatalogImportStatusInputDTO",
-    "CatalogListInputDTO",
-    "CatalogMemberInputDTO",
-    "CatalogProfileInputDTO",
-    "CatalogReloadInputDTO",
-    "ImportAbortInputDTO",
-    "ImportAppendInputDTO",
-    "ImportBeginInputDTO",
-    "ImportFinishInputDTO",
+    "CatalogGroupsDTO",
+    "CatalogImportStatusDTO",
+    "CatalogListDTO",
+    "CatalogMemberDTO",
+    "CatalogProfileDTO",
+    "CatalogReloadDTO",
+    "ImportAbortDTO",
+    "ImportAppendDTO",
+    "ImportBeginDTO",
+    "ImportFinishDTO",
     "local_member",
     "package_name",
     "qualified_member",

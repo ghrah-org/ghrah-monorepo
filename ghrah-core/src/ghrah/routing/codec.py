@@ -1,4 +1,4 @@
-"""路由层唯一的入参解码器：原始映射 → 分动作 InputDTO。"""
+"""路由层唯一的入参解码器：原始映射 → 分动作 DTO。"""
 
 import types
 import typing
@@ -6,11 +6,13 @@ from collections.abc import Mapping
 from dataclasses import MISSING, fields, is_dataclass
 from typing import Any, Union, get_args, get_origin, get_type_hints
 
-from ghrah.entity import ActionOutcome
+from ghrah.entity import VO, ActionOutcome
+from ghrah.routing.actions import Action
 from ghrah.routing.errors import (
     InvalidArgumentsError,
     RoutingError,
 )
+from ghrah.routing.vo_contract import VO_TYPES
 
 _NONE_TYPE = type(None)
 _UNION_ORIGINS = (Union, types.UnionType)
@@ -180,8 +182,43 @@ def _coerce_resolved(annotation: str, value: Any, path: str) -> Any:
     return _coerce(resolved, value, path)
 
 
-def encode_output(result: object) -> ActionOutcome:
-    """确认门面返回统一的 ActionOutcome，而不是裸 dict 或内核结果。"""
+def decode_vo(action: Action, value: object) -> object:
+    """把下游原始结果转换为动作声明的输出 VO，并保留扩展字段用于线上回写。"""
+    from ghrah_kernel.mapping import MappingWindow
+
+    output_type = VO_TYPES[action]
+    if output_type is MappingWindow:
+        return value
+    if isinstance(value, output_type):
+        return value
+    if not isinstance(value, Mapping):
+        raise RoutingError("INTERNAL_ERROR", f"Core 动作 {action.value} 的输出不是映射")
+    hints = get_type_hints(output_type)
+    declared = {item.name for item in fields(output_type) if item.init}
+    values: dict[str, Any] = {}
+    extras: dict[str, Any] = {}
+    for key, item in value.items():
+        if not isinstance(key, str):
+            raise RoutingError("INTERNAL_ERROR", f"Core 动作 {action.value} 的输出键必须为字符串")
+        if key in declared:
+            values[key] = _coerce(hints.get(key, Any), item, key)
+        else:
+            extras[key] = item
+    try:
+        vo = output_type(**values)
+    except (TypeError, ValueError) as exc:
+        raise RoutingError("INTERNAL_ERROR", f"Core 动作输出无法构造 VO: {exc}") from exc
+    object.__setattr__(vo, "_extra", extras)
+    object.__setattr__(vo, "_present", frozenset(values))
+    return vo
+
+
+def encode_vo(result: object) -> ActionOutcome:
+    """确认门面返回统一结果，且结果值已经是显式声明的输出类型。"""
+    from ghrah_kernel.mapping import MappingWindow
+
     if not isinstance(result, ActionOutcome):
         raise RoutingError("INTERNAL_ERROR", "Core 门面必须返回 ActionOutcome")
+    if not isinstance(result.value, (VO, MappingWindow)):
+        raise RoutingError("INTERNAL_ERROR", "Core 门面输出值必须是声明的输出 VO")
     return result

@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from ghrah.entity.common import InputDTO
+from ghrah.entity.common import DTO
 
 MOUNT = "/scheme/message/default"
 SEND = "message_send"
@@ -32,7 +32,7 @@ ROOM_INPUT_KINDS = frozenset(
 
 
 @dataclass(frozen=True, slots=True)
-class MessageSendInputDTO(InputDTO):
+class MessageSendDTO(DTO):
     """发送消息动作的路由输入。"""
 
     targets: list[dict]
@@ -43,7 +43,7 @@ class MessageSendInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class MessageGetInputDTO(InputDTO):
+class MessageGetDTO(DTO):
     """读取消息动作的路由输入。"""
 
     message_id: str
@@ -51,7 +51,7 @@ class MessageGetInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class MessageSendFromInputDTO(InputDTO):
+class MessageSendFromDTO(DTO):
     """以指定来源身份发送消息动作的路由输入。"""
 
     agent_id: str
@@ -65,7 +65,7 @@ class MessageSendFromInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class MessageGetSentInputDTO(InputDTO):
+class MessageGetSentDTO(DTO):
     """读取已发送消息记录动作的路由输入。"""
 
     agent_id: str
@@ -74,7 +74,7 @@ class MessageGetSentInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class MessageCommitManagedInputDTO(InputDTO):
+class MessageCommitManagedDTO(DTO):
     """提交受管消息效果动作的路由输入。"""
 
     address: dict
@@ -82,7 +82,7 @@ class MessageCommitManagedInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class RoomMessageAppendInputDTO(InputDTO):
+class RoomMessageAppendDTO(DTO):
     """向房间追加消息动作的路由输入。"""
 
     project_id: str
@@ -96,7 +96,7 @@ class RoomMessageAppendInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class RoomTranscriptReadInputDTO(InputDTO):
+class RoomTranscriptReadDTO(DTO):
     """读取房间对话记录动作的路由输入。"""
 
     project_id: str
@@ -107,7 +107,7 @@ class RoomTranscriptReadInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class RoomBranchCheckInputDTO(InputDTO):
+class RoomBranchCheckDTO(DTO):
     """读取房间分支检查结果动作的路由输入。"""
 
     agent_id: str
@@ -115,7 +115,7 @@ class RoomBranchCheckInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class RoomHistoryArchiveInputDTO(InputDTO):
+class RoomHistoryArchiveDTO(DTO):
     """归档房间历史动作的路由输入。"""
 
     project_id: str
@@ -123,7 +123,7 @@ class RoomHistoryArchiveInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class RoomInputRespondInputDTO(InputDTO):
+class RoomInputRespondDTO(DTO):
     """提交房间人工输入响应动作的路由输入。"""
 
     project_id: str
@@ -135,7 +135,7 @@ class RoomInputRespondInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class RoomModelAttachmentInputDTO(InputDTO):
+class RoomModelAttachmentDTO(DTO):
     """读取模型请求引用的房间附件动作的路由输入。"""
 
     token: str

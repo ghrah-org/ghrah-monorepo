@@ -2,18 +2,18 @@
 
 from dataclasses import dataclass
 
-from ghrah.entity.common import InputDTO
+from ghrah.entity.common import DTO
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentModelInputDTO(InputDTO):
+class ProjectAgentModelDTO(DTO):
     """读取项目 Agent 模型端点与配置修订的输入。"""
 
     agent_id: str
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentUsageInputDTO(InputDTO):
+class ProjectAgentUsageDTO(DTO):
     """读取项目 Agent 模型用量的输入。"""
 
     agent_id: str
@@ -22,7 +22,7 @@ class ProjectAgentUsageInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentBranchTranscriptInputDTO(InputDTO):
+class ProjectAgentBranchTranscriptDTO(DTO):
     """读取分支对话记录的输入。"""
 
     agent_id: str
@@ -33,7 +33,7 @@ class ProjectAgentBranchTranscriptInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentChainBranchesInputDTO(InputDTO):
+class ProjectAgentChainBranchesDTO(DTO):
     """读取分支目录的输入。"""
 
     agent_id: str
@@ -42,7 +42,7 @@ class ProjectAgentChainBranchesInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentChainHistoryInputDTO(InputDTO):
+class ProjectAgentChainHistoryDTO(DTO):
     """读取链历史的输入。"""
 
     agent_id: str
@@ -52,7 +52,7 @@ class ProjectAgentChainHistoryInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentChainNodeInputDTO(InputDTO):
+class ProjectAgentChainNodeDTO(DTO):
     """读取链上单个节点的输入。"""
 
     agent_id: str
@@ -62,7 +62,7 @@ class ProjectAgentChainNodeInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentChainTopologyInputDTO(InputDTO):
+class ProjectAgentChainTopologyDTO(DTO):
     """读取链拓扑的输入。"""
 
     agent_id: str
@@ -70,7 +70,7 @@ class ProjectAgentChainTopologyInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentChainTurnInputDTO(InputDTO):
+class ProjectAgentChainTurnDTO(DTO):
     """读取链上轮次信息的输入。"""
 
     agent_id: str
@@ -82,7 +82,7 @@ class ProjectAgentChainTurnInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentAbilityListInputDTO(InputDTO):
+class ProjectAgentAbilityListDTO(DTO):
     """读取项目 Agent 成员能力列表的输入。"""
 
     agent_id: str
@@ -90,7 +90,7 @@ class ProjectAgentAbilityListInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentChainForkInputDTO(InputDTO):
+class ProjectAgentChainForkDTO(DTO):
     """派生新分支的输入。"""
 
     agent_id: str
@@ -102,7 +102,7 @@ class ProjectAgentChainForkInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentBranchConfigurationInputDTO(InputDTO):
+class ProjectAgentBranchConfigurationDTO(DTO):
     """读取分支配置的输入。"""
 
     agent_id: str
@@ -110,7 +110,7 @@ class ProjectAgentBranchConfigurationInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentBranchConfigureInputDTO(InputDTO):
+class ProjectAgentBranchConfigureDTO(DTO):
     """修改分支配置的输入。"""
 
     agent_id: str
@@ -123,7 +123,7 @@ class ProjectAgentBranchConfigureInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentBranchUpdateInputDTO(InputDTO):
+class ProjectAgentBranchUpdateDTO(DTO):
     """更新分支元数据的输入。"""
 
     agent_id: str
@@ -134,7 +134,7 @@ class ProjectAgentBranchUpdateInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentTurnPauseInputDTO(InputDTO):
+class ProjectAgentTurnPauseDTO(DTO):
     """暂停轮次的输入。"""
 
     agent_id: str
@@ -150,7 +150,7 @@ class ProjectAgentTurnPauseInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentTurnResumeInputDTO(InputDTO):
+class ProjectAgentTurnResumeDTO(DTO):
     """恢复轮次的输入。"""
 
     agent_id: str
@@ -166,7 +166,7 @@ class ProjectAgentTurnResumeInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentTurnAbortInputDTO(InputDTO):
+class ProjectAgentTurnAbortDTO(DTO):
     """中止轮次的输入。"""
 
     agent_id: str
@@ -182,7 +182,7 @@ class ProjectAgentTurnAbortInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentBranchCompactInputDTO(InputDTO):
+class ProjectAgentBranchCompactDTO(DTO):
     """启动分支压缩的输入。"""
 
     agent_id: str
@@ -192,7 +192,7 @@ class ProjectAgentBranchCompactInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentBranchCompactionStatusInputDTO(InputDTO):
+class ProjectAgentBranchCompactionStatusDTO(DTO):
     """读取分支压缩状态的输入。"""
 
     agent_id: str
@@ -201,7 +201,7 @@ class ProjectAgentBranchCompactionStatusInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentBranchDefaultInputDTO(InputDTO):
+class ProjectAgentBranchDefaultDTO(DTO):
     """读取或重置分支默认值的输入。"""
 
     agent_id: str
@@ -209,7 +209,7 @@ class ProjectAgentBranchDefaultInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectAgentBranchDirectoryInputDTO(InputDTO):
+class ProjectAgentBranchDirectoryDTO(DTO):
     """读取项目 Agent 分支目录的输入。"""
 
     agent_id: str

@@ -3,12 +3,12 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from ghrah.entity.common import InputDTO, JsonValue
+from ghrah.entity.common import DTO, JsonValue
 from ghrah.legacy.errors import CoreError
 
 
 @dataclass(frozen=True, slots=True)
-class RegisterExecutorInputDTO(InputDTO):
+class RegisterExecutorDTO(DTO):
     """登记执行器能力包引用的输入。"""
 
     contract: str
@@ -16,7 +16,7 @@ class RegisterExecutorInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class AdmitExecutorInputDTO(InputDTO):
+class AdmitExecutorDTO(DTO):
     """接纳执行器实例的输入。"""
 
     service: str
@@ -25,7 +25,7 @@ class AdmitExecutorInputDTO(InputDTO):
 
 
 @dataclass(frozen=True, slots=True)
-class WithdrawExecutorInputDTO(InputDTO):
+class WithdrawExecutorDTO(DTO):
     """撤回执行器实例接纳的输入。"""
 
     service: str

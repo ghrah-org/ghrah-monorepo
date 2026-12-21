@@ -7,20 +7,20 @@ from ghrah.entity import (
     CallContext,
 )
 from ghrah.entity.agent import (
-    AdmitInputDTO,
-    AgentBranchConfigurationInputDTO,
-    AgentBranchConfigureInputDTO,
-    AgentBranchCreateInputDTO,
-    AgentConfigureInputDTO,
-    AgentCreateInputDTO,
-    AgentExecutionConfigureInputDTO,
-    AgentGetInputDTO,
-    AgentRetireInputDTO,
-    AgentStartInputDTO,
-    AgentStopInputDTO,
-    WithdrawInputDTO,
+    AdmitDTO,
+    AgentBranchConfigurationDTO,
+    AgentBranchConfigureDTO,
+    AgentBranchCreateDTO,
+    AgentConfigureDTO,
+    AgentCreateDTO,
+    AgentExecutionConfigureDTO,
+    AgentGetDTO,
+    AgentRetireDTO,
+    AgentStartDTO,
+    AgentStopDTO,
+    WithdrawDTO,
 )
-from ghrah.entity.common import InputDTO
+from ghrah.entity.common import DTO
 from ghrah.legacy.errors import CoreError
 from ghrah.routing.actions import Action
 from ghrah.routing.facades.base import as_outcome
@@ -49,35 +49,33 @@ class AgentFacade:
     def routes(self) -> tuple[RouteSpec, ...]:
         """显式列出 Agent 管理与控制动作路由。"""
         return (
-            RouteSpec(Action.AGENT_CREATE, AgentCreateInputDTO, self.agent_create),
-            RouteSpec(Action.AGENT_GET, AgentGetInputDTO, self.agent_get),
-            RouteSpec(Action.AGENT_CONFIGURE, AgentConfigureInputDTO, self.agent_configure),
+            RouteSpec(Action.AGENT_CREATE, AgentCreateDTO, self.agent_create),
+            RouteSpec(Action.AGENT_GET, AgentGetDTO, self.agent_get),
+            RouteSpec(Action.AGENT_CONFIGURE, AgentConfigureDTO, self.agent_configure),
             RouteSpec(
                 Action.AGENT_EXECUTION_CONFIGURE,
-                AgentExecutionConfigureInputDTO,
+                AgentExecutionConfigureDTO,
                 self.agent_execution_configure,
             ),
-            RouteSpec(
-                Action.AGENT_BRANCH_CREATE, AgentBranchCreateInputDTO, self.agent_branch_create
-            ),
+            RouteSpec(Action.AGENT_BRANCH_CREATE, AgentBranchCreateDTO, self.agent_branch_create),
             RouteSpec(
                 Action.AGENT_BRANCH_CONFIGURATION,
-                AgentBranchConfigurationInputDTO,
+                AgentBranchConfigurationDTO,
                 self.agent_branch_configuration,
             ),
             RouteSpec(
                 Action.AGENT_BRANCH_CONFIGURE,
-                AgentBranchConfigureInputDTO,
+                AgentBranchConfigureDTO,
                 self.agent_branch_configure,
             ),
-            RouteSpec(Action.AGENT_START, AgentStartInputDTO, self.agent_start),
-            RouteSpec(Action.AGENT_STOP, AgentStopInputDTO, self.agent_stop),
-            RouteSpec(Action.AGENT_RETIRE, AgentRetireInputDTO, self.agent_retire),
-            RouteSpec(Action.ADMIT, AdmitInputDTO, self.admit),
-            RouteSpec(Action.WITHDRAW, WithdrawInputDTO, self.withdraw),
+            RouteSpec(Action.AGENT_START, AgentStartDTO, self.agent_start),
+            RouteSpec(Action.AGENT_STOP, AgentStopDTO, self.agent_stop),
+            RouteSpec(Action.AGENT_RETIRE, AgentRetireDTO, self.agent_retire),
+            RouteSpec(Action.ADMIT, AdmitDTO, self.admit),
+            RouteSpec(Action.WITHDRAW, WithdrawDTO, self.withdraw),
         )
 
-    async def _managed(self, action: Action, context: CallContext, arguments: InputDTO):
+    async def _managed(self, action: Action, context: CallContext, arguments: DTO):
         try:
             grant = self._identities.grant(context.principal, "system", self._service)
         except ValueError as exc:
@@ -86,74 +84,70 @@ class AgentFacade:
         result = await self._agent_provider.invoke(
             context.principal, action.value, dict(arguments.as_wire()), permissions=permissions
         )
-        return as_outcome(result)
+        return as_outcome(result, action)
 
     def _require_admin(self, context: CallContext) -> None:
         if context.principal != self._administrator:
             raise CoreError("ACCESS_DENIED", "需要系统管理权限")
 
-    async def agent_create(
-        self, context: CallContext, arguments: AgentCreateInputDTO
-    ) -> ActionOutcome:
+    async def agent_create(self, context: CallContext, arguments: AgentCreateDTO) -> ActionOutcome:
         """创建一个受管 Agent。"""
         return await self._managed(Action.AGENT_CREATE, context, arguments)
 
-    async def agent_get(self, context: CallContext, arguments: AgentGetInputDTO) -> ActionOutcome:
+    async def agent_get(self, context: CallContext, arguments: AgentGetDTO) -> ActionOutcome:
         """读取一个受管 Agent。"""
         return await self._managed(Action.AGENT_GET, context, arguments)
 
     async def agent_configure(
-        self, context: CallContext, arguments: AgentConfigureInputDTO
+        self, context: CallContext, arguments: AgentConfigureDTO
     ) -> ActionOutcome:
         """修改 Agent 基础配置。"""
         return await self._managed(Action.AGENT_CONFIGURE, context, arguments)
 
     async def agent_execution_configure(
-        self, context: CallContext, arguments: AgentExecutionConfigureInputDTO
+        self, context: CallContext, arguments: AgentExecutionConfigureDTO
     ) -> ActionOutcome:
         """修改 Agent 执行配置。"""
         return await self._managed(Action.AGENT_EXECUTION_CONFIGURE, context, arguments)
 
     async def agent_branch_create(
-        self, context: CallContext, arguments: AgentBranchCreateInputDTO
+        self, context: CallContext, arguments: AgentBranchCreateDTO
     ) -> ActionOutcome:
         """为 Agent 创建分支。"""
         return await self._managed(Action.AGENT_BRANCH_CREATE, context, arguments)
 
     async def agent_branch_configuration(
-        self, context: CallContext, arguments: AgentBranchConfigurationInputDTO
+        self, context: CallContext, arguments: AgentBranchConfigurationDTO
     ) -> ActionOutcome:
         """读取 Agent 分支配置。"""
         return await self._managed(Action.AGENT_BRANCH_CONFIGURATION, context, arguments)
 
     async def agent_branch_configure(
-        self, context: CallContext, arguments: AgentBranchConfigureInputDTO
+        self, context: CallContext, arguments: AgentBranchConfigureDTO
     ) -> ActionOutcome:
         """修改 Agent 分支配置。"""
         return await self._managed(Action.AGENT_BRANCH_CONFIGURE, context, arguments)
 
-    async def agent_start(
-        self, context: CallContext, arguments: AgentStartInputDTO
-    ) -> ActionOutcome:
+    async def agent_start(self, context: CallContext, arguments: AgentStartDTO) -> ActionOutcome:
         """启动一个受管 Agent。"""
         return await self._managed(Action.AGENT_START, context, arguments)
 
-    async def agent_stop(self, context: CallContext, arguments: AgentStopInputDTO) -> ActionOutcome:
+    async def agent_stop(self, context: CallContext, arguments: AgentStopDTO) -> ActionOutcome:
         """停止一个受管 Agent。"""
         return await self._managed(Action.AGENT_STOP, context, arguments)
 
-    async def agent_retire(
-        self, context: CallContext, arguments: AgentRetireInputDTO
-    ) -> ActionOutcome:
+    async def agent_retire(self, context: CallContext, arguments: AgentRetireDTO) -> ActionOutcome:
         """退役一个受管 Agent。"""
         return await self._managed(Action.AGENT_RETIRE, context, arguments)
 
-    async def admit(self, context: CallContext, arguments: AdmitInputDTO) -> ActionOutcome:
+    async def admit(self, context: CallContext, arguments: AdmitDTO) -> ActionOutcome:
         """由系统管理员接纳一个 Agent 实例。"""
         self._require_admin(context)
-        return as_outcome(await self._admissions.admit(dict(arguments.as_wire())))
+        return as_outcome(await self._admissions.admit(dict(arguments.as_wire())), Action.ADMIT)
 
-    async def withdraw(self, context: CallContext, arguments: WithdrawInputDTO) -> ActionOutcome:
+    async def withdraw(self, context: CallContext, arguments: WithdrawDTO) -> ActionOutcome:
         """由系统管理员撤回一个 Agent 实例。"""
         self._require_admin(context)
-        return as_outcome(await self._admissions.withdraw(dict(arguments.as_wire())))
+        return as_outcome(
+            await self._admissions.withdraw(dict(arguments.as_wire())), Action.WITHDRAW
+        )
