@@ -50,6 +50,7 @@ from ghrah.legacy.core import (
     open_core,
 )
 from ghrah.legacy.persistence.action_chain_archive_maintenance import archive_maintenance
+from ghrah.logging_format import CoreLogFormatter
 from ghrah.project_runtime import room_model_assets
 from ghrah.project_runtime.contracts import SUBJECT_PRINCIPAL
 from ghrah.project_runtime.model_contract import INPUT_ACTION
@@ -69,16 +70,16 @@ def _configure_core_logging(data_dir: Path) -> None:
     """将 Core 受管宿主日志追加到持久文件并同步输出到会话标准错误流。
 
     ``GHRAH_CORE_LOG`` 可覆盖日志文件路径；未设置时写入实例数据目录的
-    ``core.log``，与 ``core.sqlite3`` 同目录。沿用受管模型工作进程的约定，
-    配置根记录器并输出时间、级别、模块与消息。
+    ``core.log``，与 ``core.sqlite3`` 同目录。文件日志保留时间、级别、来源与
+    纯文本主题；终端为主题标签着色加粗，设置 ``NO_COLOR`` 可关闭颜色。
     """
     target = Path(os.environ.get("GHRAH_CORE_LOG") or data_dir / "core.log")
     target.parent.mkdir(parents=True, exist_ok=True)
-    formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
+    fmt = "%(asctime)s %(levelname)s %(name)s %(message)s"
     handler = logging.FileHandler(target, encoding="utf-8")
-    handler.setFormatter(formatter)
+    handler.setFormatter(CoreLogFormatter(color=False, fmt=fmt))
     stream = logging.StreamHandler()
-    stream.setFormatter(formatter)
+    stream.setFormatter(CoreLogFormatter(color=not os.environ.get("NO_COLOR"), fmt=fmt))
     logging.basicConfig(level=logging.INFO, handlers=[handler, stream])
 
 

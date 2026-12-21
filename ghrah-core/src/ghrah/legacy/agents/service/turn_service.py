@@ -42,6 +42,7 @@ from ghrah.legacy.agents.service.ports import ToolModel
 from ghrah.legacy.agents.service.skill_catalog import bound_skills_message
 from ghrah.legacy.agents.service.tool_service import TurnToolService
 from ghrah.legacy.agents.service.turn_budget import TurnBudget
+from ghrah.legacy.agents.service.turn_log import TurnLog
 from ghrah.legacy.agents.service.turn_signal import HardPauseError as _HardPauseError
 from ghrah.legacy.agents.service.turn_signal import TurnSignal
 from ghrah.legacy.chat.actor import (
@@ -58,6 +59,7 @@ from ghrah.legacy.errors import CoreError
 from ghrah.legacy.validation import identifier
 
 logger = logging.getLogger(__name__)
+turn_log = TurnLog(logger)
 
 
 class TurnExecutor:
@@ -168,7 +170,7 @@ class TurnExecutor:
         """
         claim = self._messages.claim(run)
         if claim is None:
-            logger.debug("没有待处理轮次 agent=%s", run.agent_id)
+            turn_log.debug_idle(run.agent_id)
             return None
         return await self.execute(claim, model, TurnSignal())
 
@@ -203,20 +205,19 @@ class TurnExecutor:
         execution = TurnExecution(
             claim, self._state(claim), self._chains.head(claim.turn), human_input
         )
-        logger.info(
-            "轮次开始 turn=%s agent=%s branch=%s delivery=%s resumed=%s",
+        turn_log.turn_started(
             turn_id,
             claim.run.agent_id,
             claim.turn.delivery.branch_id,
             claim.turn.delivery.delivery_id,
-            claim.checkpoint is not None,
+            resumed=claim.checkpoint is not None,
         )
         try:
             # 生成阶段只修改 execution；正常返回意味着 state.reply 已有最终文本。
             await self._generate(execution, model, signal)
             # 生成期间外部可能新写入 pause_mode（例如用户点击暂停），必须重读领取再决定结算方式。
             if self._messages.require_claim(claim).delivery.pause_mode:
-                logger.info("轮次暂停 turn=%s iter=%s", turn_id, execution.state.iterations)
+                turn_log.turn_paused(turn_id, execution.state.iterations)
                 return self._messages.controls.suspend(claim, execution.head, execution.state)
             # 只有 REQUEST 消息需要回复正文；是否放宽大回复由模型端点能力决定。
             completed = self._messages.complete(
@@ -225,19 +226,19 @@ class TurnExecutor:
                 expected_head=execution.head,
                 allow_large_reply=getattr(model, "supports_large_reply", False) is True,
             )
-            logger.info("轮次完成 turn=%s iter=%s", turn_id, execution.state.iterations)
+            turn_log.turn_completed(turn_id, execution.state.iterations)
             return completed
         except TurnStoppedError as stopped:
             # 工具已经把整轮结算完成（如结束任务、等待人类输入），返回那条已落库的记录。
-            logger.info("轮次由工具结算 turn=%s state=%s", turn_id, stopped.turn.delivery.state)
+            turn_log.turn_settled(turn_id, stopped.turn.delivery.state)
             return stopped.turn
         except _HardPauseError:
             # 模型/预算等外部调用被硬暂停取消：保留当前链头与检查点供后续恢复。
-            logger.info("轮次硬暂停 turn=%s iter=%s", turn_id, execution.state.iterations)
+            turn_log.turn_hard_paused(turn_id, execution.state.iterations)
             return self._messages.controls.suspend(claim, execution.head, execution.state)
         except asyncio.CancelledError:
             # 宿主取消正在执行的协程：尽量释放仍归自己持有的领取，避免留下假占用。
-            logger.warning("轮次被取消 turn=%s", turn_id)
+            turn_log.turn_cancelled(turn_id)
             try:
                 self._messages.abort_claim(claim)
             except CoreError as exc:
@@ -248,7 +249,7 @@ class TurnExecutor:
         except (CoreError, ModelError) as exc:
             # 领取或轮次已换代：不能把旧执行现场写成新代次的终态，交给上层重新领取。
             if exc.code in ("STALE_AGENT_RUN", "STALE_DELIVERY"):
-                logger.warning("轮次领取已换代 turn=%s code=%s", turn_id, exc.code)
+                turn_log.turn_stale(turn_id, exc.code)
                 raise
             current = self._messages.require_claim(claim)
             # 两类可恢复情形保存检查点：
@@ -258,12 +259,12 @@ class TurnExecutor:
                 claim.checkpoint is not None
                 and exc.code in ("MODEL_CONFIGURATION_UNAVAILABLE", "CONVERSATION_UNAVAILABLE")
             ):
-                logger.warning("轮次异常暂停 turn=%s code=%s", turn_id, exc.code)
+                turn_log.turn_exception_paused(turn_id, exc.code)
                 return self._messages.controls.suspend(
                     claim, execution.head, execution.state, reason=exc.code
                 )
             # 其余错误构成本轮终态失败；diagnostic 保留完整堆栈，便于在消息详情里排障。
-            logger.error("轮次失败 turn=%s code=%s error=%s", turn_id, exc.code, exc)
+            turn_log.turn_failed(turn_id, exc.code, exc)
             return self._messages.fail(
                 claim,
                 exc.code,
@@ -295,7 +296,7 @@ class TurnExecutor:
         history = (start, len(inputs))
         # 本轮用户提示固定追加在最后，不属于可压缩的旧历史。
         inputs.append(claim.turn.message.prompt())
-        logger.info(f"上下文信息: \n{inputs}")
+        turn_log.context(claim.turn.turn_id, inputs)
         return ExecutionCheckpoint(
             inputs, endpoint_revision=claim.endpoint_revision, uncompressed_history=history
         )
@@ -384,7 +385,7 @@ class TurnExecutor:
         if callable(prepare):
             # 可选端点预检：探测/刷新端点代次并写回检查点，耗尽重试会以 ModelError 上抛。
             state.endpoint_revision = await signal.work(prepare(state.endpoint_revision))
-        logger.info(f"state: \n{state}")
+        turn_log.state(turn_id, state)
         # 首次按当前实例绑定重建策略，并选出模型通道对应的工具声明。
         self._refresh_tool_policy(execution, model)
         claim = execution.claim
@@ -415,14 +416,14 @@ class TurnExecutor:
         # 循环不变量：每次迭代最多发起一次模型请求；要么得到最终 reply 返回，要么执行完工具继续。
         while state.reply is None and not self._messages.require_claim(claim).delivery.pause_mode:
             if budget >= 0 and state.iterations >= budget:
-                logger.warning("轮次预算耗尽 turn=%s iter=%s", turn_id, state.iterations)
+                turn_log.turn_budget_exhausted(turn_id, state.iterations)
                 raise CoreError("TURN_BUDGET_EXHAUSTED", "轮次已用尽迭代预算")
             # 每轮请求前都刷新授权与声明：中途被撤销的成员不能继续出现在工具列表里。
             self._refresh_tool_policy(execution, model)
             policy = execution.claim.tool_policy
             # 每次请求前从实例绑定重建声明：受管通道取 managed，旧通道取 legacy。
             tools = (policy.managed if managed else policy.legacy) if policy is not None else ()
-            logger.info(f"tools: \n{tools}")
+            turn_log.tools(turn_id, tools)
             # 本次模型请求的唯一标识：同时用于动作链节点、受管工具台账和用量关联。
             call_id = uuid4().hex
             # Skill 不占 tools 槽位，而是作为额外的 user 消息追加在本轮 inputs 末尾。
@@ -439,13 +440,18 @@ class TurnExecutor:
                     return
             # 先记 model_requested 再调用模型：即使调用异常/被取消，动作链上也能看到请求已发出。
             self._step(execution, "model_requested", call_id=call_id)
-            logger.info("模型请求 turn=%s call=%s tools=%s", turn_id, call_id, len(tools))
+            turn_log.model_requested(
+                turn_id,
+                call_id,
+                tool_count=len(tools),
+                message_count=len(requested),
+            )
             try:
                 answer = await signal.work(_model_step(model, requested, tools, call_id))
             except ModelError as exc:
                 # 模型报错也补记一条带 error_code 的 model_replied，保持动作链请求/回复成对。
                 self._step(execution, "model_replied", call_id=call_id, error_code=exc.code)
-                logger.warning("模型请求失败 turn=%s call=%s code=%s", turn_id, call_id, exc.code)
+                turn_log.model_request_failed(turn_id, call_id, exc.code)
                 raise
             # 只有真正收到模型响应才计一次迭代；随后把用量/回复写入动作链并推进 head。
             state.iterations += 1
@@ -458,9 +464,7 @@ class TurnExecutor:
                 if receipt.error is not None:
                     # 回执内错误按模型错误抛出，并把诊断作为异常附注保留。
                     error = ModelError(receipt.error)
-                    logger.warning(
-                        "模型回执错误 turn=%s call=%s code=%s", turn_id, call_id, receipt.error
-                    )
+                    turn_log.model_receipt_error(turn_id, call_id, receipt.error)
                     if receipt.diagnostic:
                         error.add_note(receipt.diagnostic)
                     raise error
@@ -468,21 +472,22 @@ class TurnExecutor:
                     # 受管工具调用必须走受管通道且本轮确有工具声明，防止模型凭空造工具。
                     if not managed or not tools:
                         raise CoreError("ABILITY_DENIED", "模型未获得受管工具声明")
-                    names = ",".join(call.name for call in receipt.tool_calls)
-                    logger.info("计划工具批次 turn=%s call=%s tools=%s", turn_id, call_id, names)
+                    turn_log.tool_batch_planned(
+                        turn_id, call_id, tuple(call.name for call in receipt.tool_calls)
+                    )
                     # 整批落台账后逐个恢复执行（含恢复中断批次），完成后回到循环等待下一次模型回复。
                     self._tools.plan_tool_batch(execution, receipt.tool_calls, tools, seen)
                     previous_text = await self._tools.resume_tool_batch(
                         execution, signal, previous_text
                     )
-                    logger.info("工具批次完成 turn=%s call=%s", turn_id, call_id)
+                    turn_log.tool_batch_completed(turn_id, call_id)
                     continue
                 # 回执没有工具调用也没有错误，则其文本就是模型最终回复。
                 answer = receipt.text
             if isinstance(answer, str):
                 # 纯文本回复：返回前再确认模型与当前授权仍允许对话，防止恢复后能力被撤销。
                 self._require_conversation(claim, model)
-                logger.info("模型最终回复 turn=%s call=%s chars=%s", turn_id, call_id, len(answer))
+                turn_log.model_replied(turn_id, call_id, len(answer))
                 state.reply = answer
                 return
             # 到这里是旧通道直接返回的对象：只接受带字符串 visible_text 的结构化 ToolCall。
@@ -501,10 +506,10 @@ class TurnExecutor:
             if tool is None:
                 raise CoreError("ABILITY_DENIED", "模型请求了未获授的工具")
             # 旧通道单工具执行：记录请求/返回节点、处理硬暂停；若工具直接结束整轮则返回终止文本。
-            logger.info("调用工具 call=%s tool=%s", answer.call_id, answer.name)
+            turn_log.tool_called(answer.call_id, answer.name)
             result = await self._tools.execute_tool(execution, signal, tool, answer, previous_text)
             if isinstance(result, TurnCompletion):
-                logger.info("工具结束轮次 call=%s tool=%s", answer.call_id, answer.name)
+                turn_log.tool_ended_turn(answer.call_id, answer.name)
                 state.reply = result.text
                 return
             # 普通工具结果：仅非空可见文本才更新 previous_text，随后登记标识并成对追加输入。
@@ -512,7 +517,7 @@ class TurnExecutor:
                 previous_text = answer.visible_text
             seen.add(answer.call_id)
             state.inputs.extend((answer, ToolResult(answer.call_id, result)))
-            logger.info("工具返回 call=%s tool=%s", answer.call_id, answer.name)
+            turn_log.tool_returned(answer.call_id, answer.name)
 
     def _step(self, execution: TurnExecution, kind: StepKind, **fields: str | None) -> None:
         """在动作链当前头之后追加一个步骤节点，并把 ``execution.head`` 推进到新节点。
