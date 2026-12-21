@@ -428,6 +428,7 @@ class TurnExecutor:
             call_id = uuid4().hex
             # Skill 不占 tools 槽位，而是作为纯文本拼入模型请求中的最新 user 消息正文。
             reminder_str = bound_skills_message(self._abilities, claim.run.agent_id)
+            logger.info(f"📋 上下文注入观测: \n{reminder_str}")
             # 预算准备时机：受管通道每轮都可能需要压缩；旧通道只在首轮纯文本（无工具）时准备。
             if managed or (state.iterations == 0 and not tools):
                 await self._budget.prepare(
