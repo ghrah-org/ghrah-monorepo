@@ -296,6 +296,13 @@ class EndpointModel:
             "实际工具注入 \n%s",
             json.dumps(tools, ensure_ascii=False, indent=4),
         )
+        LOGGER.info("============================================================")
+        LOGGER.info(
+            "📋 检查每轮的上下文注入 \n%s",
+            messages[-1]["content"],
+        )
+
+
         try:
             async with self.session.post(
                 self.url,
