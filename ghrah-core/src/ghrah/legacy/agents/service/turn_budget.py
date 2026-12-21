@@ -9,6 +9,7 @@ from ghrah.legacy.agents.entity.managed_compaction import HistoryPrefix
 from ghrah.legacy.agents.entity.turn_contracts import ModelInputBudget
 from ghrah.legacy.agents.service.branch_context_observations import COMPACTION_WATERMARK
 from ghrah.legacy.agents.service.managed_compaction import compress_managed_history
+from ghrah.legacy.agents.service.skill_catalog import with_skill_reminder
 from ghrah.legacy.chat.actor import (
     Message,
     ModelError,
@@ -43,17 +44,16 @@ class TurnBudget:
         call_id: str,
         *,
         managed: bool,
-        reminder: Message | None = None,
+        reminder: str | None = None,
     ) -> None:
-        """预检即将提交的真实输入，在适用时尝试压缩已完成的旧历史。"""
+        """按包含临时用户提醒的真实请求视图预检，并按需压缩旧历史。"""
         claim, state = execution.claim, execution.state
         measure_input = getattr(model, "measure_input", None)
         if not callable(measure_input):
             return
-        addition = (reminder,) if reminder is not None else ()
 
         def measure(inputs: tuple[ModelInput, ...]) -> ModelInputBudget:
-            return measure_input((*inputs, *addition), tools, call_id)
+            return measure_input(with_skill_reminder(inputs, reminder), tools, call_id)
 
         budget = measure(tuple(state.inputs))
         self._messages.require_claim(claim)

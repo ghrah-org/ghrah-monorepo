@@ -65,7 +65,6 @@ class AbilityAccess(MemberAccessMixin):
         self._package_handlers: dict[ToolRef, ToolHandler] = {}
         self._hosted: dict[ToolRef, HostedTool] = {}
         self._skills: set[ToolRef] = set()
-        self._skill_documents: dict[ToolRef, str] = {}
         self._skill_scripts: dict[ToolRef, tuple[str, ...]] = {}
         self._conversations: frozenset[ToolRef] = frozenset()
         self._managed_declarations: frozenset[ToolRef] = frozenset()
@@ -90,14 +89,12 @@ class AbilityAccess(MemberAccessMixin):
         managed_declarations: Iterable[ToolRef] = (),
         hosted: Mapping[ToolRef, HostedTool] | None = None,
         skill_scripts: Mapping[ToolRef, tuple[str, ...]] | None = None,
-        skill_documents: Mapping[ToolRef, str] | None = None,
         transactional_actions: Iterable[ToolRef] = (),
     ) -> None:
-        """替换能力声明、执行器、已捕获技能及其正文。"""
+        """替换能力声明、执行器与已捕获技能。"""
         self._package_handlers = dict(handlers)
         self._hosted = dict(hosted or {})
         self._skills = set(skills)
-        self._skill_documents = dict(skill_documents or {})
         self._skill_scripts = dict(skill_scripts or {})
         self._conversations = frozenset(conversations)
         self._readonly = frozenset(readonly) & handlers.keys()
@@ -254,8 +251,8 @@ class AbilityAccess(MemberAccessMixin):
         require_agent(self._db, agent_id)
         return self._validate_bound_entries(self._bound_entries(agent_id))
 
-    def bound_skill_documents(self, agent_id: str) -> tuple[tuple[ToolRef, str], ...]:
-        """读取全部已绑定技能的正文，缺实现或缺正文时显式失败。"""
+    def bound_skill_catalog(self, agent_id: str) -> tuple[tuple[ToolRef, str], ...]:
+        """读取全部已绑定技能的目录摘要，缺实现或缺说明时显式失败。"""
         require_agent(self._db, agent_id)
         result: list[tuple[ToolRef, str]] = []
         for entry in self._bound_entries(agent_id):
@@ -269,14 +266,15 @@ class AbilityAccess(MemberAccessMixin):
             if not skill:
                 continue
             problem = self.member_problem(ref)
-            if problem is None and ref not in self._skill_documents:
-                problem = "技能正文未装配"
-            if problem is not None:
+            spec = self.catalog.tool_spec(ref)
+            if problem is None and spec is None:
+                problem = "技能说明未装配"
+            if problem is not None or spec is None:
                 raise CoreError(
                     "BOUND_MEMBER_MISSING",
                     f"绑定的能力成员缺失：{member_label(entry)}（{problem}）",
                 )
-            result.append((ref, self._skill_documents[ref]))
+            result.append((ref, spec.description))
         return tuple(result)
 
     def apply_template_grants(self, agent_id: str, refs: Iterable[ToolRef]) -> None:

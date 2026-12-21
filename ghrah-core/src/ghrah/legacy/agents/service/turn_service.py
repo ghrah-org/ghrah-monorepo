@@ -40,7 +40,10 @@ from ghrah.legacy.agents.service.branch_tools import resolve_branch_tools
 from ghrah.legacy.agents.service.errors import TurnStoppedError
 from ghrah.legacy.agents.service.model_usage import ModelUsage
 from ghrah.legacy.agents.service.ports import ToolModel
-from ghrah.legacy.agents.service.skill_catalog import bound_skills_message
+from ghrah.legacy.agents.service.skill_catalog import (
+    bound_skills_message,
+    with_skill_reminder,
+)
 from ghrah.legacy.agents.service.tool_service import TurnToolService
 from ghrah.legacy.agents.service.turn_budget import TurnBudget
 from ghrah.legacy.agents.service.turn_log import TurnLog
@@ -423,18 +426,18 @@ class TurnExecutor:
             turn_log.tools(turn_id, tools)
             # 本次模型请求的唯一标识：同时用于动作链节点、受管工具台账和用量关联。
             call_id = uuid4().hex
-            # Skill 不占 tools 槽位，而是作为额外的 user 消息追加在本轮 inputs 末尾。
-            reminder = bound_skills_message(self._abilities, claim.run.agent_id)
-            # requested 只用于本次请求，是临时视图；Skill 提醒不写回持久化的 state.inputs。
-            requested = (*state.inputs, reminder) if reminder is not None else tuple(state.inputs)
+            # Skill 不占 tools 槽位，而是作为纯文本拼入模型请求中的最新 user 消息正文。
+            reminder_str = bound_skills_message(self._abilities, claim.run.agent_id)
             # 预算准备时机：受管通道每轮都可能需要压缩；旧通道只在首轮纯文本（无工具）时准备。
             if managed or (state.iterations == 0 and not tools):
                 await self._budget.prepare(
-                    execution, model, signal, tools, call_id, managed=managed, reminder=reminder
+                    execution, model, signal, tools, call_id, managed=managed, reminder=reminder_str
                 )
                 # prepare 期间可能压缩输入，或外部已写入暂停意图；此时不再发起模型请求。
                 if self._messages.require_claim(claim).delivery.pause_mode:
                     return
+            # 压缩完成后再渲染最终请求，提醒不写回持久化的 state.inputs。
+            requested = with_skill_reminder(tuple(state.inputs), reminder_str)
             # 先记 model_requested 再调用模型：即使调用异常/被取消，动作链上也能看到请求已发出。
             self._step(execution, "model_requested", call_id=call_id)
             turn_log.model_requested(

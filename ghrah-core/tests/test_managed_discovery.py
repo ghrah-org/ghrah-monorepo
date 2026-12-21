@@ -4,7 +4,6 @@ import json
 import sqlite3
 from contextlib import closing
 from dataclasses import asdict, replace
-from html import escape
 
 import pytest
 from ghrah.builtin_abilities import core_tools
@@ -92,14 +91,19 @@ async def test_managed_discovery_lists_exact_versions_and_executes_unbound_targe
 
             async def step_for_turn(self, inputs, tools, call_id):
                 assert {tool.ref for tool in tools} == {*DISCOVERY_ENTRIES, REF}
+                user = next(
+                    item
+                    for item in reversed(inputs)
+                    if isinstance(item, Message) and item.role == "user"
+                )
                 if not any(isinstance(item, ToolResult) for item in inputs):
-                    reminder = inputs[-1]
-                    assert isinstance(reminder, Message) and reminder.role == "user"
-                    assert reminder.text.startswith("<system-reminder>\n<bound_skills>")
+                    assert user is inputs[-1]
+                    assert user.text.startswith("读取\n\n<system-reminder>\n<available_skills>")
                     encoded = json.dumps(asdict(SKILL), ensure_ascii=False, separators=(",", ":"))
-                    assert f'ref="{escape(encoded)}"' in reminder.text
-                    assert reminder.text.count("<skill ") == 1
-                    assert "<available_skills>" not in reminder.text
+                    assert f"ref: `{encoded}`" in user.text
+                    assert user.text.count("- `ability-package-development-guide`: ") == 1
+                    assert "# Ability 包开发指南" not in user.text
+                    assert "<bound_skills>" not in user.text and "<skill " not in user.text
                     return _reply(
                         call_id,
                         _call("page-one", SEARCH_TOOLS, query="echo", limit=1),
@@ -107,13 +111,11 @@ async def test_managed_discovery_lists_exact_versions_and_executes_unbound_targe
                         _call("missing", DESCRIBE_TOOL, ref=asdict(missing)),
                         _call("load", LOAD_SKILL, ref=asdict(SKILL)),
                     )
-                assert isinstance(inputs[-1], Message) and inputs[-1].role == "user"
-                assert inputs[-1].text.startswith("<system-reminder>\n<bound_skills>")
-                assert inputs[-1].text.count("<skill ") == 1
-                assert not any(
-                    isinstance(item, Message) and "<system-reminder>" in item.text
-                    for item in inputs[:-1]
-                )
+                assert isinstance(inputs[-1], ToolResult)
+                assert user.text.startswith("读取\n\n<system-reminder>\n<available_skills>")
+                assert user.text.count("- `ability-package-development-guide`: ") == 1
+                assert "# Ability 包开发指南" not in user.text
+                assert [item for item in inputs if isinstance(item, Message)] == [user]
                 results = {
                     item.call_id: item.value for item in inputs if isinstance(item, ToolResult)
                 }
