@@ -1,0 +1,841 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ghrah v0.3.0 系统架构 · 当前代码基线</title>
+<style>
+:root{
+  --bg:#eef1f6; --panel:#fff; --ink:#151b2c; --ink-2:#47506a; --ink-3:#828b9d;
+  --line:#dde3ee; --line-2:#e9edf5; --accent:#2b5fd9; --accent-2:#1b2c6e;
+  --accent-weak:#eaf1fe; --ok:#0f7b55; --ok-weak:#e7f6ef; --warn:#a35a00;
+  --warn-weak:#fdf3e3; --danger:#b4232c; --danger-weak:#fdecee;
+  --code-bg:#f2f4f8; --side:286px; --radius:12px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.78;
+  font-family:"PingFang SC","Microsoft YaHei","Hiragino Sans GB","Noto Sans CJK SC",
+  "Source Han Sans SC","Segoe UI Emoji",system-ui,-apple-system,sans-serif}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+code{font-family:"Cascadia Code","Consolas","Menlo",ui-monospace,monospace;font-size:12.5px;
+  background:var(--code-bg);padding:1.5px 5px;border-radius:5px;color:#1f2937;
+  border:1px solid #e6e9f1}
+pre{background:#1b2333;color:#e7eaf2;padding:14px 16px;border-radius:var(--radius);
+  overflow-x:auto;font-size:12.5px;line-height:1.65;margin:14px 0}
+pre code{background:none;color:inherit;padding:0;border:0;font-size:inherit}
+
+/* ---------- 侧栏 ---------- */
+.sidebar{position:fixed;inset:0 auto 0 0;width:var(--side);background:var(--panel);
+  border-right:1px solid var(--line);display:flex;flex-direction:column;z-index:30;
+  transition:transform .22s ease}
+body.nav-off .sidebar{transform:translateX(-100%)}
+body.nav-off .main{margin-left:0}
+.brand{padding:20px 20px 16px;border-bottom:1px solid var(--line-2)}
+.brand .mk{width:32px;height:32px;border-radius:10px;margin-bottom:10px;
+  background:linear-gradient(135deg,#1b2c6e 0%,#2b5fd9 100%);
+  display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:15px}
+.brand h1{margin:0;font-size:15px;line-height:1.45}
+.brand p{margin:5px 0 0;font-size:12px;color:var(--ink-3);line-height:1.5}
+.search{margin:12px 16px 4px}
+.search input{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;
+  font-size:13px;background:#fbfcfe;outline:none}
+.search input:focus{border-color:var(--accent);background:#fff}
+.nav{overflow-y:auto;padding:8px 10px 28px;flex:1}
+.nav a{display:block;padding:5px 10px;border-radius:7px;color:var(--ink-2);font-size:13px}
+.nav a:hover{background:var(--accent-weak);color:var(--accent);text-decoration:none}
+.nav a.lv2{padding-left:24px;font-size:12.5px;color:var(--ink-3)}
+.nav a.active{background:var(--accent-weak);color:var(--accent);font-weight:600}
+.nav .grp{margin:12px 10px 4px;font-size:11px;letter-spacing:.08em;color:var(--ink-3);
+  text-transform:uppercase}
+.side-foot{padding:10px 18px 14px;border-top:1px solid var(--line-2);display:flex;gap:8px}
+.side-foot button{flex:1;border:1px solid var(--line);background:#fbfcfe;border-radius:8px;
+  padding:6px 8px;font-size:12px;color:var(--ink-2);cursor:pointer}
+.side-foot button:hover{border-color:var(--accent);color:var(--accent)}
+
+/* ---------- 主区 ---------- */
+.main{margin-left:var(--side);padding:36px 46px 110px;max-width:1180px}
+.toggle{position:fixed;top:14px;left:14px;z-index:40;display:none;border:1px solid var(--line);
+  background:var(--panel);border-radius:9px;padding:6px 10px;font-size:13px;cursor:pointer}
+h1,h2,h3,h4{line-height:1.4;scroll-margin-top:18px}
+h1{font-size:30px;margin:0 0 12px;color:var(--accent-2);letter-spacing:-.01em}
+h2{font-size:23px;margin:48px 0 14px;padding-bottom:8px;border-bottom:1px solid var(--line);
+  color:var(--accent-2)}
+h3{font-size:17.5px;margin:30px 0 10px;color:var(--accent-2)}
+h4{font-size:15px;margin:20px 0 8px}
+p{margin:10px 0}
+ul,ol{margin:10px 0;padding-left:24px}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:38px 0}
+blockquote{margin:14px 0;padding:10px 16px;border-left:3px solid var(--accent);
+  background:var(--accent-weak);border-radius:0 8px 8px 0;color:var(--ink-2)}
+blockquote p{margin:4px 0}
+strong{color:#111827}
+
+.hero{margin-bottom:26px}
+.lede{font-size:16px;color:var(--ink-2);margin:0 0 16px;max-width:860px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}
+.chip{font-size:12px;color:var(--ink-2);background:var(--panel);border:1px solid var(--line);
+  border-radius:999px;padding:3px 11px}
+.chip b{color:var(--accent-2);font-weight:600}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:18px 0 6px}
+.metric{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.metric .v{font-size:22px;font-weight:700;color:var(--accent-2);line-height:1.2}
+.metric .k{font-size:12px;color:var(--ink-3);margin-top:2px}
+
+/* ---------- 组件件 ---------- */
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;
+  margin:16px 0}
+.panel > :first-child{margin-top:0}
+.panel > :last-child{margin-bottom:0}
+.grid{display:grid;gap:12px}
+.grid.c2{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.grid.c3{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+.card{background:#fbfcfe;border:1px solid var(--line-2);border-radius:11px;padding:12px 14px}
+.card h4{margin:0 0 6px;font-size:14px;color:var(--accent-2)}
+.card p{margin:4px 0;font-size:13px;color:var(--ink-2)}
+.card .tag{display:inline-block;font-size:11px;color:var(--accent);background:var(--accent-weak);
+  border-radius:5px;padding:1px 6px;margin-top:6px}
+
+.note,.warn,.tip,.okbox{border-radius:10px;padding:11px 14px;margin:14px 0;font-size:13.5px;
+  border:1px solid transparent}
+.note{background:var(--accent-weak);border-color:#d5e2fb;color:#1f3a75}
+.warn{background:var(--warn-weak);border-color:#f2dcbb;color:#6d4200}
+.okbox{background:var(--ok-weak);border-color:#c8ead9;color:#0b5c41}
+.tip{background:#f5f3ff;border-color:#e2dcfb;color:#453086}
+.note b,.warn b,.tip b,.okbox b{color:inherit}
+
+/* ---------- 表格 ---------- */
+.tbl{overflow-x:auto;margin:14px 0;border:1px solid var(--line);border-radius:11px;background:var(--panel)}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{text-align:left;vertical-align:top;padding:9px 12px;border-bottom:1px solid var(--line-2)}
+td code{overflow-wrap:anywhere}
+th{background:#f7f9fd;color:var(--ink-2);font-weight:600;font-size:12.5px;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+tbody tr:hover{background:#fbfcfe}
+td code,th code{white-space:nowrap}
+
+/* ---------- 结构图 ---------- */
+.figure{background:linear-gradient(180deg,#f8fafe 0%,#fff 100%);border:1px solid var(--line);
+  border-radius:14px;padding:16px;margin:18px 0;overflow-x:auto}
+.figure .cap{text-align:center;font-size:12.5px;color:var(--ink-3);margin:12px 0 0}
+.layer{border:1px solid #d8dfec;border-radius:12px;padding:10px 12px;background:#fff}
+.layer + .layer{margin-top:9px}
+.layer-title{font-size:12.5px;font-weight:700;color:var(--accent-2);margin:0 0 8px;
+  display:flex;align-items:center;gap:7px}
+.layer-title .n{display:inline-flex;align-items:center;justify-content:center;min-width:18px;
+  height:18px;border-radius:5px;background:var(--accent-weak);color:var(--accent);font-size:11px}
+.row{display:flex;gap:9px;flex-wrap:wrap;align-items:stretch}
+.spacer{flex:1 1 auto}
+.node{flex:1 1 170px;min-width:150px;background:#f7f9fd;border:1px solid #e1e7f2;border-radius:9px;
+  padding:8px 10px;text-align:center}
+.node b{display:block;font-size:12.8px;color:var(--ink);font-weight:600}
+.node span{display:block;font-size:11px;color:var(--ink-3);margin-top:2px;line-height:1.5}
+.node.core{background:#eef3ff;border-color:#c9d8fb}
+.node.data{background:#f4fbf7;border-color:#cfe9db}
+.node.pres{background:#fff8f0;border-color:#f2e0c8}
+.arrow-v{text-align:center;color:#9aa6bd;font-size:13px;line-height:1;margin:5px 0}
+.legend{display:flex;flex-wrap:wrap;gap:14px;margin:10px 2px 0;font-size:11.5px;color:var(--ink-3)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;
+  vertical-align:-1px;border:1px solid #d7dfec}
+
+/* ---------- 步骤 / 时序 ---------- */
+.steps{counter-reset:step;margin:14px 0;padding:0;list-style:none}
+.steps li{position:relative;padding:0 0 14px 38px;margin:0}
+.steps li::before{counter-increment:step;content:counter(step);position:absolute;left:0;top:1px;
+  width:24px;height:24px;border-radius:7px;background:var(--accent);color:#fff;font-size:12px;
+  font-weight:700;display:flex;align-items:center;justify-content:center}
+.steps li::after{content:"";position:absolute;left:11.5px;top:28px;bottom:2px;width:1px;
+  background:var(--line)}
+.steps li:last-child::after{display:none}
+.steps b{display:block;font-size:14px;margin-bottom:2px}
+.steps span{font-size:12.5px;color:var(--ink-2)}
+
+.seq{display:grid;grid-template-columns:110px 1fr;gap:6px 12px;align-items:center;
+  font-size:12.5px;margin:12px 0}
+.seq .who{font-weight:600;color:var(--accent-2);text-align:right;padding-right:6px}
+.seq .msg{background:#f7f9fd;border:1px solid var(--line-2);border-radius:7px;padding:6px 10px}
+.seq .msg code{font-size:11.5px}
+
+.badge{display:inline-block;font-size:11px;font-weight:600;border-radius:5px;padding:1px 6px;
+  vertical-align:1px;white-space:nowrap}
+.badge.ok{background:var(--ok-weak);color:var(--ok)}
+.badge.warn{background:var(--warn-weak);color:var(--warn)}
+.badge.bad{background:var(--danger-weak);color:var(--danger)}
+.badge.info{background:var(--accent-weak);color:var(--accent)}
+
+.kv{display:grid;grid-template-columns:150px 1fr;gap:6px 14px;font-size:13px;margin:10px 0}
+.kv dt{color:var(--ink-3)}
+.kv dd{margin:0}
+
+.footer{margin-top:60px;padding-top:16px;border-top:1px solid var(--line);
+  color:var(--ink-3);font-size:12.5px}
+#toTop{position:fixed;right:22px;bottom:22px;z-index:35;border:1px solid var(--line);
+  background:var(--panel);border-radius:9px;padding:7px 11px;font-size:12px;color:var(--ink-2);
+  cursor:pointer;display:none;box-shadow:0 6px 18px rgba(27,44,110,.12)}
+#toTop.show{display:block}
+
+@media (max-width:900px){
+  .sidebar{transform:translateX(-100%)}
+  body.nav-on .sidebar{transform:none}
+  .main{margin-left:0;padding:70px 20px 90px}
+  .toggle{display:block}
+  h1{font-size:25px}
+  .seq{grid-template-columns:78px 1fr}
+}
+@media print{
+  .sidebar,.toggle,#toTop,.search,.side-foot{display:none!important}
+  .main{margin:0;max-width:none;padding:10px}
+  body{background:#fff}
+  h2{break-after:avoid}
+  .panel,.figure,.tbl{break-inside:avoid}
+}
+
+.who{display:inline-block;margin-right:8px;padding:1px 8px;border-radius:999px;background:var(--accent-weak);color:var(--accent);font:600 11px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace;vertical-align:1px;white-space:nowrap}
+.steps li{padding:9px 0 9px 34px}
+</style>
+</head>
+<body>
+<button class="toggle" onclick="toggleNav()">☰ 目录</button>
+<aside class="sidebar">
+  <div class="brand">
+    <div class="mk">gh</div>
+    <h1>ghrah 系统架构</h1>
+    <p>v0.3.0 · 微内核 + 服务化发行版<br>按 2026-12-22 当前代码重写</p>
+  </div>
+  <div class="search"><input id="navSearch" type="search" placeholder="筛选目录..." aria-label="筛选目录"></div>
+  <nav class="nav" id="toc">
+    <div class="grp">总览</div>
+    <a href="#s0">0 · 摘要与阅读方式</a>
+    <a href="#s1">1 · 全局视角与不变量</a>
+    <a href="#s2">2 · 运行单元与生命周期</a>
+    <div class="grp">机制</div>
+    <a href="#s3">3 · 微内核与监督者</a>
+    <a href="#s4">4 · 装配、边界与 DTO / VO</a>
+    <div class="grp">业务面</div>
+    <a href="#s5">5 · Subject：项目、模板与协作面</a>
+    <a href="#s6">6 · Core：Agent 与事实引擎</a>
+    <a href="#s7">7 · Observer：入口与 Web 装配</a>
+    <a href="#s8">8 · AgentConf：模型与 MCP</a>
+    <div class="grp">工程</div>
+    <a href="#s9">9 · 仓库、构建与交付</a>
+    <a href="#s10">10 · 关键端到端流程</a>
+    <a href="#s11">11 · 近期演进与设计约束</a>
+    <a href="#s12">12 · 边界、风险与阅读提示</a>
+    <a href="#s13">13 · 术语表</a>
+  </nav>
+  <div class="side-foot">
+    <button onclick="window.print()">打印 / PDF</button>
+    <button onclick="toggleNav()">收起</button>
+  </div>
+</aside>
+
+<main class="main">
+<header class="hero" id="top">
+  <h1>ghrah v0.3.0 系统架构</h1>
+  <p class="lede">一个微内核、一份发行清单、十个常驻服务进程，以及按运行期目录动态装配的 Vue 前端。本版按当前 <code>main</code> 代码重写：在“进程隔离 + 协议边界”的骨架之上，补上了统一 DTO/VO 契约、模板版本化成员、实例成员池的唯一写权威、按需技能加载和可观测的模型调用链。</p>
+  <div class="chips">
+    <span class="chip">代码基线 <b>07435b6d</b></span>
+    <span class="chip">发行版 <b>0.3.0-alpha.1</b></span>
+    <span class="chip">更新 <b>2026-12-22</b></span>
+    <span class="chip">形态 <b>多组件 · 单实例 · 多进程</b></span>
+    <span class="chip">入口 <b>127.0.0.1:4112</b></span>
+  </div>
+  <div class="metrics">
+    <div class="metric"><div class="v">9</div><div class="k">发行组件（6 Python + 3 Web）</div></div>
+    <div class="metric"><div class="v">10</div><div class="k">常驻引导服务进程</div></div>
+    <div class="metric"><div class="v">59</div><div class="k">Core 对外 Action</div></div>
+    <div class="metric"><div class="v">40 / 14</div><div class="k">Core / Subject 数据版本</div></div>
+    <div class="metric"><div class="v">7 · 6</div><div class="k">Python 工作区 / JS 包</div></div>
+  </div>
+</header>
+
+<h2 id="s0">0 · 摘要与阅读方式</h2>
+<p>ghrah 当前是<strong>微内核 + 服务化发行版</strong>：微内核只负责任务边界内的进程、句柄、调用、等待、取消、撤权与监督；业务能力拆成独立服务，由 Init 按发行清单逐个拉起，经 Scheme 调用协作。浏览器只访问 Observer 的同源入口，不直接接触任何业务数据库或模型密钥。</p>
+<div class="grid c2">
+  <div class="panel">
+    <h4>三个平面</h4>
+    <p><b>控制面：</b>工具链生成运行计划，Init 持有运行目录、服务图与生命周期；Kernel 持有进程、句柄和调用事实。</p>
+    <p><b>业务面：</b>Core、Subject、AgentConf 各自持有领域事实和写事务，通过类型化 Scheme 动作调用；Project Agent 是可选工作者，不是常驻引导服务。</p>
+    <p><b>呈现面：</b>Observer 提供同源 HTTP、SSE 目录与构件资源；Vue 壳只挂载受信构件，不静态依赖任何业务包。</p>
+  </div>
+  <div class="panel">
+    <h4>四条主线</h4>
+    <p><b>装配：</b><code>distribution.toml</code> → 组件/服务/投影/登记声明 → 工具链运行计划 → Init 启动与注册。</p>
+    <p><b>契约：</b>每个 Core 动作有且只有一个输入 DTO、一个门面路由和一个输出 VO，返回值必须携带效果证据。</p>
+    <p><b>授权：</b>Subject 把模板成员写入 Core 实例成员池；<code>members</code> 中是否可见、是否绑定、绑定来源，决定模型能看到和执行什么。</p>
+    <p><b>数据：</b>每个服务拥有自己的 SQLite 与唯一写者；跨服务只能读接口或受信调用，不共享连接、不互写表。</p>
+  </div>
+</div>
+<div class="note"><b>阅读方式：</b>先读 §1–§4 建立全局边界；做业务读 §5、§6；改前端读 §7、§8；构建发布读 §2、§9；排查一次模型请求、技能注入或权限问题，直接看 §6.3、§10.2 与 §12。</div>
+<p><b>口径说明：</b>本文数字以当前工作树的清单、源码和现有脚本实测为准，不代表已经重新执行过一次完整发行构建；文中“目标字段已入库”与“已接通执行”分开描述，避免把声明式配置误读成运行时行为。</p>
+
+<h2 id="s1">1 · 全局视角与不变量</h2>
+<h3>1.1 与旧形态的区别</h3>
+<p>旧架构把 Core 与 Subject 放在同一进程，用 Python 模块、插件槽或端口在进程内划界。当前边界有三层：<strong>操作系统进程边界</strong>（Init 监管独立服务）、<strong>调用协议边界</strong>（Kernel 句柄、Scheme 动作、DTO/VO、effect）、<strong>前端运行时边界</strong>（Observer 提供唯一 Vue 运行时和宿主 API）。同一仓库、同一发行清单，不等于可以绕过接口直接 import 或读写对方数据库。</p>
+<div class="figure">
+  <div class="layer">
+    <div class="layer-title"><span class="n">1</span>呈现层 · 浏览器（同源）</div>
+    <div class="row">
+      <div class="node pres"><b>Observer Web 壳</b><span>Vue 3 · 严格 TS · SSE 目录</span></div>
+      <div class="node pres"><b>Subject Project UI</b><span>项目 / 会话 / 选人 / 模板编辑</span></div>
+      <div class="node pres"><b>AgentConf 设置构件</b><span>模型 / MCP / 只读能力档案</span></div>
+      <div class="node pres"><b>Core Ability 构件</b><span>能力目录与发行包管理</span></div>
+    </div>
+  </div>
+  <div class="arrow-v">▼ &nbsp; HTTP / SSE &nbsp;·&nbsp; /api、/observer、/components、/shell &nbsp;▼</div>
+  <div class="layer">
+    <div class="layer-title"><span class="n">2</span>入口层 · 唯一同源网关</div>
+    <div class="row">
+      <div class="node pres"><b>Observer Backend</b><span>静态壳与构件 · 同源校验 · 路由快照 · `/api/*` 转发 · 保留 effect</span></div>
+    </div>
+  </div>
+  <div class="arrow-v">▼ &nbsp; Kernel <code>invoke</code> + Provider 句柄 &nbsp;▼</div>
+  <div class="layer">
+    <div class="layer-title"><span class="n">3</span>业务服务层 · 独立进程、独立权威</div>
+    <div class="row">
+      <div class="node core"><b>Core</b><span>Agent 实例 / 成员池 / Turn / 消息 / ActionChain / 用量</span></div>
+      <div class="node core"><b>Subject 功能面</b><span>Project / Room / Workspace / 模板 / Agent 关系 / 设置与导航</span></div>
+      <div class="node core"><b>AgentConf</b><span>供应商 / 端点 / MCP 配置 / 只读端点目录</span></div>
+      <div class="node core"><b>Project Agent 工作者</b><span>可选 · Subject 模板拉起 · 解析端点并调用模型 HTTP</span></div>
+    </div>
+  </div>
+  <div class="arrow-v">▼ &nbsp; 受信方案注册、路径绑定、租户域与动作授权 &nbsp;▼</div>
+  <div class="layer">
+    <div class="layer-title"><span class="n">4</span>控制面 · 微内核、监督与本地事实</div>
+    <div class="row">
+      <div class="node data"><b>Init / Service Manager</b><span>启动 / 停止 / 准入 / 监管 / 回收</span></div>
+      <div class="node data"><b>ghrah-kernel</b><span>进程 / 句柄 / 调用 / 授权 / 监督</span></div>
+      <div class="node data"><b>Names</b><span>命名服务绑定</span></div>
+      <div class="node data"><b>SQLite / 归档文件</b><span>一服务一库 · 权威写事务</span></div>
+    </div>
+  </div>
+  <div class="legend"><span><i style="background:#fff8f0;border-color:#f2e0c8"></i>呈现与入口</span><span><i style="background:#eef3ff;border-color:#c9d8fb"></i>业务权威</span><span><i style="background:#f4fbf7;border-color:#cfe9db"></i>控制与存储</span></div>
+  <div class="cap">图 1 · 当前运行形态。浏览器只有 Observer 一个 HTTP 入口；服务之间没有直接 HTTP 调用链，均经 Kernel Scheme。</div>
+</div>
+
+<h3>1.2 当前必须守住的不变量</h3>
+<div class="tbl"><table>
+  <thead><tr><th>不变量</th><th>含义</th><th>失败形态（系统刻意避免）</th></tr></thead>
+  <tbody>
+    <tr><td><b>权威唯一</b></td><td>模板修订归 Subject；实例成员池、消息、轮次、用量归 Core；模型/MCP 配置归 AgentConf。其他位置只保存引用、快照或投影。</td><td>前端缓存、运行日志或另一服务副本被当成事实来源。</td></tr>
+    <tr><td><b>授权在执行时成立</b></td><td>模型每轮重读成员池派生工具；每次工具调用前再次校验当前绑定、成员授权、效果范围与脚本许可。</td><td>只在创建 Agent 时检查一次，之后撤销或替换成员仍能执行。</td></tr>
+    <tr><td><b>跨边界只传契约</b></td><td>Core 对外 59 个动作全部有声明式输入 DTO 和输出 VO；门面返回 <code>ActionOutcome(value, effect)</code>，禁止透传裸 ORM 行或任意字典。</td><td>动作漏声明、重复路由、未知字段被静默吞掉、无效果证据。</td></tr>
+    <tr><td><b>模型正文不污染检查点</b></td><td>技能目录只注入名称、用途、路径线索；提醒临时拼进“本次模型请求视图”的最后一条用户消息，不回写 <code>state.inputs</code> 或持久历史。</td><td>每次续跑都重复沉淀技能全文，历史膨胀且无法重建。</td></tr>
+    <tr><td><b>调用反向、密钥不出域</b></td><td>Core 调度并反向调用 Subject 的模型端口；端点解析和模型 HTTP 请求在 Subject 工作者进程内完成，API Key 不进入浏览器或 Core 提示词。</td><td>Core 持有厂商密钥、前端直连模型、工具进程任意出网。</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="s2">2 · 运行单元与生命周期</h2>
+<h3>2.1 主发行版里到底有哪些进程</h3>
+<p>主清单 <code>examples/ghrah/distribution.toml</code>（schema 3，发行版 <code>0.3.0-alpha.1</code>）声明 <b>9 个组件</b>、<b>6 个 wheel</b>、<b>10 个服务</b>、<b>1 个 Project Agent 模板</b>与 <b>8 条 Observer 登记</b>。Observer 壳代码打进 <code>subject-project-web</code>，主题、Subject 构件、AgentConf 构件和 Core 能力构件由发行清单投影与挂载。</p>
+<div class="tbl"><table>
+  <thead><tr><th>常驻服务</th><th>角色与关键注册</th></tr></thead>
+  <tbody>
+    <tr><td><code>names</code></td><td>命名服务，为服务间调用提供稳定名字绑定；基础服务。</td></tr>
+    <tr><td><code>observer</code></td><td>Observer HTTP / SSE / 构件网关，并作为运行期登记与生命周期 Provider。</td></tr>
+    <tr><td><code>subject</code></td><td>Subject 主 Provider：Project、Room、Workspace、Project Agent 关系及设置导航等方案。</td></tr>
+    <tr><td><code>subject-agent-manager</code></td><td>Subject “新建/管理 Agent”功能面，向 Observer 的 <code>agent-manager</code> 槽位登记。</td></tr>
+    <tr><td><code>subject-navigation</code></td><td>实例导航 Provider，向 <code>navigation</code> 槽位登记。</td></tr>
+    <tr><td><code>subject-instance-settings</code></td><td>实例设置容器 Provider，挂载设置页与导航。</td></tr>
+    <tr><td><code>subject-settings</code></td><td>设置构件宿主，向下提供 <code>connections</code> 与 <code>ability</code> 等槽位。</td></tr>
+    <tr><td><code>subject-agent-templates</code></td><td>模板 API：列表、修订、成员选项、创建、更新、归档、端点目录。</td></tr>
+    <tr><td><code>core-abilities</code></td><td>Core 的发行服务实例：注册 Core 方案、持有 <code>core.sqlite3</code>、能力发行目录与运行时。</td></tr>
+    <tr><td><code>agentconf-client</code></td><td>AgentConf 设置 Provider：模型/MCP 配置与只读端点目录，发布 <code>connections.js</code>。</td></tr>
+  </tbody>
+</table></div>
+<p><code>project-agent-runtime</code> 是模板而不是第 11 个常驻服务：Project Agent 由 Subject 按需启停，运行身份和端口与项目服务分离。独立的 <code>examples/agent-room-v2</code> 是固定 Agent 聊天样例（9 组件、6 服务、0 模板），不能与 Project 主线混写。</p>
+
+<h3>2.2 启动、准入与依赖顺序</h3>
+<ol class="steps">
+  <li><b>工具链生成运行计划</b><span><code>ghrah build</code> 把发行清单、组件产物、wheel、服务策略、投影、接入和 Observer 发布声明合并为 <code>runtime-plan.json</code>。该构建编排位于仓库外的 ghrah 工具链，不在这些业务包里。</span></li>
+  <li><b><code>ghrah start</code> 拉起 Init</b><span>工具链用安装代 venv 以 <code>python -I -m ghrah_service_manager</code> 启动 Init，传入运行计划、数据根、实例根和控制通道；启动预算取计划中的 <code>system.startup_timeout_ms</code>（旧验证计划记录为 579000ms）。</span></li>
+  <li><b>Init 拉起独立微内核</b><span>Init 写临时 host/kernel 描述，启动 <code>ghrah_kernel _kernel</code> 子进程，5 秒内完成 hello 与空服务图校验，再创建生命周期管理器。</span></li>
+  <li><b>按依赖启动服务</b><span>每个服务：派生子进程 → 注册 scheme → 进入 ready → 等待依赖准入（admit） → 绑定命名/调用路径 → 发布 UI 或能力。10 个引导服务按清单的初始顺序推进。</span></li>
+  <li><b>运行期登记与发布</b><span>服务经生命周期 Provider 上报 ready / admit / withdraw；需要 UI 的 Provider 在发行版核定后提交产物、模块、精确路由与插槽，Observer Registry 生成带摘要的模块 URL 并原子发布。</span></li>
+</ol>
+
+<h3>2.3 监管、控制与停机</h3>
+<div class="grid c2">
+  <div class="panel">
+    <h4>控制面命令</h4>
+    <p><code>ghrah-servicectl</code> 经版本 2 的 JSON 行协议连接 Init 管理套接字，支持 <code>status / start / stop / enable / disable</code>。Init 的监督循环观察子进程退出，并按服务策略恢复；基础 <code>names</code> 服务不能被单独停掉，关键服务异常按整机失败处理。</p>
+  </div>
+  <div class="panel">
+    <h4>有序收尾</h4>
+    <p>信号到达或 Windows 标准输入断开后，先最多排空 500ms 内核映射，再逆序停止服务：撤回 UI/路径/准入 → 排空在途调用 → kill 并确认回收。随后关闭内核并核验退出码为 0、报告 <code>clean</code>，最后向工具链输出 <code>stopped</code>。</p>
+  </div>
+</div>
+<div class="note"><b>生命周期证据：</b>工具链启动要求收到 <code>ready</code>；停机要求 <code>stopped</code>、<code>service_count=0</code> 与 <code>kernel_exit_code=0</code>。进程活着不等于准入完成，也不等于停机干净。</div>
+
+<h3>2.4 数据放在哪里</h3>
+<div class="tbl"><table>
+  <thead><tr><th>事实</th><th>权威位置</th><th>当前要点</th></tr></thead>
+  <tbody>
+    <tr><td>实例根 / 数据根</td><td><code>~/.ghrah/&lt;实例&gt;/</code> 与 <code>&lt;实例根&gt;/data</code></td><td>可由发行配置与 <code>[data] root</code> 覆盖。</td></tr>
+    <tr><td>Core 权威库</td><td><code>data/core-management/core.sqlite3</code></td><td><code>SCHEMA_VERSION=40</code>；39 张表（含新建的归档目录表等，详见源码 schema）。</td></tr>
+    <tr><td>Subject Project 库</td><td><code>data/subject-project/project.sqlite3</code></td><td><code>SCHEMA_VERSION=14</code>，含项目、Room、Workspace、模板、关系、外观等表；Workspace 挂载另有独立小库。</td></tr>
+    <tr><td>能力发行目录</td><td><code>data/abilities</code></td><td>Core 运行时与 Project Agent 工作者共同依赖的受管能力安装区，写入受发行/档案流程约束。</td></tr>
+    <tr><td>Init 服务策略</td><td><code>&lt;有效数据根&gt;/init/service-policy.sqlite3</code></td><td>启停使能与监管策略。</td></tr>
+    <tr><td>Project Agent 期望状态</td><td>Subject 数据目录下 <code>project-agent-desired.sqlite3</code></td><td>声明期望运行的 Agent；实际进程由 Subject 经 Init 本机控制通道启停。</td></tr>
+    <tr><td>AgentConf 配置</td><td>默认 <code>~/.agentconf/config.db</code></td><td>发行示例可投影到实例内 <code>agentconf.sqlite3</code>；<code>settings.subject.agentconf_db_path</code> 分发给 Subject/工作者/Core 等使用方。</td></tr>
+    <tr><td>Core 归档文件</td><td><code>&lt;core.sqlite3&gt;.archive</code> 及目录表</td><td>冷节点存于归档文件，SQLite 保存批次/块/索引与回执；热库优先，必要时回退冷档。</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="s3">3 · 微内核与监督者</h2>
+<p><code>ghrah-kernel</code>（0.1.0a0）只实现机制，不理解 Project、模板、Agent 或模型。它提供监督者、结构化消息 SDK、受信启动清单和句柄化调用；业务语义完全在 Provider 中。</p>
+<div class="grid c3">
+  <div class="card"><h4>传输与身份</h4><p>线协议 <code>mechanism-e1</code> + CBOR，单消息上限 64KB。Provider 注册方案与动作，调用方必须持有受信主体和可授权的调用路径。</p></div>
+  <div class="card"><h4>受信启动目录</h4><p>LaunchCatalog 为空时拒绝启动；每个服务声明可执行文件、凭据与方案。不能靠运行时随便起一个进程就宣称是某个受信服务。</p></div>
+  <div class="card"><h4>句柄与撤权</h4><p>调用围绕打开的资源句柄进行：可派生、复制、关闭，撤权后旧句柄和后续调用依策略失效；取消、等待与最长调用时间由内核约束。</p></div>
+  <div class="card"><h4>事件与监督</h4><p>订阅、通道、事件与定时器用于恢复和生命周期信号；监督者观察退出，按策略重启或报告失败，并由 Init 决定整机状态。</p></div>
+  <div class="card"><h4>流与共享映射</h4><p>SDK 提供流式结果和只读共享映射（如映射窗口 DTO）；Windows 上部分流为内核内存缓冲，行为与 Linux 管道在实现上不同但接口一致。</p></div>
+  <div class="card"><h4>Node 接入层</h4><p><code>@ghrah/kernel-node</code> 是通用 Caller / Provider SDK：hello、open、invoke、wait、cancel；Provider 并发上限 64，超过返回 BUSY。结果必须带 effect，未知状态是 UNKNOWN。</p></div>
+</div>
+<h3>3.1 十四个 ABI 动作</h3>
+<p><code>hello</code>、<code>register</code>、<code>open</code>、<code>dup</code>、<code>invoke</code>、<code>wait</code>、<code>cancel</code>、<code>close</code>、<code>revoke</code>、<code>subscribe</code>、<code>channel</code>、<code>shutdown</code>、<code>read</code>、<code>write</code>。前几项覆盖连接、注册与资源生命周期；后几项覆盖事件、双向通道、控制关闭与数据流。业务服务只见 Scheme 方案与动作，不直接拼线协议。</p>
+<div class="tip"><b>一个容易混淆的点：</b>旧资料中的 <code>ghrah-protocol</code>、<code>ghrah-scheme</code> 已不在当前工作区；协议类型与载荷由 kernel 的 <code>protocol.py</code> / <code>payloads.py</code> 承担，而 Scheme 是运行期资源访问面的统称。不要按旧包名寻找主线实现。</div>
+
+<h2 id="s4">4 · 装配、边界与 DTO / VO</h2>
+<h3>4.1 从清单到可调用能力</h3>
+<div class="figure">
+  <div class="row">
+    <div class="node"><b>component.toml</b><span>组件声明、产物、入口</span></div>
+    <div class="node"><b>distribution.toml</b><span>发行组合、服务、模板、投影、授权</span></div>
+    <div class="node"><b>runtime-plan.json</b><span>工具链合并、可复查的启动真相</span></div>
+    <div class="node core"><b>Init + Kernel</b><span>进程、方案、路径、准入、发布</span></div>
+  </div>
+  <div class="cap">图 2 · 装配链。仓内是输入与构件；可执行运行计划由外部工具链构建生成。当前仓内 <code>dist/verify-v0.3.0/runtime-plan.json</code> 是旧提交产物，只作格式参考，不作为 HEAD 已验证证据。</div>
+</div>
+<p>主清单经工具链 <code>load_distribution</code> 合并后得到 <b>16 条 access 规则、173 个 action 授权项</b>（包含显式的服务间授权与 imports / Observer 自动授权）。这里 access 管的是“谁能打开哪个方案、调哪些动作”；业务里的模板成员绑定与工具执行授权是另一层，不能混为一谈。</p>
+<h3>4.2 Scheme：跨进程能力面</h3>
+<p>Provider 在 <code>register</code> 时声明 scheme 和动作；Init 完成依赖准入与路径绑定后，其他受信服务或 Observer 才能通过句柄调用。授权按静态身份、作用域、发行声明和动作集合裁剪。例如 Core 允许受信主体调用 <code>agent / ability / message / lifecycle</code> 等方案，但会从非 Subject 主体的授权中剔除以 <code>_SUBJECT_ACTIONS</code> 标记的内部动作。Subject 只复用 Core 发布的纯运行期契约常量，绝不读取 Core 的数据库。</p>
+<h3>4.3 Core 的类型化路由：一个动作，一张路由，一个结果契约</h3>
+<p>当前 <code>ghrah-core/src/ghrah/routing</code> 已是显式的类型化分发层，不再把任意 payload 直接送进旧服务方法。它由四块组成：</p>
+<div class="tbl"><table>
+  <thead><tr><th>构件</th><th>职责</th><th>失败即拒绝</th></tr></thead>
+  <tbody>
+    <tr><td><code>routing/actions.py</code><br><code>Action(StrEnum)</code></td><td>所有可经路由调用的 Core 动作，共 <b>59</b> 个；名称与契约声明一字不差。</td><td>动作未在枚举声明就不会被解码或分发。</td></tr>
+    <tr><td><code>routing/routes.py</code><br><code>RouteSpec</code></td><td>一行声明 <code>action</code>、dataclass <code>input_type</code>、门面处理函数 <code>handler</code>；<code>build_routes</code> 冻结为只读表。</td><td>输入类型不是 dataclass、重复动作路由立即抛错。</td></tr>
+    <tr><td><code>routing/codec.py</code></td><td><code>decode_input</code> 按 DTO 严格校验缺失/未知字段与类型；<code>encode_vo</code> 把结果编码成协议形状；<code>ActionOutcome</code> 封装值与效果。</td><td>门面必须返回 <code>ActionOutcome</code>，值必须是登记的 VO 或 <code>MappingWindow</code>；裸 dict、错类型、漏效果都失败。</td></tr>
+    <tr><td><code>routing/vo_contract.py</code></td><td><code>VO_TYPES</code> 为 <b>59</b> 个动作逐一登记结果类型：58 个 VO 类加一个 <code>MappingWindow</code>。</td><td>新增动作却漏登记 VO 时测试与运行时契约失败。</td></tr>
+  </tbody>
+</table></div>
+<pre><code>wire payload
+  │ decode_input(strict dataclass fields)
+  ▼
+Action DTO ──► routes[action].handler(CallContext, DTO) ──► ActionOutcome(value, effect)
+                                                               │
+                                      encode_vo(value, VO_TYPES[action]) ──► wire result + effect</code></pre>
+<div class="grid c2">
+  <div class="panel">
+    <h4>DTO / VO 放在哪里</h4>
+    <p>接口输入 DTO 与输出 VO 属于边界契约，集中声明并由路由和领域类型引用；不把 ORM 行对象、SQLite Row、Pydantic 内部模型或临时字符串拼装成 HTTP 响应。VO 继承统一的只读表示，支持 <code>as_wire()</code> 与 <code>_present/_extra</code> 投影。业务实体、策略和事务仍归领域服务；门面只做参数翻译、调用服务、组织 VO。</p>
+  </div>
+  <div class="panel">
+    <h4>三种效果证据</h4>
+    <p><code>NO_EFFECT</code>：确定未产生副作用；<code>EFFECT_OCCURRED</code>：确定已生效；<code>UNKNOWN</code>：结果不确定（例如调用超时）。Observer 和前端都保留该值，调用方不能把未知当失败后盲目重试非幂等动作；应凭 <code>request_id</code> 或幂等查询收敛。</p>
+  </div>
+</div>
+<h3>4.4 幂等与并发控制</h3>
+<p>跨进程副作用通过稳定标识与条件写保持一致：创建类调用带 <code>request_id</code>，模板更新带 <code>expected_revision</code>，消息投递与入站接收有幂等记录，Agent 同时最多一条活动运行，ActionChain 节点写入携带 <code>expected_head</code> 防止旧写覆盖。效果证据只证明调用发生了什么；业务是否已应用仍由权威库的键和事务判定。</p>
+<h2 id="s5">5 · Subject：项目、模板与协作面</h2>
+<p><code>ghrah-subject</code>（0.3.0a0）持有 Project 配置域的权威事实，并提供主发行版里多数业务 HTTP / Scheme 功能面。它自己不把领域数据塞回 Core，也不为前端缓存伪造持久真相；它通过 Kernel 调 Core、AgentConf 和 Init。</p>
+<h3>5.1 领域关系</h3>
+<div class="figure">
+  <div class="layer">
+    <div class="layer-title"><span class="n">1</span>协作容器与参与者</div>
+    <div class="row">
+      <div class="node core"><b>Project</b><span>项目配置边界 · 导航 · 设置 · 关系</span></div>
+      <div class="node"><b>Room</b><span>会话 · 成员 · 消息记录 · 附件引用</span></div>
+      <div class="node"><b>Workspace</b><span>文件挂载 · 工具边界 · 运行记录</span></div>
+      <div class="node pres"><b>Project Agent</b><span>项目工作者 · 可选启停</span></div>
+    </div>
+  </div>
+  <div class="arrow-v">▼ &nbsp; 模板提供可复用的 Agent 配方与成员清单 &nbsp;▼</div>
+  <div class="layer">
+    <div class="layer-title"><span class="n">2</span>Subject 设计态与关系态</div>
+    <div class="row">
+      <div class="node core"><b>Agent Template</b><span>(template_id, revision) · 不可变修订 · 整模板归档</span></div>
+      <div class="node core"><b>Project ↔ Agent 关系</b><span>哪一项目拥有哪个 Agent、消息如何路由</span></div>
+      <div class="node data"><b>实例外观 / 期望状态</b><span>主题、头像、期望启停与删除记录</span></div>
+    </div>
+  </div>
+  <div class="arrow-v">▼ &nbsp; 创建时经受信 Core 动作固化，不复制业务表 &nbsp;▼</div>
+  <div class="layer">
+    <div class="layer-title"><span class="n">3</span>Core 运行态权威</div>
+    <div class="row">
+      <div class="node core"><b>Agent 实例</b><span>配置快照 · 模型端点名 · 成员池 members · surface · 修订</span></div>
+      <div class="node core"><b>成员授权与工具别名</b><span>由 members 的 visible / bind 轴派生</span></div>
+      <div class="node data"><b>消息 / Turn / ActionChain</b><span>执行、用量、工具调用与归档</span></div>
+    </div>
+  </div>
+  <div class="cap">图 3 · Subject 持有“项目与配方”，Core 持有“某个 Agent 实例的运行时事实”。模板修订号会固化进实例，但 Core 不保存模板定义。</div>
+</div>
+
+<h3>5.2 模板聚合：版本是身份的一部分</h3>
+<p>模板存于 Subject 的 <code>agent_templates</code> 表，主键语义为 <code>(template_id, revision)</code>。每次内容更新插入一条新修订，旧行保留；同一模板只有一个 <code>is_latest</code> 行。归档对整模板的全部修订写 <code>archived_at</code>，不提供硬删除或“回滚指针覆盖旧历史”。因此历史会话可以引用当时的修订号，模板列表则默认呈现未归档的当前版本。</p>
+<div class="tbl"><table>
+  <thead><tr><th>配置组</th><th>当前字段要点</th><th>现状</th></tr></thead>
+  <tbody>
+    <tr><td><code>metadata</code></td><td>namespace、name、title、description、tags、icon、deprecated。</td><td>用于目录、搜索、版本展示与选择。</td></tr>
+    <tr><td><code>model</code></td><td>模型端点名 <code>endpoint_name</code>，可选 <code>model_overrides</code>。</td><td>创建 Agent 时端点名会转发给 Core 固化；目录来自 AgentConf。</td></tr>
+    <tr><td><code>prompt</code></td><td><code>system_prompt</code>（上限 24000 字符）。</td><td>创建时作为实例配置转发。</td></tr>
+    <tr><td><code>context_policy</code></td><td><code>max_iterations</code>、<code>communication_timeout</code>；可选上下文 <code>window</code> 与 <code>overrides</code>（时间、轮次、持久化策略）。</td><td>最大轮次与通信超时会转发；更细的窗口/覆盖字段目前仅持久化与校验。</td></tr>
+    <tr><td><code>available_members</code></td><td>最多 300 个精确成员引用；字段见下。</td><td>模板选择的权威清单；创建时作为“可见成员全集”依据。</td></tr>
+    <tr><td><code>permission_request</code> / <code>path_request</code></td><td>自动批准命令、额外允许命令/子命令；工作区路径的读/写/拒绝请求。</td><td><span class="badge warn">已入库</span> 保存、校验并随修订返回；当前创建 Agent 尚未把这些请求转成运行时强制策略。</td></tr>
+  </tbody>
+</table></div>
+<div class="panel">
+  <h4>成员引用不是“包名 + 模糊文本”</h4>
+  <p><code>available_members</code> 的每一项是确定的可执行能力坐标：<code>{namespace, name, member, type, version, ability_type}</code>。其中 <code>member</code> 是包内成员名，<code>type</code> 为 <code>operation | skill | mcp</code>，<code>version</code> 是精确版本，<code>ability_type</code> 区分 <code>kernel | external</code>。编辑器从 Core 能力目录先选命名空间包与版本，再选择整包或逐成员勾选，最终仍展开成这个稳定引用列表提交。版本切换会重建该包对应的成员选择，避免同一模板包同一能力混用多个版本。</p>
+</div>
+<p>模板 HTTP 由 Subject 发布（受 <code>template_management</code> 开关控制），统一前缀 <code>/api/subject/agent-templates/</code>：</p>
+<div class="tbl"><table>
+  <thead><tr><th>端点</th><th>请求 / 响应要点</th></tr></thead>
+  <tbody>
+    <tr><td><code>list</code>、<code>get</code>、<code>revisions</code></td><td>分页/检索模板、读取当前或指定详情、列历史修订及归档状态。</td></tr>
+    <tr><td><code>members</code></td><td>返回某一模板修订冻结的 <code>available_members</code>，供实例选人展示。</td></tr>
+    <tr><td><code>endpoints</code></td><td>经 AgentConf 的受信只读端点目录 <code>model_endpoint_names</code>，浏览器不直连配置库。</td></tr>
+    <tr><td><code>member-options</code></td><td>经 Core Ability catalog 汇总可选包、版本及 operation / skill / mcp 成员，给编辑器做分组选择。</td></tr>
+    <tr><td><code>create</code></td><td><code>{request_id, config:{metadata, …}}</code>；校验后写修订 1，幂等键防重复创建。</td></tr>
+    <tr><td><code>update</code></td><td><code>{template_id, expected_revision, config:{…}}</code>；校验期望版本后插入下一修订并切换 <code>is_latest</code>，并发旧写失败。</td></tr>
+    <tr><td><code>archive</code></td><td>归档整模板全部修订；不删除历史行，不提供恢复端点。</td></tr>
+  </tbody>
+</table></div>
+
+<h3>5.3 从模板实例化 Agent：选人、可见、绑定一次完成</h3>
+<ol class="steps">
+  <li><b>打开创建面板</b><span>前端读取未归档模板与修订，载入该修订的成员快照并默认全选；用户可取消部分成员，但不能凭空选择模板之外的成员。</span></li>
+  <li><b>Subject 准备幂等载荷</b><span><code>ProjectAgents.create</code> 先 <code>prepare</code>，把模板修订快照、所选成员和模板全部成员写入幂等载荷，再调用 Core 的 <code>agent_create</code>。重点字段是 <code>abilities=所选成员</code> 与 <code>visible_abilities=模板全部成员</code>。</span></li>
+  <li><b>Core 原子校验并创建</b><span>校验命名空间、能力存在且可见、模板授予可绑定、每个成员的运行时定义可解析；同一事务写 Agent、实例快照、成员池与运行准备。返回 <code>{agent_id, request_id}</code>。创建本身不自动启动进程。</span></li>
+  <li><b>Subject 完成项目关系</b><span>Core 成功后 <code>finish</code> 写入 Project–Agent 关系与相关记录；失败或重试靠 <code>request_id</code> 收敛，不产生第二个逻辑 Agent。</span></li>
+</ol>
+<div class="grid c2">
+  <div class="panel">
+    <h4>Core 成员池：唯一写权威</h4>
+    <p><code>agent_instances.members</code> 保存实例的完整成员配置。每一项含精确包版本与成员坐标、冻结定义 <code>data</code>、<code>axes</code>（<code>visible</code>、<code>bind</code>、<code>tools</code>、<code>grant_source</code> 等）。<b>可见</b>决定是否出现在模型可选能力/目录，<b>绑定（bind）即授权并默认可用</b>；没有独立的 grant 表或调用方传入的任意授权列表。</p>
+  </div>
+  <div class="panel">
+    <h4>整表替换，别名自动派生</h4>
+    <p><code>InstanceMembersService.update_members</code> 总是按当前能力目录重新校验后全量替换 members，不局部打补丁。绑定成员由 Core 派生工具别名；管理员授权写 <code>grant_source=admin</code>，模板/实例更新走另一来源。运行时只读这份表；Subject 的模板修订只是创建时的配方来源，不是执行时查询对象。</p>
+  </div>
+</div>
+<div class="note"><b>不要把“模板引用”当外键：</b>Core 的 <code>agents.template_id</code> 只是文本列，Core 不持有模板表，也不会因为模板后续修订或归档而回查、更新已经创建的实例。更新模板不自动迁移存量 Agent；实例变更必须显式改成员池或配置。</div>
+
+<h3>5.4 Project Agent 工作者与模型边界</h3>
+<p>Subject 的 <code>project_agents</code> / <code>agent_control</code> 通过 Init 的本机控制通道启停 Project Agent 进程，期望状态保存在 Subject 自己的库。模板 <code>project-agent-runtime</code> 声明工作者对 <code>core-abilities</code> 与 <code>subject</code> 的依赖。Core 在调度时反向调用工作者的 <code>project-agent-model</code> 方案的 <code>step</code>；工作者从 Core 取当前 <code>{config_revision, model_endpoint}</code>，在本进程解析端点、读取密钥并调用模型厂商 HTTP。端点、模型名、参数或密钥不属于 Core 领域事实，浏览器也不接触它们。</p>
+
+<h2 id="s6">6 · Core：Agent 与消息事实引擎</h2>
+<h3>6.1 包分层：新边界已成形，执行内核仍在过渡</h3>
+<p><code>ghrah-core</code>（0.3.0a0）源码统一在 <code>ghrah</code> 命名空间下（提交 <code>2f06899d</code> 完成收拢）。目录不是随手堆放：架构测试约束新层的依赖方向；<code>legacy</code> 是明确豁免的过渡实现区，但其中仍运行着 Agent 执行、能力与 SQLite 的主体代码，不能把 legacy 当成死代码删掉。</p>
+<div class="tbl"><table>
+  <thead><tr><th>目录 / 入口</th><th>当前职责</th></tr></thead>
+  <tbody>
+    <tr><td><code>entity/</code></td><td>跨层领域类型、公共值对象与统一的 VO 基类/只读表示（含 <code>vos.py</code>、<code>message_vos.py</code>、<code>common.py</code>）。</td></tr>
+    <tr><td><code>ports/</code></td><td>领域需要的端口接口与契约，不让策略直接依赖适配细节。</td></tr>
+    <tr><td><code>routing/</code></td><td>Action 枚举、RouteSpec、冻结路由表、严格 DTO 解码、门面分发、VO 契约、错误映射；<code>facades/</code> 按领域分组共 59 行路由（10/12/3/1/11/21/1）。</td></tr>
+    <tr><td><code>service/</code></td><td>新分层中的业务服务，例如成员池服务 <code>service/ability/members.py</code>。策略与事务归这里，不归路由或前端。</td></tr>
+    <tr><td><code>adapters/</code>、<code>bootstrap/</code></td><td>适配外部端口；<code>CoreApplication</code> 创建存储、服务、注册 Core/Ability/Message/Agent/Lifecycle 等 Provider，并启动维护任务。</td></tr>
+    <tr><td><code>project_runtime/</code>、<code>runtime.py</code></td><td>受管 Project Agent 运行时桥、模型契约与 Provider 引用；把调度侧调用转成受信 <code>step</code> 请求。</td></tr>
+    <tr><td><code>builtin_abilities/</code>、<code>ability_management/</code>、<code>ability_packages/</code></td><td>内建能力、能力目录与发行包导入/启用/发行校验相关逻辑。</td></tr>
+    <tr><td><code>legacy/</code></td><td><span class="badge warn">仍在运行</span> Agent 管理、TurnExecutor、消息接收/完成、ActionChain 持久化、模型用量与工具调用账本等功能实现；新层通过窄接口调用它，而不是已彻底替换。</td></tr>
+  </tbody>
+</table></div>
+
+<h3>6.2 持久事实与事务边界</h3>
+<p>Core 只写自己的 SQLite，当前 <code>SCHEMA_VERSION=40</code>。空库直接按当前 schema 创建；已支持的显式升级会把 39 的成员授权修到 40；非空库版本不认识则拒绝启动并提示新数据目录，而不是猜测结构后继续跑。39 张表按职责可归为：</p>
+<div class="grid c2">
+  <div class="card"><h4>Agent 与运行</h4><p><code>agents</code>、<code>agent_instances</code>、<code>agent_runs</code>（每 Agent 仅允许一条 active，由部分唯一索引保证）、<code>agent_creations</code>、<code>agent_configuration_seeds</code>、<code>node_configurations</code>、<code>turn_tool_snapshots</code>、<code>branch_configuration_snapshots</code>、<code>agent_execution_policies</code>、<code>agents_execution_limits</code> 等。</p></div>
+  <div class="card"><h4>消息、交付与轮次</h4><p><code>messages</code>、<code>deliveries</code>、<code>turns</code> 及上下文请求、人工输入请求、暂停/控制请求、分支检查与压缩请求。入站接收在一个事务内写消息、交付和轮次，带幂等与分支可写校验。</p></div>
+  <div class="card"><h4>执行链与归档</h4><p>热表 <code>action_chain_nodes</code>、<code>action_chain_branches</code>、<code>action_chain_turn_origins</code>；模型回执与 fork 历史；归档目录表 <code>action_archive_batches</code>、<code>action_archive_blocks</code>、<code>action_archive_indexes</code>、<code>action_archive_turn_ends</code>。</p></div>
+  <div class="card"><h4>能力、用量与故障</h4><p><code>ability_packages</code>、<code>ability_members</code> 形成发行能力目录；<code>model_usage</code> 记录计量回执；<code>managed_tool_calls</code> 是受管工具批次账本；<code>turn_failure_logs</code> 保存失败诊断。日志与计量用于观测/计费，不是领域授权事实。</p></div>
+</div>
+<div class="okbox"><b>当前权威链：</b><code>agent_instances</code> 是完整实例快照（<code>agent_id</code> 主键、配置、<code>members</code> JSON、<code>surface</code>、MCP 引用、<code>incarnation</code>、时间戳等）。成员池只读它的 <code>members</code>；整份替换由成员服务在 Core 内完成并校验。不存在可供外部直接读写的第二份授权副本。</div>
+
+<h3>6.3 一轮执行：Core 调度，反向调用 Subject 模型端口</h3>
+<p>方向必须记清：<b>不是 Subject 工作者来拉取 Turn</b>，而是 Core 后台调度器领取工作，执行过程中反向调用工作者提供的模型端口。下面把调度、模型、工具、Skill 放到同一条链上：</p>
+<div class="figure">
+  <div class="layer">
+    <div class="layer-title"><span class="n">1</span>Core 调度与轮次状态</div>
+    <div class="row">
+      <div class="node core"><b>AgentScheduler._consume</b><span>core.model_candidate → core.claim_work</span></div>
+      <div class="node"><b>TurnExecutor.execute</b><span>状态/提示词/历史/当前输入 → _generate / _model_step</span></div>
+      <div class="node data"><b>state.inputs + ActionChain</b><span>持久上下文与节点；每步带 expected_head</span></div>
+    </div>
+  </div>
+  <div class="arrow-v">▼ &nbsp; 每个模型迭代重新计算工具策略与技能提醒 &nbsp;▼</div>
+  <div class="layer">
+    <div class="layer-title"><span class="n">2</span>Core 请求侧 · 只发送临时请求视图</div>
+    <div class="row">
+      <div class="node core"><b>_refresh_tool_policy</b><span>读 members → resolve_branch_tools → 有效工具集合</span></div>
+      <div class="node core"><b>技能目录提醒</b><span>仅名称/用途/路径 · 拼到最后一条 user 的请求副本</span></div>
+      <div class="node core"><b>ProjectTextModel.step_for_turn</b><span>端点修订、工具能力、56KiB 输入预算 · messages + tools</span></div>
+    </div>
+  </div>
+  <div class="arrow-v">▼ &nbsp; Provider 引用 <code>project-agent-model / step</code>（Kernel 调用） &nbsp;▼</div>
+  <div class="layer">
+    <div class="layer-title"><span class="n">3</span>Subject Project Agent 工作者</div>
+    <div class="row">
+      <div class="node core"><b>project_worker._invoke</b><span>校验受信调用与模型契约</span></div>
+      <div class="node core"><b>ProjectModels.resolve → EndpointModel</b><span>解析端点与配置修订 · 厂商协议适配</span></div>
+      <div class="node"><b>generate_step</b><span>无工具/纯文本 → generate_measured；工具/结构化 → generate_tool_step</span></div>
+      <div class="node pres"><b>_send → session.post</b><span>chat/completions · responses · messages；API Key 留下</span></div>
+    </div>
+  </div>
+  <div class="arrow-v">▼ &nbsp; MeteredReply 返回 &nbsp;▼</div>
+  <div class="layer">
+    <div class="layer-title"><span class="n">4</span>Core 回执处理 · 工具、完成与计量</div>
+    <div class="row">
+      <div class="node data"><b>ModelUsage.record_reply</b><span>写 model_usage · model_replied 节点 · 必要时回执归档</span></div>
+      <div class="node core"><b>TurnToolService 批次</b><span>managed_tool_calls 账本 → 执行前重新授权 → 工具节点 + ToolCall/ToolResult</span></div>
+      <div class="node core"><b>messages.complete / fail / suspend</b><span>最终文本原子完成消息与轮次；异常终结并留诊断</span></div>
+    </div>
+  </div>
+  <div class="cap">图 4 · Turn 与模型调用链。Skill 注入发生在第 2 层“组装本次模型请求视图”时，而不是模型厂商或 Subject 工作者擅自拼提示词。</div>
+</div>
+<div class="tbl"><table>
+  <thead><tr><th>问题</th><th>答案（对应实现）</th></tr></thead>
+  <tbody>
+    <tr><td>Skill 目录哪里注入上下文？</td><td><code>ghrah-core/src/ghrah/legacy/agents/service/turn_service.py</code> 的 <code>_generate</code> 每次迭代取 <code>bound_skill_catalog</code> 生成 <code>bound_skills_message</code>（在 <code>skill_catalog.py</code>）。它只列可用技能的名称、用途与正文路径提示，临时作为“最新用户消息的提醒”组成请求视图交给模型端口。<b>正文不在这里注入</b>，也不写回 <code>state.inputs</code> / checkpoint；持久历史保持原样，每次迭代可从当前权威重算提醒。</td></tr>
+    <tr><td>Skill 正文何时进入上下文？</td><td>模型看到目录后，按需选择工具 <code>search_skills</code> / <code>load_skill</code>；返回的技能正文作为工具结果进入该轮后续模型请求。目录是发现面，按需加载才是正文通道。</td></tr>
+    <tr><td>工具清单从哪来？</td><td><code>_refresh_tool_policy → abilities.resolve_branch_tools(agent_id, configuration)</code>，内部每次 <code>authorized_tools</code> 重新 <code>read_instance_members</code> 派生有效别名并分组；系统入口、受管工具与兼容工具分组，具体目标在调用时解析，不把所有能力本体提前注入。</td></tr>
+    <tr><td>模型请求实际发送什么？</td><td><code>_model_step</code> 优先调 <code>ProjectTextModel.step_for_turn(inputs, tools, call_id)</code>。Core 侧经受信 Provider 引用发 <code>messages, tools</code>；<code>ProjectTextModel</code> 校验端点修订、工具能力和输入预算（56KiB），用 <code>input_wire</code> / <code>tool_definition</code> 编码。Subject 才是真正发模型 HTTP 的位置。</td></tr>
+    <tr><td>端点会每轮重新选吗？</td><td>不会。模型端点在轮次 <code>prepare</code> 时按实例配置修订固定，续跑复用；每轮/每步动态重读的是成员授权、工具策略、技能目录与调用许可。这一区分保证提示词/模型版本稳定，而权限变化能即时生效。</td></tr>
+  </tbody>
+</table></div>
+<p>日志在这条链上是纯观测：轮次按主题打印（轮次、模型输入、执行状态、工具清单、模型请求、回复、工具调用/结果等），模型请求日志会展开实际装配；技能注入另有结构化摘要，便于看目录是否被注入、长度多少、来源哪些绑定。日志可关、可截断，不能用来重建权威状态或替代 ActionChain。</p>
+
+<h3>6.4 工具执行与再授权</h3>
+<div class="grid c2">
+  <div class="panel">
+    <h4>批次生命周期</h4>
+    <p>模型返回纯文本或结构化 ToolCall 工具批次。Core 先 <code>plan_tool_batch</code> 登记受管调用与计划，再 <code>resume_tool_batch</code> 逐项执行：<code>execute_invocation</code> 经能力运行时落到受管工具、内建能力或兼容通道。每次结果追加 ToolResult 并写 <code>tool_returned</code> 节点，然后进入下一次模型迭代；旧兼容通道直接回写输入但仍走统一模型回执。</p>
+  </div>
+  <div class="panel">
+    <h4>调用瞬间的权限门</h4>
+    <p>每次调用前 <code>_authorize</code> 执行 <code>require_claim</code> 与 <code>authorize_invocation</code>：核对当前轮次 claim、实例当前 members、目标成员授权、受管效果范围与脚本许可。模型在早期迭代“看见过某工具”不构成永久许可；轮中成员池或授权变化，后续调用会按最新权威重新判定。</p>
+  </div>
+</div>
+<p>成员绑定后 Core 自动派生工具别名并做命名冲突处理；系统入口 <code>execute_tool / load_skill / run_script</code> 是按需可达性通道，具体目标仍须是有效成员并经过上述授权。工具执行并非任意子进程：沙箱、路径许可和工作区挂载由能力运行时与受管效果层约束。</p>
+
+<h3>6.5 ActionChain 与冷归档</h3>
+<p>每轮有顺序节点：模型请求/回复、工具调用/结果、完成等。写入带 <code>expected_head</code> 的乐观并发校验；分支 fork、压缩与暂停以不可变节点、锚点和快照表达，删除热节点由归档维护完成而非业务随手清理。后台 <code>archive_maintenance</code> 默认每 60 秒巡一次，空闲 900 秒、保留热节点 512、高压保留 8，并结合水位与每 tick 批数限制工作。</p>
+<p>封存只针对空闲分支的有界前缀，排除活动投递/压缩、暂停锚点以及 <code>root / config_changed / summary_adopted</code> 等锚点；每块最多 512 节点。流程是先追加写归档文件，再在发布事务里写 SQLite 目录（batches / blocks / indexes）、投影模型回执与 turn_end，最后删除热节点。读取优先热库，缺失时回退冷档；启动时恢复对齐尾部，防止“文件写了但目录没发布”或反向的撕裂成为可见事实。</p>
+
+<h2 id="s7">7 · Observer：唯一入口与 Web 装配</h2>
+<p>Observer 是薄网关和运行期登记中心，不是业务后端。它不查 Core/Subject 数据库，只校验同源请求、按最新登记路由把动作转给 Kernel Provider，再把结果/effect 映射回 HTTP。</p>
+<h3>7.1 后端职责</h3>
+<div class="grid c2">
+  <div class="card"><h4>同源资源面</h4><p><code>/</code> 壳页面、<code>/shell/*</code>（Vue 运行时、样式、应用脚本）、<code>/components/{component}/{asset}</code> 构件文件、<code>/observer/directory</code> 与 SSE <code>/observer/events</code>。发布者只能使用发行清单核定的产物与摘要 URL。</p></div>
+  <div class="card"><h4>受控 API 转发</h4><p><code>/api/*</code> 校验同源 <code>Origin</code>、JSON 体和大小上限，命中已登记精确路由后经 Kernel 转发。错误码统一映射 HTTP；未知路由 404；effect 原样保留以区分“不确定”和“确定失败”。</p></div>
+  <div class="card"><h4>运行期登记</h4><p>既是 <code>ghrah.observer.registry/v1</code> Provider，也参与 lifecycle ready / admit / withdraw。发布提交被校验调用身份、域、代次、产物根、模块和插槽后原子生效；下线和重启不会留下新旧目录混用的半状态。</p></div>
+  <div class="card"><h4>目录推送与撤回</h4><p>SSE 向浏览器推送快照和心跳；撤回 UI 时先停止新请求，等待在途调用结束后再关闭句柄。浏览器拿到的目录是投影，不是持久配置。</p></div>
+</div>
+<h3>7.2 前端壳与构件</h3>
+<p><code>@ghrah/observer-web</code> 是 Vue 3 严格 TypeScript 壳。esbuild 将 Vue 指向宿主提供的 <code>/shell/vue.js</code>（Vue 3.5.42 由构建脚本拷入 Observer 产物），业务构件不得自带第二份运行时。宿主只暴露三类能力：<code>request</code>（同源 fetch/XHR）、<code>upload</code>、<code>connection</code>（SSE）；错误保留 code/effect。构件通过 <code>@ghrah/observer-web/host</code> 引用类型，动态 import 后按父子插槽递归挂载。</p>
+<div class="tbl"><table>
+  <thead><tr><th>构件 / 包</th><th>装配后的位置与内容</th></tr></thead>
+  <tbody>
+    <tr><td><code>subject-project-web</code><br><span class="badge info">内含壳与主题</span></td><td>发布 Observer 壳、<code>theme.css</code> 与 Subject 多入口模块：Project 主导航、Room/Composer、Agent 管理（<code>agent-manager</code>）、实例设置/导航/设置容器、Agent 模板编辑器（<code>agent-templates</code>）。</td></tr>
+    <tr><td><code>agentconf-settings-web</code></td><td>挂到 Subject 设置页的 <code>connections</code> 槽，入口 <code>connections.ts</code>，提供“模型 / MCP”设置页。</td></tr>
+    <tr><td><code>core-ability-web</code></td><td>挂到设置页的 <code>ability</code> 槽，展示 Core 能力目录、导入/发行档案与启用状态；入口 <code>ability</code>。</td></tr>
+    <tr><td><code>@ghrah/web-style</code></td><td>正式主题构建包，产出 <code>dist/theme.css</code> 与 <code>tokens.json</code>，由发行清单投影为主题构件，Observer 服务于 <code>/shell/theme.css</code>。</td></tr>
+  </tbody>
+</table></div>
+<p>Room 和输入框不是写在 Observer 壳里的硬编码页面，而是 <code>ghrah-subject/web/src/room/</code> 与 <code>composer/</code> 下的 Subject 构件：旧 Room 走 <code>/api/room/chat</code>，草稿保存在 <code>sessionStorage</code>；项目会话由 <code>project-room.ts</code> / <code>project-composer.ts</code> 实现。模板页面有列表、搜索、当前/历史修订、新建、编辑、归档、端点选择与“包→版本→成员”的分组选择；但 <code>permission_request</code>、<code>path_request</code>、细粒度模型覆盖当前没有完整编辑入口。</p>
+<div class="figure">
+  <div class="row">
+    <div class="node pres"><b>浏览器</b><span>加载壳 / SSE 目录</span></div>
+    <div class="node core"><b>Observer</b><span>Origin/JSON 校验 → Kernel invoke</span></div>
+    <div class="node core"><b>Subject Provider</b><span>业务校验、事务、DTO/VO</span></div>
+    <div class="node data"><b>Subject SQLite / Core 动作</b><span>权威提交，返回 effect</span></div>
+  </div>
+  <div class="cap">图 5 · 同源调用链。浏览器只看到 <code>/api/...</code>，看不到进程名、句柄和内部 Scheme 路径。</div>
+</div>
+
+<h2 id="s8">8 · AgentConf：模型、MCP 与只读端点目录</h2>
+<p><code>ghrah-agentconf-client</code>（0.3.0a0）既有独立 Provider 进程侧，也有浏览器设置构件。它拥有实例模型配置事实：模型供应商、端点（协议、地址、模型名、参数与凭据）、能力档案引用，以及 MCP 服务/提供商及静态解析结果。发行版中服务名 <code>agentconf-client</code>，Provider 绑定 <code>agentconf</code> 方案（<code>ghrah.agentconf/v1</code>），并发布 <code>connections.js</code> 到 Subject 设置槽位。</p>
+<div class="grid c3">
+  <div class="card"><h4>模型设置</h4><p>提供商与端点 CRUD、解析预览、只读能力档案页。写入走同源 <code>/api/agentconf/*</code>，由 AgentConf 事务校验。</p></div>
+  <div class="card"><h4>MCP 设置</h4><p>MCP 服务与提供商 CRUD、引用关系、静态解析。只改变受管配置，不对浏览器暴露任何任意出网代理。</p></div>
+  <div class="card"><h4>只读端点目录</h4><p>模板后端通过受信调用读取 <code>model_endpoint_names</code>，只返回可供选择的端点名/元数据；浏览器不能直接读取该目录或密钥，Core 也无需知道厂商地址。</p></div>
+</div>
+<div class="note"><b>配置分发：</b>AgentConf 配置库默认共享 <code>~/.agentconf/config.db</code>；安装实例可通过 <code>settings.subject.agentconf_db_path</code> 投影到实例内由 Init 分发给 AgentConf Client、Project Agent 工作者与 Core 所需的使用方。路径共享不等于可以绕过 Provider 任意写，仍是单一写者。</div>
+<h2 id="s9">9 · 仓库、构建与交付</h2>
+<h3>9.1 工作区与包</h3>
+<div class="tbl"><table>
+  <thead><tr><th>目录 / 包</th><th>版本</th><th>定位</th></tr></thead>
+  <tbody>
+    <tr><td><code>ghrah-kernel</code></td><td>0.1.0a0</td><td>微内核、监督者、结构化调用 SDK、Kernel Node 服务的 Python 侧。</td></tr>
+    <tr><td><code>ghrah-service-manager</code></td><td>0.1.0a0</td><td>Init、运行描述、服务依赖/准入/启停、收尾与控制通道。</td></tr>
+    <tr><td><code>ghrah-observer-backend</code></td><td>0.1.0a0</td><td>同源 HTTP/SSE、运行期登记与转发。</td></tr>
+    <tr><td><code>ghrah-core</code></td><td>0.3.0a0</td><td>Agent、Turn、消息、能力运行时、成员池、ActionChain 与持久事实。</td></tr>
+    <tr><td><code>ghrah-subject</code></td><td>0.3.0a0</td><td>Project、Room、Workspace、模板、Project Agent 与设置构件。</td></tr>
+    <tr><td><code>ghrah-agentconf-client</code></td><td>0.3.0a0</td><td>模型/MCP 配置 Provider 与设置构件。</td></tr>
+    <tr><td><code>ghrah-agent-room-example</code></td><td>0.3.0a0</td><td>独立固定 Agent/聊天样例，不在主发行版中；样例清单位于 <code>examples/agent-room-v2/</code>。</td></tr>
+    <tr><td><code>ghrah-kernel-node</code> / <code>@ghrah/kernel-node</code></td><td>0.1.0-alpha.0</td><td>私有通用 Node Caller/Provider SDK，不随主发行版发布。</td></tr>
+  </tbody>
+</table></div>
+<p>Python 工作区成员 7 个，根 <code>pyproject.toml</code> 声明运行时依赖 6 个，要求 Python <code>==3.15.*</code>，依赖锁在仓库根维护。pnpm 工作区 6 个包：<code>@ghrah/observer-web</code>（私有壳与宿主类型）、<code>@ghrah/web-style</code>、<code>@ghrah/kernel-node</code>（私有）、<code>@ghrah/subject-web</code>、<code>@ghrah/agentconf-client-web</code>、<code>@ghrah/core-ability-web</code>；当前均为工作区包，未作为 npm 公共包发布。Python 三个基础包与业务包版本线不同，不会因为同处一仓就机械同版。</p>
+<div class="grid c2">
+  <div class="panel">
+    <h4>发行样例</h4>
+    <p><code>examples/ghrah</code> 是主发行版；<code>examples/agent-room-v2</code> 是固定 Agent 样例；另有 <code>core-minimal</code>、<code>kernel-only</code>、<code>subject-abilities-v2</code>、<code>subject-project-v2</code> 等最小/专项清单，用于验证组合边界。构件清单在 <code>examples/subject-project-v2/components/</code>。</p>
+  </div>
+  <div class="panel">
+    <h4>交付数字（当前主清单实测）</h4>
+    <p>9 组件、6 wheels、10 服务、1 模板、8 个 Observer 登记；合并后 16 条 access 规则、173 个 action 授权项。示例 <code>agent-room-v2</code> 为 9 组件、6 服务、0 模板、3 条登记，合并后 8 条 access / 34 个授权项。</p>
+  </div>
+</div>
+<h3>9.2 本地验收入口</h3>
+<pre><code>uv sync --locked
+uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-service-manager ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client
+uv run ruff check  &lt;上述 Python 包&gt;
+uv run ruff format --check &lt;上述 Python 包&gt;
+uv run pytest ghrah-kernel ghrah-service-manager ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client -q -W error
+uv build --all-packages
+pnpm install --frozen-lockfile
+pnpm -r build
+
+pnpm --filter @ghrah/observer-web --filter @ghrah/subject-web test:unit
+pnpm --filter @ghrah/kernel-node test
+pnpm --filter @ghrah/observer-web exec playwright test</code></pre>
+<p>架构相关测试还包括 Core 的分层依赖约束、全部 Action 的路由、DTO 输入、VO 输出、effect 与门面覆盖检查，以及模板版本/成员池/Subject 构件的单元与浏览器测试。新增动作必须同步：枚举、DTO、路由行、VO 映射、授权声明（如跨主体可达）、前端/测试；只多写一个 facade 方法不算完成。</p>
+<h3>9.3 代码与文档规则</h3>
+<ul>
+  <li><b>语言与类型：</b>公开 Python 函数有类型标注与中文 docstring；Observer 壳、Room、输入框及已登记构件是严格 TypeScript，经 <code>@ghrah/observer-web/host</code> 用宿主类型，构建产物共用 Observer 的 Vue 运行时。</li>
+  <li><b>文件预算：</b>生产 Python 文件设计预算 400 物理行、CI 上限 600；测试文件设计预算 600、上限 800。拆出日志/摘要/投影辅助模块比继续膨胀核心服务文件更符合当前约束。</li>
+  <li><b>归属：</b>领域数据、业务策略、UI 归内核之外的组件；共享事实只有一个权威写者，其他副本由权威派生且可重建，不手改投影。</li>
+  <li><b>文档位置：</b>设计、任务与诊断放 <code>dev-docs/</code>；产品代码、注释和提交信息不引用计划文档节点或阶段。本页是面向当前实现的架构说明，不定义新的运行时规则。</li>
+</ul>
+
+<h2 id="s10">10 · 关键端到端流程</h2>
+<h3>10.1 模板编辑、版本切换与实例化</h3>
+<div class="seq">
+  <div class="who">管理员</div><div class="msg">模板编辑器请求 <code>member-options</code> 与 <code>endpoints</code>，选择包 A 的 1.4.0 与整包/部分成员，保存草稿。</div>
+  <div class="who">浏览器</div><div class="msg">向 Observer 发送 <code>POST /api/subject/agent-templates/update</code>，携带 <code>template_id</code>、<code>expected_revision</code> 和 <code>config</code>。</div>
+  <div class="who">Subject</div><div class="msg">校验七组配置、精确成员引用与期望修订；插入 revision+1，旧修订保留；返回新修订 DTO/VO。并发编辑只有一个成功。</div>
+  <div class="who">创建人</div><div class="msg">Agent 管理面板选模板修订，看到修订冻结的成员快照；取消个别成员后提交名称、描述与所选引用。</div>
+  <div class="who">Subject</div><div class="msg"><code>ProjectAgents.prepare</code> 把所选成员、可见全集、模板快照与配置写入幂等载荷，经 Kernel 调 Core <code>agent_create</code>。</div>
+  <div class="who">Core</div><div class="msg">读取当前能力目录确认成员存在且可授予，在一个事务固化实例配置、<code>members</code> 与绑定派生。返回 agent_id / request_id；不启动进程。</div>
+  <div class="who">Subject</div><div class="msg"><code>finish</code> 写 Project–Agent 关系，设置期望运行状态；需要运行时经 Init 本机控制通道拉起 Project Agent 工作者。</div>
+</div>
+<div class="tip"><b>版本替换的语义：</b>模板新修订不会追溯改写既有 Agent；再次实例化得到新快照。实例池显式更新成员时才全量替换。更换同一包版本会重新解析该版本成员定义并重建授权轴，而不是把旧版本正文和新版本坐标混在一起。</div>
+
+<h3>10.2 一次带 Skill 的模型迭代与工具回路</h3>
+<div class="seq">
+  <div class="who">Scheduler</div><div class="msg">Core 后台消费候选工作并 <code>claim_work</code>；一个 Agent 同时只有一条 active run，领取与投递都有幂等边界。</div>
+  <div class="who">TurnExecutor</div><div class="msg">构建本轮状态：system prompt、历史上下文、当前用户输入。模型端点修订按 prepare 时固定值复用。</div>
+  <div class="who">Core</div><div class="msg">每次迭代读 <code>agent_instances.members</code> → 派生有效工具别名与分组；读取当前绑定技能的目录，生成本次提醒。</div>
+  <div class="who">请求视图</div><div class="msg">仅在请求副本里把 Skill 目录提醒附到最后一条 user 消息；<code>state.inputs</code> 与检查点保持原样。模型看到“有哪些技能、什么时候用、正文路径线索”，不是全部技能全文。</div>
+  <div class="who">Core → Subject</div><div class="msg"><code>ProjectTextModel.step_for_turn</code> 经受信 <code>project-agent-model / step</code> 发 <code>messages + tools</code>；Subject 工作者解析端点、预算与协议，调用厂商 HTTP。</div>
+  <div class="who">Subject → Core</div><div class="msg">返回纯文本或 ToolCall 的统一计量回执 <code>MeteredReply</code>。Core 写 <code>model_usage</code>、模型回复节点；若产生工具批次则写 <code>managed_tool_calls</code> 账本。</div>
+  <div class="who">Core 工具门</div><div class="msg">执行 <code>search_skills</code> 或 <code>load_skill</code> 前重新 <code>require_claim</code> + <code>authorize_invocation</code>：此刻成员仍绑定、目标仍有效、效果范围与脚本许可通过才执行。</div>
+  <div class="who">ToolResult</div><div class="msg">技能正文、搜索命中或受管工具结果追加到输入并写 <code>tool_returned</code> 节点，进入下一次迭代；下一轮仍从权威重算工具与目录提醒。</div>
+  <div class="who">完成</div><div class="msg">最终纯文本经 <code>messages.complete</code> 原子写消息/轮次完成与 <code>turn_completed</code>；异常走 <code>fail</code> 或 <code>suspend</code>，记录失败诊断。节点更新以 <code>expected_head</code> 防并发旧写。</div>
+</div>
+<div class="note"><b>排查入口：</b>若“模型收不到技能”，先看当前实例 <code>members</code> 是否绑定且可见、<code>bound_skill_catalog</code> 是否非空、模型请求视图日志里的提醒长度和节点位置；若“目录里有但读不到正文”，看模型的 <code>load_skill</code> 工具调用是否被再授权拦截、返回什么 ToolResult；不要先去改厂商提示词或往历史里手塞全文。</div>
+
+<h3>10.3 权限变化何时生效</h3>
+<div class="seq">
+  <div class="who">写权威</div><div class="msg">管理员或实例更新经成员服务全量替换 <code>agent_instances.members</code>；若含授权/绑定变化，在 Core 事务内提交并推进配置修订。</div>
+  <div class="who">下一次迭代</div><div class="msg"><code>_refresh_tool_policy</code> 重读实例成员池，模型下一份工具清单与技能目录提醒随之变化；无需重启进程或手工清缓存。</div>
+  <div class="who">下一次调用</div><div class="msg">即使模型在本轮早期已看到旧工具，调用前 <code>_authorize</code> 仍用最新绑定判定。撤权/解绑立即阻止目标执行；已经开始的受管副作用按 effect 与账本收敛，不假定自动回滚。</div>
+</div>
+
+<h2 id="s11">11 · 近期演进与设计约束</h2>
+<h3>11.1 从提交记录看当前架构为何长这样</h3>
+<div class="tbl"><table>
+  <thead><tr><th>提交（由旧到新）</th><th>变化</th><th>架构意义</th></tr></thead>
+  <tbody>
+    <tr><td><code>2f06899d</code></td><td>Core 源码包统一收拢到 <code>ghrah</code> 命名空间。</td><td>消除多顶层包造成的导入与发布混乱；分层由目录和测试重新固化。</td></tr>
+    <tr><td><code>fd6e441c</code></td><td>统一接口入参 DTO 与返回 VO。</td><td>跨进程/HTTP 接口成为显式类型契约；门面输出与效果证据可被一次性校验，不再靠调用者猜字典。</td></tr>
+    <tr><td><code>911aeb5d</code></td><td>支持命名空间包发行校验。</td><td>外部能力以命名空间/包/版本坐标进入受管目录，模板成员才能精确引用。</td></tr>
+    <tr><td><code>729264f0</code></td><td>轮次日志按主题输出。</td><td>终端用固定主题标签快速区分轮次、模型输入、工具、状态等大段对象，日志文件保留可检索文本；观测不改变控制流。</td></tr>
+    <tr><td><code>d3435d61</code></td><td>展开模型请求与装配日志。</td><td>能看出实际发给模型的 messages/tools 与装配过程，而不只看到一个函数名或最终回复。</td></tr>
+    <tr><td><code>657d010f</code></td><td>改为按需加载技能并拼入最新用户消息。</td><td>目录轻量注入、正文通过工具按需取；提醒只活在临时请求视图，不再永久污染上下文。</td></tr>
+    <tr><td><code>e53ae229</code></td><td>以纯文本摘要展示技能目录。</td><td>降低目录的协议包装噪声，让模型更直接识别技能名称、用途与路径。</td></tr>
+    <tr><td><code>07435b6d</code></td><td>记录每轮技能上下文注入摘要。</td><td>可审计本轮哪些绑定技能进入提醒、长度与位置，便于端到端排查。</td></tr>
+  </tbody>
+</table></div>
+<p>模板成员池与显式绑定授权等更早的结构重构已经落地：旧独立 grant 表/动作和模板式 <code>ability_request</code> 不再是当前模型。现在的关注点是让类型契约、技能发现与观测行为跟上真实执行链。</p>
+<h3>11.2 五条可检验的设计约束</h3>
+<ol>
+  <li><b>先问事实归谁，再问接口放哪。</b>Project/模板修订归 Subject，实例/成员/消息/轮次/用量归 Core，供应商/端点/MCP 归 AgentConf。放在同一进程或同一仓库都不改变归属。</li>
+  <li><b>边界输入输出必须声明。</b>新增 Core 动作如果没有 DTO、RouteSpec、VO 映射与 effect，不允许以裸对象临时绕过；跨服务新增路径还必须进入发行清单授权。</li>
+  <li><b>权威可重算，派生不手改。</b>有效工具别名、技能目录提醒、Controller 目录快照、指标都可以从权威重建；缓存/日志/前端草稿不能反向成为写来源。</li>
+  <li><b>读的时候再授权。</b>创建时校验只是第一道门。每轮工具策略、每步提醒、每次调用许可都取当前权威，使权限撤销无需重启且不依赖模型自觉。</li>
+  <li><b>可观测但不可替代。</b>主题日志、注入摘要、SSE 心跳、effect 都帮助解释系统，但只有权威库事务与 ActionChain 决定业务已发生什么。</li>
+</ol>
+
+<h2 id="s12">12 · 边界、风险与阅读提示</h2>
+<div class="tbl"><table>
+  <thead><tr><th>事项</th><th>当前事实</th><th>影响 / 应如何理解</th></tr></thead>
+  <tbody>
+    <tr><td>Core <code>legacy/</code> 仍在主路径</td><td>Agent 执行、TurnToolService、ActionChain、SQLite 模型等仍实现在 legacy 区，新层通过端口/门面调用。</td><td>这是进行中的分层迁移，不是“新架构已完全替换旧代码”。改动执行链需同时遵守新边界与 legacy 文件预算。</td></tr>
+    <tr><td>模板字段“保存了”不等于“执行时强制”</td><td><code>permission_request</code>、<code>path_request</code>、上下文 <code>window/overrides</code> 及部分模型覆盖字段已入库/校验；创建 Agent 当前只转发端点名、提示词、最大迭代、通信超时与成员。</td><td>不能向用户宣称模板里的每条路径/命令权限已在工作者或工具执行中强制。当前真实工具许可来自 Core 成员绑定的 axes、受管工具策略和运行时沙箱。</td></tr>
+    <tr><td>模板引用与统计不是强约束</td><td>Core <code>agents.template_id</code> 为普通文本，无跨库外键；模板 DTO 的 <code>reference_count</code> 当前只读恒 0，未维护精确引用计数。</td><td>归档模板不级联删除/更新 Agent；不要据 reference_count 判断有无存量实例。</td></tr>
+    <tr><td>文档漂移</td><td>Subject README 仍可能写 schema 13，而代码 <code>SCHEMA_VERSION=14</code>；指导文档中的旧组件/服务数或“Core 不 import kernel”说法已落后于当前代码。</td><td>本文以当前源码/清单为准；遇到旧 README 数字冲突，先核对常量、清单与路由表。计数随时间变化，应视为基线快照。</td></tr>
+    <tr><td>旧目录与构建产物</td><td><code>ghrah-observer-webui</code>、<code>ghrah-plugin</code> 仅见未跟踪残留或缓存；<code>ghrah-protocol</code>/<code>ghrah-scheme</code> 旧位置非当前主线包。仓内 <code>dist/verify-v0.3.0/runtime-plan.json</code> 是旧提交构建。</td><td>不能用旧路径指导新开发，也不能把旧 runtime-plan/count 说成已经对 HEAD 重新构建验收。</td></tr>
+    <tr><td>平台与停机差异</td><td>Windows 管道、流缓冲、信号由 stdin 断开替代等与 Linux 不同；Graceful stop 有排空和回收时限。</td><td>跨平台只看统一 SDK 与效果证据，不假设 POSIX 行为；部署验收必须看 stopped 与 clean 报告。</td></tr>
+    <tr><td>模型效果不确定</td><td>超时、断连或工具外部副作用失败可能返回 <code>UNKNOWN</code>；模型回复已产生也不代表工具已执行。</td><td>调用方按 request_id/账本/历史节点收敛，区分模型层证据与外部副作用层证据，避免盲目重复发消息或重复执行。</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="s13">13 · 术语表</h2>
+<div class="tbl"><table>
+  <thead><tr><th>术语</th><th>在本架构中的精确含义</th></tr></thead>
+  <tbody>
+    <tr><td>微内核 / Kernel</td><td>提供受信启动、命名、句柄、调用、等待、取消、撤权、订阅与监督的机制层；不包含领域策略。</td></tr>
+    <tr><td>Init / Service Manager</td><td>按运行计划监管服务生命周期的控制面进程：启动、注册、准入、依赖、绑定、发布、停止、回收。</td></tr>
+    <tr><td>Provider / Scheme / Scheme 动作</td><td>Provider 是向 Kernel 注册的能力提供方；Scheme 是它暴露的资源/动作命名面；动作是受授权的结构化调用入口。</td></tr>
+    <tr><td>DTO / VO / ActionOutcome / effect</td><td>DTO 是动作输入契约；VO 是输出契约；ActionOutcome 把 VO 值与效果证据一起返回；effect 取 NO_EFFECT / EFFECT_OCCURRED / UNKNOWN。</td></tr>
+    <tr><td>发行清单 / runtime-plan</td><td>前者是仓内声明组件、服务、模板、投影、接入、授权的 TOML；后者是工具链合并生成、Init 实际执行的版本化运行计划。</td></tr>
+    <tr><td>构件 / 插槽 / Observer Registry</td><td>构件是受信构建的 Web UI 资产；插槽是父构件暴露的挂载点；Registry 校验发布描述并生成带摘要目录，SSE 把快照交给壳。</td></tr>
+    <tr><td>Agent 模板与修订</td><td>Subject 持有的可复用配方；<code>(template_id, revision)</code> 不可变，新改新增修订，旧行保留；归档作用于整模板。</td></tr>
+    <tr><td>可用成员 / 可见 / 绑定</td><td>可用成员是模板选择的精确能力引用；创建实例时写入成员池。<code>visible</code> 决定模型是否可见，<code>bind</code> 表示授权并默认可用，绑定后自动派生工具别名。</td></tr>
+    <tr><td>实例成员池 <code>members</code></td><td>Core <code>agent_instances.members</code>，包含成员坐标、冻结定义 data 与授权轴；唯一权威，整表替换且每次执行读最新值。</td></tr>
+    <tr><td>MeteredReply / ToolCall / ToolResult</td><td>受管模型回执（文本或结构化工具调用）与统一计量；工具调用被 Core 审批/执行后，结果作为 ToolResult 返回下一轮上下文。</td></tr>
+    <tr><td>ActionChain / 热库 / 冷归档</td><td>描述一轮轮模型、工具与状态变化的顺序节点图；活动节点在 SQLite 热表，旧前缀封存进归档文件并在 SQLite 留目录、索引和回执。</td></tr>
+    <tr><td>兼容 / 旧通道</td><td>仍保留给尚未完全结构化输出或旧调用方的受控路径；能力范围较窄，不替代当前受管工具批次、DTO/VO 与权限主轴。</td></tr>
+  </tbody>
+</table></div>
+
+<footer class="footer">
+  <p><b>基线：</b>ghrah main <code>07435b6d</code> · 2026-12-22 · 主发行版 <code>0.3.0-alpha.1</code>。本文按当前源码、存量发行清单与只读实测重写，覆盖旧版 v0.3.0 单进程/旧 schema/旧模板描述；后续改动若涉及 Action 数、schema 版本、服务清单或成员授权语义，应同步更新本页与基线提交。</p>
+</footer>
+</main>
+<button id="toTop" aria-label="回到顶部">↑ 顶部</button>
+<script>
+const navLinks = Array.from(document.querySelectorAll('#toc a[href^="#"]'));
+const byId = new Map(navLinks.map((a) => [a.getAttribute('href').slice(1), a]));
+function toggleNav() { document.body.classList.toggle('nav-on'); }
+window.toggleNav = toggleNav;
+const filter = document.getElementById('navSearch');
+filter.addEventListener('input', () => {
+  const q = filter.value.trim().toLowerCase();
+  navLinks.forEach((a) => { a.style.display = !q || a.textContent.toLowerCase().includes(q) ? '' : 'none'; });
+  document.querySelectorAll('#toc .grp').forEach((g) => {
+    let cursor = g.nextElementSibling; let visible = false;
+    while (cursor && cursor.tagName !== 'DIV') { if (cursor.style.display !== 'none') visible = true; cursor = cursor.nextElementSibling; }
+    g.style.display = visible ? '' : 'none';
+  });
+});
+const headings = Array.from(document.querySelectorAll('main h2[id]'));
+const spy = new IntersectionObserver((entries) => {
+  entries.forEach((entry) => {
+    if (!entry.isIntersecting) return;
+    navLinks.forEach((a) => a.classList.remove('active'));
+    const link = byId.get(entry.target.id); if (link) link.classList.add('active');
+  });
+}, { rootMargin: '-15% 0px -75% 0px' });
+headings.forEach((h) => spy.observe(h));
+const toTop = document.getElementById('toTop');
+toTop.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+window.addEventListener('scroll', () => toTop.classList.toggle('show', window.scrollY > 600), { passive: true });
+</script>
+</body>
+</html>

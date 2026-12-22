@@ -16,7 +16,7 @@
 - 生产 Python 文件的设计预算为 400 行，CI 上限为 600 行。测试文件的设计预算为 600 行，CI 上限为 800 行。按文件全部物理行计数。
 - 领域数据、业务策略和 UI 归内核之外的组件。共享事实只有一个权威写者，其他副本由权威派生且可重建。
 - Observer 壳、Room 与输入框使用严格 TypeScript。已登记构件通过 `@ghrah/observer-web/host` 引用宿主类型，构建产物统一使用 Observer 提供的 Vue 运行时。
-- 设计、任务和诊断文档维护在工作区的 `dev-docs/`。产品代码、代码注释和提交信息不引用计划文档的节点或阶段。
+- 面向人的版本架构与模块开发指导统一维护在 `documentation/`：系统架构按版本放在 `architecture/<version>/`，模块级长期指导放在 `development-guides/`，存放规则和索引见 [documentation/README.md](documentation/README.md)。设计、任务和诊断文档维护在 `dev-docs/`。产品代码、代码注释和提交信息不引用计划文档的节点或阶段。
 - 提交使用 Conventional Commits 和中文描述，例如 `fix(kernel): 修正服务收尾`。
 
 ```sh

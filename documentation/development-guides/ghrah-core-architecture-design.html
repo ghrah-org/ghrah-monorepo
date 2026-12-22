@@ -1,0 +1,3120 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="light dark" />
+<meta name="description" content="ghrah-core 分层架构设计与开发指导：TOML 契约、Action 路由、门面、Service 与统一 Entity 的规范与施工清单；v1.1 对齐一动作一输入 DTO、一输出 VO 的边界契约。" />
+<title>ghrah-core 分层架构设计与开发指导</title>
+<script>
+try {
+  var savedTheme = localStorage.getItem("ghrah-core-design-theme");
+  if (savedTheme === "dark" || savedTheme === "light") document.documentElement.dataset.theme = savedTheme;
+} catch (_) {}
+</script>
+<style>
+/* ============================================================
+   Design tokens
+   ============================================================ */
+:root {
+  color-scheme: light;
+  --bg: #f2eee5;
+  --paper: #fffdf8;
+  --paper-2: #faf7f0;
+  --paper-3: #f5f1e7;
+  --ink: #17231f;
+  --ink-2: #2e3d37;
+  --muted: #61706a;
+  --faint: #89958f;
+  --line: #e5dfd2;
+  --line-strong: #cfc7b7;
+  --brand: #0d6b5d;
+  --brand-2: #178474;
+  --brand-deep: #123d36;
+  --brand-soft: #e6f3ef;
+  --amber: #b96c1c;
+  --amber-soft: #fdf1df;
+  --orange: #d55d29;
+  --orange-soft: #fceddf;
+  --violet: #6653c9;
+  --violet-soft: #f0edfb;
+  --blue: #2c67b0;
+  --blue-soft: #eaf2fb;
+  --green: #237555;
+  --green-soft: #e8f5ee;
+  --red: #b34432;
+  --red-soft: #fceae6;
+  --code-bg: #10201c;
+  --code-head: #162a25;
+  --code-text: #e7f1ed;
+  --code-muted: #90aaa1;
+  --code-accent: #efb26e;
+  --shadow-sm: 0 1px 2px rgba(23, 35, 31, 0.04), 0 8px 22px -14px rgba(23, 35, 31, 0.18);
+  --shadow-md: 0 2px 4px rgba(23, 35, 31, 0.04), 0 18px 48px -24px rgba(23, 35, 31, 0.28);
+  --radius: 18px;
+  --radius-sm: 12px;
+  --sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --serif: "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", Georgia, serif;
+  --mono: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --sidebar-w: 278px;
+
+  /* Architecture diagram palette */
+  --arch-core-bg: #f6faf8;
+  --arch-core-border: #b5d2c8;
+  --arch-core-title: #173c34;
+  --arch-core-sub: #6e857d;
+  --arch-boot-bg: #123d36;
+  --arch-boot-border: #123d36;
+  --arch-boot-title: #ffffff;
+  --arch-boot-sub: #b5d8ce;
+  --arch-boot-node: #1d544a;
+  --arch-boot-node-border: #3a796c;
+  --arch-boot-node-text: #ffffff;
+  --arch-boot-node-sub: #bde0d7;
+  --arch-route-bg: #edf4fc;
+  --arch-route-border: #c8ddf4;
+  --arch-route-title: #235a99;
+  --arch-route-sub: #6a89ac;
+  --arch-service-bg: #edf7f1;
+  --arch-service-border: #c8e4d2;
+  --arch-service-title: #1e6d4e;
+  --arch-service-sub: #6a927e;
+  --arch-entity-bg: #f3f0fb;
+  --arch-entity-border: #ddd5f2;
+  --arch-entity-title: #5a48ac;
+  --arch-entity-sub: #8a7dae;
+  --arch-adapter-bg: #f2f4f3;
+  --arch-adapter-border: #d6dedb;
+  --arch-adapter-title: #465a53;
+  --arch-adapter-sub: #7d8e88;
+  --arch-node-bg: #ffffff;
+  --arch-node-border: #d4dfeb;
+  --arch-node-text: #17231f;
+  --arch-node-sub: #6b7c76;
+  --arch-ext-http-bg: #fff3e7;
+  --arch-ext-http-border: #f0d0b0;
+  --arch-ext-http-title: #934b18;
+  --arch-ext-http-sub: #a47958;
+  --arch-ext-kernel-bg: #eaf3fd;
+  --arch-ext-kernel-border: #c4dcf5;
+  --arch-ext-kernel-title: #21578f;
+  --arch-ext-kernel-sub: #6583a2;
+  --arch-toml-bg: #fff7e2;
+  --arch-toml-border: #e6c780;
+  --arch-toml-title: #7f5410;
+  --arch-toml-sub: #977b4d;
+  --arch-line: #586e67;
+  --arch-line-soft: #8e9f99;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b1211;
+  --paper: #121c1a;
+  --paper-2: #16221f;
+  --paper-3: #1a2824;
+  --ink: #edf4f0;
+  --ink-2: #d5e0da;
+  --muted: #9fafa8;
+  --faint: #7d8d86;
+  --line: #25342f;
+  --line-strong: #384a44;
+  --brand: #5dd1c0;
+  --brand-2: #7ee0d1;
+  --brand-deep: #0e3e37;
+  --brand-soft: #14352f;
+  --amber: #edb263;
+  --amber-soft: #332817;
+  --orange: #ff9a6b;
+  --orange-soft: #38231a;
+  --violet: #b1a2ff;
+  --violet-soft: #26213f;
+  --blue: #86b9f5;
+  --blue-soft: #172a3f;
+  --green: #72d0a7;
+  --green-soft: #143126;
+  --red: #ff9b87;
+  --red-soft: #38211d;
+  --code-bg: #081310;
+  --code-head: #0d1c18;
+  --code-text: #e7f1ed;
+  --code-muted: #88a299;
+  --code-accent: #efb26e;
+  --shadow-sm: 0 1px 0 rgba(255, 255, 255, 0.02), 0 12px 28px -18px rgba(0, 0, 0, 0.7);
+  --shadow-md: 0 1px 0 rgba(255, 255, 255, 0.03), 0 26px 60px -28px rgba(0, 0, 0, 0.8);
+
+  --arch-core-bg: #101b18;
+  --arch-core-border: #2c5148;
+  --arch-core-title: #d8ebe4;
+  --arch-core-sub: #86a39a;
+  --arch-boot-bg: #0e433a;
+  --arch-boot-border: #1d6658;
+  --arch-boot-title: #ffffff;
+  --arch-boot-sub: #a9d6ca;
+  --arch-boot-node: #15574b;
+  --arch-boot-node-border: #2f8374;
+  --arch-boot-node-text: #ffffff;
+  --arch-boot-node-sub: #b9e1d6;
+  --arch-route-bg: #152436;
+  --arch-route-border: #29496d;
+  --arch-route-title: #8dc0fa;
+  --arch-route-sub: #8ba5c1;
+  --arch-service-bg: #102a21;
+  --arch-service-border: #24543e;
+  --arch-service-title: #77d5ad;
+  --arch-service-sub: #8db5a4;
+  --arch-entity-bg: #201c36;
+  --arch-entity-border: #3e3468;
+  --arch-entity-title: #beb2ff;
+  --arch-entity-sub: #a99fc6;
+  --arch-adapter-bg: #18221f;
+  --arch-adapter-border: #32423d;
+  --arch-adapter-title: #c2d0ca;
+  --arch-adapter-sub: #8ea19a;
+  --arch-node-bg: #1a2724;
+  --arch-node-border: #354a44;
+  --arch-node-text: #eef4f0;
+  --arch-node-sub: #a7bab3;
+  --arch-ext-http-bg: #322419;
+  --arch-ext-http-border: #634623;
+  --arch-ext-http-title: #ffba86;
+  --arch-ext-http-sub: #c39b7b;
+  --arch-ext-kernel-bg: #14273a;
+  --arch-ext-kernel-border: #2b4c71;
+  --arch-ext-kernel-title: #93c5ff;
+  --arch-ext-kernel-sub: #8ba8c5;
+  --arch-toml-bg: #2a2313;
+  --arch-toml-border: #645127;
+  --arch-toml-title: #f0c570;
+  --arch-toml-sub: #c2a870;
+  --arch-line: #9bb1aa;
+  --arch-line-soft: #70867f;
+}
+
+/* ============================================================
+   Base
+   ============================================================ */
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 24px; }
+body {
+  margin: 0;
+  background:
+    radial-gradient(900px 520px at 82% -80px, rgba(13, 107, 93, 0.08), transparent 70%),
+    var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.78;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+[data-theme="dark"] body {
+  background:
+    radial-gradient(900px 520px at 82% -80px, rgba(93, 209, 192, 0.07), transparent 70%),
+    var(--bg);
+}
+a { color: var(--brand); text-decoration: none; }
+a:hover { color: var(--brand-2); }
+p { margin: 0 0 14px; color: var(--ink-2); }
+strong { font-weight: 720; color: var(--ink); }
+code {
+  font-family: var(--mono);
+  font-size: 0.88em;
+  padding: 0.14em 0.38em;
+  border-radius: 6px;
+  background: var(--paper-3);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  white-space: nowrap;
+}
+::selection { background: rgba(23, 132, 116, 0.22); }
+button { font: inherit; }
+
+.progress-track {
+  position: fixed; inset: 0 0 auto; height: 3px; z-index: 200;
+  background: transparent; pointer-events: none;
+}
+#progressBar {
+  height: 100%; width: 0%;
+  background: linear-gradient(90deg, var(--brand), var(--amber), var(--orange));
+  border-radius: 0 3px 3px 0;
+  transition: width 120ms linear;
+}
+
+/* ============================================================
+   Sidebar
+   ============================================================ */
+.sidebar {
+  position: fixed; inset: 0 auto 0 0; z-index: 90;
+  width: var(--sidebar-w);
+  padding: 26px 18px 20px;
+  display: flex; flex-direction: column;
+  background: color-mix(in srgb, var(--paper) 94%, transparent);
+  border-right: 1px solid var(--line);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  transition: transform 240ms ease;
+}
+.brand {
+  display: flex; align-items: center; gap: 11px;
+  padding: 0 8px 22px; color: var(--ink);
+  border-bottom: 1px solid var(--line);
+}
+.brand:hover { color: var(--ink); }
+.brand-mark {
+  width: 38px; height: 38px; border-radius: 11px; flex: none;
+  background: var(--brand-deep);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.08), 0 6px 14px -8px rgba(18, 61, 54, .7);
+}
+.brand-mark i { display: block; height: 3px; border-radius: 3px; background: #f3efe6; }
+.brand-mark i:nth-child(1) { width: 18px; background: var(--amber); }
+.brand-mark i:nth-child(2) { width: 13px; margin-left: -5px; }
+.brand-mark i:nth-child(3) { width: 8px; margin-left: -10px; }
+.brand-name { display: flex; flex-direction: column; line-height: 1.25; }
+.brand-name b { font-family: var(--mono); font-size: 14.5px; letter-spacing: -0.02em; }
+.brand-name span { font-size: 11px; color: var(--muted); letter-spacing: .14em; margin-top: 4px; }
+
+.toc { flex: 1; overflow-y: auto; padding: 18px 4px 14px; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.toc-group { margin-bottom: 16px; }
+.toc-label { display: block; padding: 0 10px 6px; font-size: 10.5px; font-weight: 700; letter-spacing: .16em; color: var(--faint); text-transform: uppercase; }
+.toc-link {
+  display: flex; align-items: baseline; gap: 9px;
+  padding: 6.5px 10px; border-radius: 8px;
+  color: var(--muted); font-size: 13px; line-height: 1.5;
+  transition: background 140ms ease, color 140ms ease;
+}
+.toc-link span { font-family: var(--mono); font-size: 10px; color: var(--faint); width: 17px; flex: none; }
+.toc-link:hover { color: var(--ink); background: var(--paper-3); }
+.toc-link.active { color: var(--brand); background: var(--brand-soft); font-weight: 700; }
+.toc-link.active span { color: var(--brand); }
+.sidebar-foot { border-top: 1px solid var(--line); padding: 14px 6px 0; display: flex; flex-direction: column; gap: 10px; }
+.doc-meta { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; color: var(--faint); font-family: var(--mono); padding: 0 2px; }
+.doc-meta .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); display: inline-block; margin-right: 5px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 18%, transparent); }
+.sidebar-actions { display: flex; gap: 6px; }
+.chip-btn {
+  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 30px; padding: 0 8px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--paper);
+  color: var(--muted); font-size: 11.5px; cursor: pointer; white-space: nowrap;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+.chip-btn:hover { color: var(--ink); border-color: var(--line-strong); background: var(--paper-2); }
+
+.sidebar-backdrop { display: none; position: fixed; inset: 0; z-index: 85; background: rgba(5, 12, 10, 0.48); backdrop-filter: blur(2px); }
+.mobilebar {
+  display: none; position: sticky; top: 0; z-index: 70;
+  height: 54px; padding: 0 16px; align-items: center; gap: 11px;
+  background: color-mix(in srgb, var(--paper) 90%, transparent);
+  border-bottom: 1px solid var(--line);
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+}
+.mobilebar .menu-btn {
+  width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--line);
+  background: var(--paper); color: var(--ink); cursor: pointer; display: grid; place-items: center; font-size: 17px;
+}
+.mobilebar .mobile-title { flex: 1; font-weight: 700; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mobilebar .theme-icon-btn { width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--line); background: var(--paper); color: var(--muted); cursor: pointer; display: grid; place-items: center; }
+
+/* ============================================================
+   Page shell / hero
+   ============================================================ */
+.page { margin-left: var(--sidebar-w); min-width: 0; }
+.page-inner { max-width: 1180px; margin: 0 auto; padding: 28px 42px 104px; }
+
+.hero {
+  position: relative; overflow: hidden; isolation: isolate;
+  border-radius: 28px;
+  padding: 54px 52px 46px;
+  background:
+    radial-gradient(720px 380px at 88% 0%, rgba(47, 167, 148, 0.38), transparent 62%),
+    radial-gradient(480px 320px at 4% 100%, rgba(213, 93, 41, 0.18), transparent 60%),
+    linear-gradient(140deg, #0d2f2a 0%, #103b34 48%, #0a2622 100%);
+  color: #f6f3eb;
+  box-shadow: 0 30px 70px -38px rgba(7, 31, 27, 0.8);
+}
+.hero::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; opacity: .55;
+  background-image:
+    linear-gradient(rgba(255,255,255,.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,.06) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: linear-gradient(105deg, rgba(0,0,0,.7), transparent 58%);
+  -webkit-mask-image: linear-gradient(105deg, rgba(0,0,0,.7), transparent 58%);
+}
+.hero::after {
+  content: ""; position: absolute; right: -130px; top: -170px; width: 530px; height: 530px; z-index: -1;
+  border: 1px solid rgba(255,255,255,.10); border-radius: 50%;
+  box-shadow: 0 0 0 46px rgba(255,255,255,.03), 0 0 0 92px rgba(255,255,255,.025);
+  pointer-events: none;
+}
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1.22fr) minmax(280px, .78fr); gap: 46px; align-items: center; position: relative; z-index: 1; }
+.eyebrow {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: .13em; color: #a8d5ca;
+  text-transform: uppercase; margin-bottom: 24px;
+}
+.eyebrow::before { content: ""; width: 22px; height: 1px; background: #e39c6e; }
+.hero h1 {
+  margin: 0 0 20px;
+  font-family: var(--serif); font-weight: 800; font-size: clamp(42px, 5.3vw, 68px); line-height: 1.2; letter-spacing: -0.02em;
+  color: #fbf8f1;
+}
+.hero h1 em { font-style: normal; color: #f1b279; position: relative; white-space: nowrap; }
+.hero h1 em::after { content: ""; position: absolute; left: 2px; right: 4px; bottom: 7px; height: 8px; background: rgba(241, 178, 121, .18); z-index: -1; border-radius: 3px; }
+.hero-lead { max-width: 610px; font-size: 15.5px; line-height: 1.9; color: #cfe2db; margin-bottom: 30px; }
+.hero-lead strong { color: #fff4e4; font-weight: 700; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 11px; margin-bottom: 34px; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 42px; padding: 0 19px; border-radius: 11px; font-size: 13px; font-weight: 700; letter-spacing: .01em;
+  transition: transform 150ms ease, background 150ms ease, border-color 150ms ease;
+}
+.btn:hover { transform: translateY(-1px); }
+.btn-primary { background: #f3b67e; color: #1d2e28; box-shadow: 0 10px 24px -12px rgba(243, 182, 126, .75); }
+.btn-primary:hover { background: #ffc794; color: #17231f; }
+.btn-ghost { border: 1px solid rgba(255,255,255,.22); color: #edf5f0; background: rgba(255,255,255,.04); }
+.btn-ghost:hover { background: rgba(255,255,255,.10); border-color: rgba(255,255,255,.38); color: #fff; }
+.hero-facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; margin: 0; padding-top: 22px; border-top: 1px solid rgba(255,255,255,.12); max-width: 610px; }
+.hero-facts div { padding: 0 18px; border-left: 1px solid rgba(255,255,255,.12); }
+.hero-facts div:first-child { padding-left: 0; border-left: 0; }
+.hero-facts dt { font-family: var(--mono); font-size: 11px; color: #f1b279; margin-bottom: 3px; letter-spacing: .06em; }
+.hero-facts dd { margin: 0; font-size: 12.5px; line-height: 1.55; color: #c6dcd4; }
+
+/* Hero visual: interface pipeline */
+.hero-stack {
+  position: relative; padding: 16px; border-radius: 20px;
+  background: rgba(255,255,255,.055); border: 1px solid rgba(255,255,255,.13);
+  box-shadow: 0 24px 50px -28px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.08);
+  transform: rotate(1.15deg);
+}
+.hero-stack::before {
+  content: "一条接口的完整路径"; position: absolute; top: -11px; left: 18px;
+  padding: 3px 9px; border-radius: 999px; background: #16473f; border: 1px solid rgba(255,255,255,.14);
+  font-family: var(--mono); font-size: 9.5px; color: #abd8cd; letter-spacing: .08em;
+}
+.stack-item {
+  display: grid; grid-template-columns: 72px 1fr auto; align-items: center; column-gap: 10px;
+  padding: 9px 12px; border-radius: 11px;
+  background: rgba(255,255,255,.065); border: 1px solid rgba(255,255,255,.09);
+  transition: transform 160ms ease, background 160ms ease;
+}
+.stack-item:hover { transform: translateX(3px); background: rgba(255,255,255,.10); }
+.stack-tag { font-family: var(--mono); font-size: 9px; letter-spacing: .10em; color: #f1b279; }
+.stack-item b { font-family: var(--mono); font-size: 12.5px; color: #f3faf6; font-weight: 650; }
+.stack-item small { font-size: 10px; color: #a9c7be; text-align: right; white-space: nowrap; }
+.stack-item.accent { background: rgba(241, 178, 121, .13); border-color: rgba(241, 178, 121, .27); }
+.stack-item.accent .stack-tag { color: #ffd3a6; }
+.stack-link { display: flex; justify-content: center; height: 15px; align-items: center; color: rgba(255,255,255,.34); font-size: 12px; line-height: 1; }
+.stack-link span { display: inline-block; width: 1px; height: 9px; background: linear-gradient(rgba(255,255,255,.12), rgba(255,255,255,.42)); position: relative; }
+.stack-link span::after { content: ""; position: absolute; left: -2.5px; bottom: -3px; border: 3px solid transparent; border-top-color: rgba(255,255,255,.42); }
+.stack-note { display: flex; gap: 6px; align-items: center; margin-top: 10px; padding: 0 4px; font-size: 10px; color: #9fc3b9; }
+.stack-note i { width: 5px; height: 5px; border-radius: 50%; background: #6fd6c3; flex: none; }
+
+/* ============================================================
+   Sections & shared components
+   ============================================================ */
+.sec { padding-top: 68px; scroll-margin-top: 18px; }
+.sec-head { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 26px; }
+.sec-no {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  min-width: 38px; height: 28px; padding: 0 9px; margin-top: 5px;
+  border-radius: 8px; background: var(--brand-deep); color: #f4efe4;
+  font-family: var(--mono); font-size: 11px; letter-spacing: .04em;
+}
+[data-theme="dark"] .sec-no { background: #e9b076; color: #17231f; }
+.sec-head h2 { margin: 0 0 6px; font-size: clamp(24px, 2.7vw, 32px); line-height: 1.3; letter-spacing: -0.025em; font-weight: 800; color: var(--ink); }
+.sec-lead { margin: 0; max-width: 850px; color: var(--muted); font-size: 14.5px; line-height: 1.85; }
+.sec h3 { margin: 36px 0 14px; font-size: 18px; line-height: 1.4; letter-spacing: -0.01em; font-weight: 780; color: var(--ink); }
+.sec h3 .h3-note { font-family: var(--mono); font-size: 10px; font-weight: 500; color: var(--faint); letter-spacing: .06em; margin-left: 8px; text-transform: uppercase; }
+.sec h4 { margin: 0 0 6px; font-size: 14.5px; font-weight: 760; color: var(--ink); }
+.sec p a { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--brand) 35%, transparent); text-underline-offset: 3px; }
+
+.card {
+  background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 22px 24px; box-shadow: var(--shadow-sm);
+}
+.card p:last-child { margin-bottom: 0; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+
+.callout {
+  display: flex; gap: 13px; align-items: flex-start;
+  padding: 17px 19px; border-radius: 14px;
+  background: var(--brand-soft); border: 1px solid color-mix(in srgb, var(--brand) 18%, var(--line));
+  color: var(--ink-2); margin: 18px 0;
+}
+.callout.warm { background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 24%, var(--line)); }
+.callout.blue { background: var(--blue-soft); border-color: color-mix(in srgb, var(--blue) 20%, var(--line)); }
+.callout.violet { background: var(--violet-soft); border-color: color-mix(in srgb, var(--violet) 18%, var(--line)); }
+.callout.danger { background: var(--red-soft); border-color: color-mix(in srgb, var(--red) 22%, var(--line)); }
+.callout-icon {
+  flex: none; width: 25px; height: 25px; border-radius: 8px; display: grid; place-items: center; margin-top: 1px;
+  background: var(--paper); color: var(--brand); font-family: var(--mono); font-size: 12px; font-weight: 700; box-shadow: inset 0 0 0 1px var(--line);
+}
+.callout.warm .callout-icon { color: var(--amber); }
+.callout.blue .callout-icon { color: var(--blue); }
+.callout.violet .callout-icon { color: var(--violet); }
+.callout.danger .callout-icon { color: var(--red); }
+.callout-body { min-width: 0; }
+.callout-body b { display: block; color: var(--ink); font-size: 13.5px; margin-bottom: 2px; }
+.callout-body p { margin: 0; font-size: 13.5px; line-height: 1.75; color: inherit; }
+.callout-body p + p { margin-top: 6px; }
+
+.tag {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 700; line-height: 1.6; letter-spacing: .02em; white-space: nowrap;
+  background: var(--paper-3); color: var(--muted); border: 1px solid var(--line);
+}
+.tag.brand { background: var(--brand-soft); color: var(--brand); border-color: transparent; }
+.tag.amber { background: var(--amber-soft); color: var(--amber); border-color: transparent; }
+.tag.blue { background: var(--blue-soft); color: var(--blue); border-color: transparent; }
+.tag.violet { background: var(--violet-soft); color: var(--violet); border-color: transparent; }
+.tag.green { background: var(--green-soft); color: var(--green); border-color: transparent; }
+.tag.red { background: var(--red-soft); color: var(--red); border-color: transparent; }
+.tag.orange { background: var(--orange-soft); color: var(--orange); border-color: transparent; }
+
+/* Formula */
+.formula {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 9px;
+  padding: 19px 22px; margin: 20px 0 4px; border-radius: 16px;
+  background: var(--code-bg); color: var(--code-text); overflow-x: auto;
+  border: 1px solid rgba(255,255,255,.06);
+  font-family: var(--mono); font-size: 12.5px; line-height: 1.6;
+}
+.formula .f-item { padding: 5px 10px; border-radius: 8px; background: rgba(255,255,255,.07); white-space: nowrap; }
+.formula .f-item.hot { background: rgba(239, 178, 110, .16); color: #ffd09b; }
+.formula .f-op { color: #7ea69a; user-select: none; }
+.formula .f-eq { color: var(--code-accent); }
+
+/* Compare cards */
+.compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+.compare-col { border-radius: var(--radius); padding: 22px 22px 18px; border: 1px solid var(--line); background: var(--paper); box-shadow: var(--shadow-sm); }
+.compare-col.bad { border-top: 3px solid var(--red); }
+.compare-col.good { border-top: 3px solid var(--green); }
+.compare-title { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 13px; }
+.compare-title b { font-size: 14.5px; }
+.compare-badge { font-family: var(--mono); font-size: 9.5px; letter-spacing: .06em; padding: 2px 7px; border-radius: 6px; }
+.bad .compare-badge { background: var(--red-soft); color: var(--red); }
+.good .compare-badge { background: var(--green-soft); color: var(--green); }
+.compare-col ul, .plain-list { margin: 0; padding: 0; list-style: none; }
+.compare-col li { position: relative; padding-left: 18px; margin: 8px 0; font-size: 13.5px; line-height: 1.7; color: var(--ink-2); }
+.compare-col li::before { position: absolute; left: 0; top: 0; font-family: var(--mono); font-size: 12px; font-weight: 700; }
+.bad li::before { content: "×"; color: var(--red); }
+.good li::before { content: "✓"; color: var(--green); font-size: 11px; top: 1px; }
+
+/* Tables */
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 15px; background: var(--paper); box-shadow: var(--shadow-sm); margin: 14px 0 4px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.7; text-align: left; }
+thead th {
+  padding: 11px 15px; background: var(--paper-3); color: var(--muted); font-weight: 700; font-size: 11.5px; letter-spacing: .03em;
+  border-bottom: 1px solid var(--line); white-space: nowrap;
+}
+tbody td { padding: 11px 15px; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--ink-2); }
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:hover td { background: color-mix(in srgb, var(--paper-3) 55%, transparent); }
+td strong { color: var(--ink); }
+td code, th code { white-space: normal; word-break: break-word; }
+.ok { color: var(--green); font-weight: 700; }
+.no { color: var(--red); font-weight: 700; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.nowrap { white-space: nowrap; }
+
+/* Decision cards */
+.decision-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; }
+.decision {
+  position: relative; padding: 21px 22px 19px; border-radius: 17px;
+  background: var(--paper); border: 1px solid var(--line); box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+.decision::after { content: ""; position: absolute; right: -28px; top: -28px; width: 96px; height: 96px; border-radius: 50%; background: var(--brand-soft); opacity: .75; }
+.decision-top { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; position: relative; z-index: 1; }
+.decision-id { font-family: var(--mono); font-size: 10px; color: var(--faint); letter-spacing: .06em; }
+.decision h3 { margin: 0; font-size: 15.5px; font-weight: 780; }
+.decision p { position: relative; z-index: 1; margin: 0 0 9px; font-size: 13.3px; line-height: 1.78; color: var(--ink-2); }
+.decision .why { position: relative; z-index: 1; margin: 0; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 12px; line-height: 1.7; color: var(--muted); }
+.decision .why b { color: var(--amber); font-weight: 700; margin-right: 4px; }
+
+/* Multi-scheme reuse visual */
+.reuse-visual {
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 14px;
+  padding: 24px 22px; border-radius: 17px; background: var(--paper-2); border: 1px solid var(--line); margin: 18px 0;
+}
+.reuse-side { display: flex; flex-direction: column; gap: 9px; }
+.reuse-scheme { padding: 11px 13px; border-radius: 11px; background: var(--paper); border: 1px solid var(--line); box-shadow: var(--shadow-sm); }
+.reuse-scheme .r-k { display: flex; align-items: center; justify-content: space-between; font-family: var(--mono); font-size: 10.5px; color: var(--amber); margin-bottom: 3px; }
+.reuse-scheme .r-k code { background: transparent; border: 0; padding: 0; color: inherit; }
+.reuse-scheme b { display: block; font-family: var(--mono); font-size: 12px; color: var(--ink); font-weight: 650; }
+.reuse-scheme small { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+.reuse-merge { display: flex; flex-direction: column; align-items: center; color: var(--faint); font-family: var(--mono); font-size: 11px; gap: 4px; }
+.reuse-merge .merge-arrows { display: flex; align-items: center; gap: 3px; color: var(--brand); font-size: 17px; }
+.reuse-target { display: flex; flex-direction: column; gap: 8px; }
+.reuse-action { padding: 13px 14px; border-radius: 12px; background: var(--brand-deep); color: #f8f5ee; }
+.reuse-action small { display: block; font-family: var(--mono); font-size: 9px; letter-spacing: .12em; color: #f2bd87; margin-bottom: 3px; }
+.reuse-action b { font-family: var(--mono); font-size: 12.5px; font-weight: 600; word-break: break-all; }
+.reuse-target-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
+.reuse-target-row .arrow { color: var(--faint); }
+.reuse-target-row .pill { padding: 4px 9px; border-radius: 8px; background: var(--paper); border: 1px solid var(--line); color: var(--ink-2); font-size: 11.5px; }
+.reuse-target-row .pill.hot { border-color: color-mix(in srgb, var(--brand) 30%, var(--line)); color: var(--brand); background: var(--brand-soft); font-weight: 700; }
+
+/* ============================================================
+   Architecture SVG board
+   ============================================================ */
+.arch-shell { border-radius: 22px; background: var(--paper); border: 1px solid var(--line); box-shadow: var(--shadow-md); padding: 14px 12px 8px; overflow: hidden; }
+.arch-scroll { overflow-x: auto; scrollbar-width: thin; }
+.arch-svg { display: block; width: 100%; min-width: 980px; height: auto; font-family: var(--sans); }
+.arch-svg text { user-select: none; }
+.arch-svg .core-bg { fill: var(--arch-core-bg); stroke: var(--arch-core-border); stroke-width: 1.4; }
+.arch-svg .core-title { fill: var(--arch-core-title); font-family: var(--mono); font-size: 15px; font-weight: 700; }
+.arch-svg .core-sub { fill: var(--arch-core-sub); font-size: 11px; }
+.arch-svg .core-note { fill: var(--arch-core-sub); font-family: var(--mono); font-size: 10px; letter-spacing: .04em; }
+.arch-svg .band-boot { fill: var(--arch-boot-bg); stroke: var(--arch-boot-border); stroke-width: 1; }
+.arch-svg .band-route { fill: var(--arch-route-bg); stroke: var(--arch-route-border); stroke-width: 1; }
+.arch-svg .band-service { fill: var(--arch-service-bg); stroke: var(--arch-service-border); stroke-width: 1; }
+.arch-svg .band-entity { fill: var(--arch-entity-bg); stroke: var(--arch-entity-border); stroke-width: 1; }
+.arch-svg .band-adapter { fill: var(--arch-adapter-bg); stroke: var(--arch-adapter-border); stroke-width: 1; }
+.arch-svg .band-title { font-family: var(--mono); font-size: 14px; font-weight: 700; }
+.arch-svg .band-sub { font-size: 11px; }
+.arch-svg .boot-title { fill: var(--arch-boot-title); }
+.arch-svg .boot-sub { fill: var(--arch-boot-sub); }
+.arch-svg .route-title { fill: var(--arch-route-title); }
+.arch-svg .route-sub { fill: var(--arch-route-sub); }
+.arch-svg .service-title { fill: var(--arch-service-title); }
+.arch-svg .service-sub { fill: var(--arch-service-sub); }
+.arch-svg .entity-title { fill: var(--arch-entity-title); }
+.arch-svg .entity-sub { fill: var(--arch-entity-sub); }
+.arch-svg .adapter-title { fill: var(--arch-adapter-title); }
+.arch-svg .adapter-sub { fill: var(--arch-adapter-sub); }
+.arch-svg .node { fill: var(--arch-node-bg); stroke: var(--arch-node-border); stroke-width: 1; }
+.arch-svg .node-boot { fill: var(--arch-boot-node); stroke: var(--arch-boot-node-border); stroke-width: 1; }
+.arch-svg .node-text { fill: var(--arch-node-text); font-size: 12.5px; font-weight: 650; text-anchor: middle; }
+.arch-svg .node-sub { fill: var(--arch-node-sub); font-size: 10px; text-anchor: middle; }
+.arch-svg .node-boot-text { fill: var(--arch-boot-node-text); font-size: 12.5px; font-weight: 650; text-anchor: middle; }
+.arch-svg .node-boot-sub { fill: var(--arch-boot-node-sub); font-size: 9.5px; text-anchor: middle; }
+.arch-svg .band-caption { fill: var(--arch-node-sub); font-size: 10.5px; }
+.arch-svg .ext-title { font-size: 13px; font-weight: 700; }
+.arch-svg .ext-sub { font-family: var(--mono); font-size: 9.5px; }
+.arch-svg .ext-http { fill: var(--arch-ext-http-bg); stroke: var(--arch-ext-http-border); stroke-width: 1.2; }
+.arch-svg .ext-kernel { fill: var(--arch-ext-kernel-bg); stroke: var(--arch-ext-kernel-border); stroke-width: 1.2; }
+.arch-svg .ext-toml { fill: var(--arch-toml-bg); stroke: var(--arch-toml-border); stroke-width: 1.2; stroke-dasharray: 5 4; }
+.arch-svg .http-title { fill: var(--arch-ext-http-title); }
+.arch-svg .http-sub { fill: var(--arch-ext-http-sub); }
+.arch-svg .kernel-title { fill: var(--arch-ext-kernel-title); }
+.arch-svg .kernel-sub { fill: var(--arch-ext-kernel-sub); }
+.arch-svg .toml-title { fill: var(--arch-toml-title); }
+.arch-svg .toml-sub { fill: var(--arch-toml-sub); }
+.arch-svg .toml-line { fill: var(--arch-toml-sub); font-family: var(--mono); font-size: 9.5px; }
+.arch-svg .flow-line { stroke: var(--arch-line); stroke-width: 1.6; fill: none; marker-end: url(#arrow); }
+.arch-svg .wiring-line { stroke: var(--arch-line-soft); stroke-width: 1.4; stroke-dasharray: 4 4; fill: none; marker-end: url(#arrowSoft); }
+.arch-svg .route-arrow { stroke: var(--arch-route-title); stroke-width: 1.5; fill: none; marker-end: url(#arrowRoute); }
+.arch-svg .step-title { fill: var(--ink); font-size: 11.5px; font-weight: 700; }
+.arch-svg .step-text { fill: var(--muted); font-size: 11px; }
+.arch-svg .legend-text { fill: var(--muted); font-size: 10.5px; }
+.arch-svg .gap-label { fill: var(--arch-core-sub); font-size: 10px; text-anchor: end; }
+.arch-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px 8px; border-top: 1px dashed var(--line); margin-top: 6px; font-size: 11.5px; color: var(--muted); }
+.arch-foot .legend { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+.arch-foot .legend span { display: inline-flex; align-items: center; gap: 6px; }
+.arch-foot .legend i { display: inline-block; width: 24px; height: 0; border-top: 2px solid var(--arch-line); }
+.arch-foot .legend i.dash { border-top: 2px dashed var(--arch-line-soft); }
+.arch-foot .legend i.thin { border-top-color: var(--arch-route-title); }
+.arch-foot code { font-size: 10.5px; }
+
+/* Layer cards */
+.layer-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; }
+.layer-card { --lc: var(--brand); --lc-soft: var(--brand-soft); position: relative; padding: 22px 24px 20px; border-radius: 17px; background: var(--paper); border: 1px solid var(--line); box-shadow: var(--shadow-sm); border-top: 3px solid var(--lc); }
+.layer-card.route { --lc: var(--blue); --lc-soft: var(--blue-soft); }
+.layer-card.service { --lc: var(--green); --lc-soft: var(--green-soft); }
+.layer-card.entity { --lc: var(--violet); --lc-soft: var(--violet-soft); }
+.layer-card.adapter { --lc: #546b64; --lc-soft: var(--paper-3); }
+.layer-card.bootstrap { --lc: var(--amber); --lc-soft: var(--amber-soft); }
+.layer-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.layer-head h3 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+.layer-head h3 code { background: var(--lc-soft); border-color: transparent; color: var(--lc); font-size: 12.5px; padding: 3px 8px; }
+.layer-q { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+.layer-card p { font-size: 13.3px; line-height: 1.8; margin-bottom: 10px; }
+.layer-card ul { margin: 8px 0 0; padding: 0; list-style: none; }
+.layer-card li { position: relative; padding-left: 15px; margin: 5px 0; font-size: 12.6px; line-height: 1.7; color: var(--ink-2); }
+.layer-card li::before { content: ""; position: absolute; left: 0; top: 9px; width: 5px; height: 5px; border-radius: 50%; background: var(--lc); opacity: .65; }
+.layer-card .forbid { margin-top: 11px; padding: 9px 11px; border-radius: 9px; background: var(--paper-2); border: 1px dashed var(--line); font-size: 12px; color: var(--muted); }
+.layer-card .forbid b { color: var(--red); font-weight: 700; margin-right: 4px; }
+
+/* code blocks */
+.codeblock {
+  position: relative; margin: 14px 0 18px; border-radius: 15px; overflow: hidden; min-width: 0; max-width: 100%;
+  background: var(--code-bg); border: 1px solid rgba(255,255,255,.07);
+  box-shadow: 0 16px 34px -26px rgba(7, 25, 21, .7);
+}
+.code-head {
+  display: flex; align-items: center; gap: 8px; min-height: 37px; padding: 0 86px 0 15px;
+  background: var(--code-head); border-bottom: 1px solid rgba(255,255,255,.06);
+  font-family: var(--mono); font-size: 10.5px; color: var(--code-muted); letter-spacing: .01em;
+}
+.code-head .dots { display: inline-flex; gap: 4px; margin-right: 4px; }
+.code-head .dots i { width: 7px; height: 7px; border-radius: 50%; background: #efb26e; opacity: .8; }
+.code-head .dots i:nth-child(2) { background: #75cdb7; }
+.code-head .dots i:nth-child(3) { background: #8ea7d8; }
+.code-head .lang { color: var(--code-accent); font-size: 9.5px; text-transform: uppercase; letter-spacing: .08em; }
+.codeblock pre { margin: 0; padding: 16px 18px 17px; overflow-x: auto; font-family: var(--mono); font-size: 12px; line-height: 1.78; color: var(--code-text); tab-size: 4; scrollbar-width: thin; scrollbar-color: #38524b transparent; }
+.codeblock pre code { background: transparent; border: 0; padding: 0; font-size: inherit; color: inherit; white-space: pre; }
+.codeblock .copy-btn {
+  position: absolute; top: 7px; right: 9px; height: 24px; padding: 0 8px; border-radius: 7px;
+  border: 1px solid rgba(255,255,255,.11); background: rgba(255,255,255,.055); color: var(--code-muted);
+  font-family: var(--mono); font-size: 9.5px; cursor: pointer; z-index: 2; transition: background 140ms ease, color 140ms ease;
+}
+.codeblock .copy-btn:hover { background: rgba(255,255,255,.11); color: #fff; }
+.codeblock .copy-btn.copied { color: #8fe2c9; border-color: rgba(143, 226, 201, .35); }
+.code-caption { margin: -8px 0 18px; font-size: 11.5px; color: var(--muted); padding-left: 2px; }
+.tok-c { color: #7f9f96; font-style: italic; }
+.tok-k { color: #f3b67e; }
+.tok-s { color: #a8ddc7; }
+.tok-f { color: #9cc4f4; }
+.tok-t { color: #d8c7ff; }
+.tok-n { color: #f5d17e; }
+
+/* Small inline code pair */
+.encode-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.encode-pair > * { min-width: 0; }
+.encode-pair .codeblock { margin: 6px 0 8px; }
+.encode-label { font-family: var(--mono); font-size: 10.5px; color: var(--muted); letter-spacing: .03em; margin: 14px 0 0; display: flex; align-items: center; gap: 6px; }
+
+.diagram-wrap { overflow-x: auto; margin: 14px 0 6px; padding-bottom: 6px; scrollbar-width: thin; border-radius: 14px; }
+.diagram-wrap svg { display: block; width: 100%; min-width: 900px; height: auto; }
+
+/* Flow tabs */
+.flow-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 13px; background: var(--paper-2); width: fit-content; max-width: 100%; margin-bottom: 18px; }
+.flow-tab {
+  padding: 8px 15px; border: 0; border-radius: 9px; background: transparent; color: var(--muted);
+  font-size: 12.5px; font-weight: 650; cursor: pointer; white-space: nowrap; transition: all 140ms ease;
+}
+.flow-tab:hover { color: var(--ink); background: var(--paper); }
+.flow-tab[aria-selected="true"] { background: var(--brand-deep); color: #f6f2e9; box-shadow: 0 6px 14px -9px rgba(18, 61, 54, .6); }
+[data-theme="dark"] .flow-tab[aria-selected="true"] { background: #e9b076; color: #17231f; }
+.flow-panel[hidden] { display: none; }
+.flow-panel { animation: fadeUp 220ms ease both; }
+@keyframes fadeUp { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+.flow-intro { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; font-size: 12.5px; color: var(--muted); }
+.flow-intro b { color: var(--ink); font-weight: 700; }
+.flow-list { display: flex; flex-direction: column; gap: 0; position: relative; margin: 4px 0 14px; }
+.flow-step { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 13px; padding-bottom: 13px; position: relative; }
+.flow-step:last-child { padding-bottom: 0; }
+.flow-step::before { content: ""; position: absolute; left: 16px; top: 32px; bottom: 0; width: 1px; background: linear-gradient(var(--line-strong), var(--line)); }
+.flow-step:last-child::before { display: none; }
+.flow-num { width: 33px; height: 33px; border-radius: 10px; display: grid; place-items: center; background: var(--paper); border: 1px solid var(--line-strong); font-family: var(--mono); font-size: 11px; color: var(--muted); position: relative; z-index: 1; font-weight: 600; }
+.flow-step[data-accent="toml"] .flow-num { background: var(--amber-soft); border-color: transparent; color: var(--amber); }
+.flow-step[data-accent="route"] .flow-num { background: var(--blue-soft); border-color: transparent; color: var(--blue); }
+.flow-step[data-accent="service"] .flow-num { background: var(--green-soft); border-color: transparent; color: var(--green); }
+.flow-step[data-accent="entity"] .flow-num { background: var(--violet-soft); border-color: transparent; color: var(--violet); }
+.flow-step[data-accent="boot"] .flow-num { background: var(--brand-deep); border-color: transparent; color: #fff; }
+[data-theme="dark"] .flow-step[data-accent="boot"] .flow-num { background: #e9b076; color: #17231f; }
+.flow-body { padding: 4px 0 0; }
+.flow-title { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 2px; font-size: 13.5px; font-weight: 700; color: var(--ink); }
+.flow-desc { font-size: 13px; color: var(--ink-2); line-height: 1.75; margin: 0; }
+.flow-desc code { font-size: 0.86em; }
+.flow-result { display: flex; gap: 9px; align-items: flex-start; padding: 12px 14px; border-radius: 11px; background: var(--paper-2); border: 1px dashed var(--line-strong); font-size: 12.5px; color: var(--muted); line-height: 1.7; }
+.flow-result b { color: var(--ink); }
+
+/* Recipe steps */
+.recipe { display: flex; flex-direction: column; gap: 14px; counter-reset: recipe; }
+.recipe-step { position: relative; display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 15px; align-items: flex-start; padding: 20px 22px 20px 18px; border-radius: 16px; background: var(--paper); border: 1px solid var(--line); box-shadow: var(--shadow-sm); counter-increment: recipe; }
+.recipe-step::before { content: counter(recipe, decimal-leading-zero); width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; background: var(--brand-deep); color: #f6f0e5; font-family: var(--mono); font-size: 12px; font-weight: 600; margin-top: 1px; }
+[data-theme="dark"] .recipe-step::before { background: #e9b076; color: #17231f; }
+.recipe-content h3 { margin: 1px 0 6px; font-size: 15.5px; }
+.recipe-content > p { font-size: 13.3px; margin-bottom: 8px; line-height: 1.8; }
+.recipe-content .codeblock { margin: 10px 0 8px; }
+.recipe-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.recipe-files .tag { font-family: var(--mono); font-size: 10px; background: var(--paper-2); }
+
+/* Pitfalls */
+.pitfall-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+.pitfall { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: var(--paper); border: 1px solid var(--line); font-size: 12.5px; line-height: 1.7; }
+.pitfall .x { color: var(--red); font-family: var(--mono); font-weight: 700; flex: none; }
+.pitfall .v { color: var(--green); font-family: var(--mono); font-weight: 700; flex: none; }
+.pitfall b { color: var(--ink); }
+.pitfall code { font-size: 0.85em; }
+
+/* Checklist */
+.check-panel { border-radius: 18px; background: var(--paper); border: 1px solid var(--line); box-shadow: var(--shadow-sm); padding: 20px 22px 18px; margin-top: 16px; }
+.check-top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; justify-content: space-between; margin-bottom: 12px; }
+.check-top h3 { margin: 0; font-size: 15px; }
+.check-progress-wrap { display: flex; align-items: center; gap: 10px; }
+.check-progress { width: 130px; height: 6px; border-radius: 99px; background: var(--paper-3); overflow: hidden; }
+.check-progress i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, var(--brand), var(--brand-2)); border-radius: inherit; transition: width 180ms ease; }
+.check-count { font-family: var(--mono); font-size: 11px; color: var(--muted); min-width: 44px; text-align: right; }
+.check-reset { border: 1px solid var(--line); background: var(--paper); color: var(--muted); border-radius: 8px; height: 27px; padding: 0 9px; font-size: 11px; cursor: pointer; }
+.check-reset:hover { color: var(--ink); border-color: var(--line-strong); }
+.checklist { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 18px; margin: 0; padding: 0; list-style: none; }
+.check-item { display: flex; align-items: flex-start; gap: 9px; padding: 7px 0; font-size: 13px; line-height: 1.65; color: var(--ink-2); cursor: pointer; }
+.check-item input { position: absolute; opacity: 0; pointer-events: none; }
+.check-box { flex: none; width: 17px; height: 17px; border-radius: 5px; border: 1.5px solid var(--line-strong); background: var(--paper); margin-top: 3px; display: grid; place-items: center; transition: all 140ms ease; }
+.check-box::after { content: ""; width: 8px; height: 4px; border-left: 2px solid #fff; border-bottom: 2px solid #fff; transform: rotate(-45deg) translate(0.5px, -1px); opacity: 0; }
+.check-item input:checked + .check-box { background: var(--brand); border-color: var(--brand); }
+.check-item input:checked + .check-box::after { opacity: 1; }
+.check-item input:focus-visible + .check-box { outline: 2px solid var(--brand); outline-offset: 2px; }
+.check-item input:checked ~ .check-text { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 45%, transparent); }
+
+/* Phase timeline */
+.timeline { position: relative; display: flex; flex-direction: column; gap: 0; margin-top: 16px; }
+.phase { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 17px; padding-bottom: 16px; }
+.phase:last-child { padding-bottom: 0; }
+.phase-rail { position: relative; display: flex; justify-content: flex-start; padding-top: 2px; }
+.phase-rail::after { content: ""; position: absolute; left: 18px; top: 34px; bottom: -14px; width: 1px; background: linear-gradient(var(--line-strong), var(--line)); }
+.phase:last-child .phase-rail::after { display: none; }
+.phase-badge { width: 38px; height: 35px; border-radius: 11px; display: grid; place-items: center; background: var(--brand-soft); color: var(--brand); font-family: var(--mono); font-size: 11px; font-weight: 700; border: 1px solid color-mix(in srgb, var(--brand) 18%, transparent); position: relative; z-index: 1; }
+.phase-body { background: var(--paper); border: 1px solid var(--line); border-radius: 15px; padding: 17px 20px; box-shadow: var(--shadow-sm); }
+.phase-body h4 { margin: 0 0 4px; font-size: 14.5px; }
+.phase-body p { margin: 0 0 8px; font-size: 13px; line-height: 1.78; }
+.phase-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.phase-meta .tag { font-size: 10px; }
+
+/* Cheat sheet */
+.cheat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; }
+.cheat-card { border-radius: 17px; padding: 21px 22px; background: var(--paper); border: 1px solid var(--line); box-shadow: var(--shadow-sm); }
+.cheat-card h3 { margin: 0 0 11px; font-size: 15px; }
+.cheat-card table { font-size: 12.3px; }
+.cheat-card .table-wrap { border: 0; box-shadow: none; margin: 0; border-radius: 0; overflow: visible; background: transparent; }
+.cheat-card td, .cheat-card th { padding: 7px 8px; }
+.cheat-card td:first-child, .cheat-card th:first-child { padding-left: 0; }
+.cheat-card td:last-child, .cheat-card th:last-child { padding-right: 0; }
+.redlines { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.redline { padding: 17px 18px; border-radius: 15px; background: var(--code-bg); color: var(--code-text); border: 1px solid rgba(255,255,255,.06); position: relative; overflow: hidden; }
+.redline::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--code-accent); }
+.redline small { display: block; font-family: var(--mono); font-size: 9.5px; letter-spacing: .12em; color: var(--code-accent); margin-bottom: 7px; }
+.redline b { display: block; font-size: 13px; line-height: 1.6; margin-bottom: 4px; color: #fff; }
+.redline span { font-size: 12px; line-height: 1.7; color: #adc7be; }
+
+.doc-footer { margin-top: 72px; padding-top: 24px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; color: var(--faint); font-size: 11.5px; }
+.doc-footer .foot-brand { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 10.5px; letter-spacing: .04em; }
+.doc-footer .foot-brand i { width: 7px; height: 7px; border-radius: 2px; background: var(--brand); display: inline-block; }
+
+#toTop {
+  position: fixed; right: 26px; bottom: 26px; z-index: 80; width: 40px; height: 40px; border-radius: 12px;
+  border: 1px solid var(--line-strong); background: var(--paper); color: var(--ink); cursor: pointer;
+  box-shadow: var(--shadow-md); display: grid; place-items: center; opacity: 0; pointer-events: none; transform: translateY(8px);
+  transition: opacity 180ms ease, transform 180ms ease; font-size: 15px;
+}
+#toTop.show { opacity: 1; pointer-events: auto; transform: translateY(0); }
+#toTop:hover { border-color: var(--brand); color: var(--brand); }
+
+/* Compact contract workflow steps & check grid */
+.steps { list-style: none; margin: 16px 0 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
+.steps li { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 12px; align-items: flex-start; padding: 13px 16px; border-radius: 13px; background: var(--paper); border: 1px solid var(--line); box-shadow: var(--shadow-sm); }
+.steps .step-n { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: var(--brand-soft); color: var(--brand); font-family: var(--mono); font-size: 11px; font-weight: 700; margin-top: 1px; }
+.steps li strong { display: block; color: var(--ink); font-size: 13.5px; line-height: 1.6; margin-bottom: 2px; }
+.steps li > div > span { display: block; color: var(--ink-2); font-size: 12.8px; line-height: 1.75; }
+.steps li > div > span code { font-size: 0.88em; }
+.check-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 12px 0 20px; }
+.check { display: flex; flex-direction: column; gap: 3px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--paper); font-size: 12.5px; line-height: 1.7; }
+.check b { font-size: 13px; font-weight: 700; }
+.check span { color: var(--muted); }
+.check.ok { border-top: 2px solid var(--green); }
+.check.ok b { color: var(--green); }
+.check.bad { border-top: 2px solid var(--red); }
+.check.bad b { color: var(--red); }
+
+/* ============================================================
+   Responsive
+   ============================================================ */
+@media (max-width: 1180px) {
+  .page-inner { padding: 24px 30px 90px; }
+  .hero { padding: 44px 36px 38px; }
+  .hero-grid { gap: 30px; }
+}
+@media (max-width: 1020px) {
+  .sidebar { transform: translateX(-104%); box-shadow: 20px 0 50px -30px rgba(0,0,0,.5); }
+  .sidebar.open { transform: translateX(0); }
+  .sidebar-backdrop.open { display: block; }
+  .mobilebar { display: flex; }
+  .page { margin-left: 0; }
+  .page-inner { padding: 20px 24px 90px; }
+  .sec { padding-top: 54px; }
+  .hero { margin-top: 22px; }
+}
+@media (max-width: 850px) {
+  .hero-grid { grid-template-columns: 1fr; gap: 30px; }
+  .hero-stack { max-width: 520px; transform: none; }
+  .hero h1 { font-size: clamp(38px, 8vw, 52px); }
+  .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .decision-grid, .layer-grid, .cheat-grid { grid-template-columns: 1fr; }
+  .cheat-card { min-width: 0; }
+  .cheat-card .table-wrap { overflow-x: auto; }
+  .redlines { grid-template-columns: 1fr; }
+  .reuse-visual { grid-template-columns: 1fr; gap: 8px; }
+  .reuse-merge { flex-direction: row; justify-content: center; gap: 8px; padding: 2px 0; }
+  .reuse-merge .merge-arrows { transform: rotate(90deg); }
+}
+@media (max-width: 640px) {
+  .page-inner { padding: 14px 15px 84px; }
+  .hero { padding: 34px 24px 30px; border-radius: 22px; }
+  .hero-facts { grid-template-columns: 1fr; gap: 10px; }
+  .hero-facts div { padding: 0; border-left: 0; }
+  .hero-facts dt { margin-bottom: 0; }
+  .sec-head { gap: 11px; }
+  .sec-no { min-width: 34px; }
+  .sec-head h2 { font-size: 23px; }
+  .grid-2, .grid-3, .grid-4, .compare, .pitfall-list, .checklist, .check-grid, .encode-pair { grid-template-columns: 1fr; }
+  .card { padding: 18px; }
+  .decision { padding: 19px; }
+  .layer-card { padding: 19px; }
+  .recipe-step { grid-template-columns: 38px minmax(0, 1fr); gap: 11px; padding: 17px 15px 17px 13px; }
+  .recipe-step::before { width: 34px; height: 34px; border-radius: 10px; font-size: 10.5px; }
+  .phase { grid-template-columns: 48px minmax(0, 1fr); gap: 10px; }
+  .phase-rail::after { left: 18px; }
+  .flow-tabs { width: 100%; }
+  .flow-tab { flex: 1; padding: 8px 10px; text-align: center; }
+  .stack-item { grid-template-columns: 68px 1fr; }
+  .stack-item small { display: none; }
+  .formula { padding: 14px 15px; font-size: 11px; gap: 6px; }
+  .check-top { align-items: flex-start; }
+  .arch-shell { margin-left: -4px; margin-right: -4px; padding: 8px 5px 4px; }
+  #toTop { right: 16px; bottom: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
+}
+
+/* ============================================================
+   Print
+   ============================================================ */
+@media print {
+  :root, [data-theme="dark"] {
+    color-scheme: light !important;
+    --bg: #fff !important; --paper: #fff !important; --paper-2: #faf9f6 !important; --paper-3: #f5f3ee !important;
+    --ink: #14201c !important; --ink-2: #283731 !important; --muted: #5e6d67 !important; --faint: #7f8c86 !important;
+    --line: #ddd7ca !important; --line-strong: #c7bfae !important;
+    --brand: #0d6b5d !important; --brand-soft: #e6f3ef !important; --brand-deep: #123d36 !important;
+    --amber: #a45c11 !important; --amber-soft: #fdf1df !important; --violet: #5a48ac !important; --violet-soft: #f3f0fb !important;
+    --blue: #245b9d !important; --blue-soft: #eaf2fb !important; --green: #1e6d4e !important; --green-soft: #e8f5ee !important;
+    --code-bg: #f4f6f4 !important; --code-head: #e9eeeb !important; --code-text: #17231f !important; --code-muted: #5e6d67 !important; --code-accent: #8a4305 !important;
+    --arch-core-bg: #f6faf8 !important; --arch-core-border: #9fc3b7 !important; --arch-core-title: #173c34 !important; --arch-core-sub: #5e756d !important;
+    --arch-boot-bg: #e3f0ec !important; --arch-boot-border: #9cc7bc !important; --arch-boot-title: #123d36 !important; --arch-boot-sub: #466e63 !important;
+    --arch-boot-node: #fff !important; --arch-boot-node-border: #9cc7bc !important; --arch-boot-node-text: #123d36 !important; --arch-boot-node-sub: #5d7d73 !important;
+    --arch-route-bg: #edf4fc !important; --arch-route-border: #b9d2ee !important; --arch-route-title: #235a99 !important; --arch-route-sub: #5c7ea2 !important;
+    --arch-service-bg: #edf7f1 !important; --arch-service-border: #b9dfc8 !important; --arch-service-title: #1e6d4e !important; --arch-service-sub: #5e8a75 !important;
+    --arch-entity-bg: #f3f0fb !important; --arch-entity-border: #d3c8ee !important; --arch-entity-title: #5a48ac !important; --arch-entity-sub: #7e70a4 !important;
+    --arch-adapter-bg: #f2f4f3 !important; --arch-adapter-border: #cdd8d4 !important; --arch-adapter-title: #3e524b !important; --arch-adapter-sub: #6f827b !important;
+    --arch-node-bg: #fff !important; --arch-node-border: #c8d5e0 !important; --arch-node-text: #14201c !important; --arch-node-sub: #586963 !important;
+    --arch-ext-http-bg: #fff3e7 !important; --arch-ext-http-border: #e7c19b !important; --arch-ext-http-title: #8b4513 !important; --arch-ext-http-sub: #8e6748 !important;
+    --arch-ext-kernel-bg: #eaf3fd !important; --arch-ext-kernel-border: #b6d1ef !important; --arch-ext-kernel-title: #1e4f85 !important; --arch-ext-kernel-sub: #567594 !important;
+    --arch-toml-bg: #fff7e2 !important; --arch-toml-border: #d8b769 !important; --arch-toml-title: #754b0c !important; --arch-toml-sub: #82673a !important;
+  }
+  body { background: #fff !important; font-size: 10.5pt; line-height: 1.65; }
+  .sidebar, .mobilebar, .sidebar-backdrop, #progressBar, #toTop, .copy-btn, .flow-tabs, .check-reset { display: none !important; }
+  .page { margin-left: 0 !important; }
+  .page-inner { max-width: none; padding: 0 !important; }
+  .hero { box-shadow: none; border-radius: 16px; padding: 30px 30px 26px; break-inside: avoid; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .hero h1 { font-size: 34pt; }
+  .hero-stack { transform: none; }
+  .sec { padding-top: 30px; }
+  .sec-head h2 { break-after: avoid; }
+  .card, .decision, .layer-card, .phase-body, .cheat-card, .callout, .arch-shell, .recipe-step, .codeblock, .compare-col, .table-wrap, .check-panel { box-shadow: none !important; break-inside: avoid; }
+  .flow-panel[hidden] { display: block !important; margin-bottom: 16px; page-break-inside: avoid; }
+  .flow-panel::before { content: attr(data-print-title); display: block; font-weight: 700; margin: 10px 0 6px; color: #14201c; }
+  .arch-shell { overflow: visible; }
+  .arch-scroll { overflow: visible; }
+  .arch-svg { min-width: 0; width: 100%; }
+  .codeblock pre { white-space: pre-wrap; word-break: break-word; }
+  .codeblock .dots { display: none; }
+  .check-item input:checked ~ .check-text { text-decoration: none; }
+  a { color: inherit !important; text-decoration: none !important; }
+  .doc-footer { margin-top: 28px; }
+}
+</style>
+</head>
+<body>
+<div class="progress-track" aria-hidden="true"><div id="progressBar"></div></div>
+
+<aside class="sidebar" id="sidebar" aria-label="文档导航">
+  <a class="brand" href="#top" aria-label="回到顶部">
+    <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span class="brand-name"><b>ghrah / core</b><span>架构设计规范</span></span>
+  </a>
+  <nav class="toc" aria-label="目录">
+    <div class="toc-group">
+      <span class="toc-label">定方向</span>
+      <a class="toc-link" href="#overview"><span>01</span>导读与目标</a>
+      <a class="toc-link" href="#decisions"><span>02</span>核心决策</a>
+      <a class="toc-link" href="#architecture"><span>03</span>架构全景</a>
+    </div>
+    <div class="toc-group">
+      <span class="toc-label">设计层</span>
+      <a class="toc-link" href="#layers"><span>04</span>分层职责</a>
+      <a class="toc-link" href="#entities"><span>05</span>数据实体 entity</a>
+      <a class="toc-link" href="#routing"><span>06</span>路由与分发</a>
+      <a class="toc-link" href="#toml"><span>07</span>TOML 契约</a>
+    </div>
+    <div class="toc-group">
+      <span class="toc-label">走通流程</span>
+      <a class="toc-link" href="#flows"><span>08</span>四条行为链</a>
+      <a class="toc-link" href="#howto"><span>09</span>新增接口指南</a>
+      <a class="toc-link" href="#quality"><span>10</span>测试与评审</a>
+      <a class="toc-link" href="#migration"><span>11</span>迁移路线</a>
+      <a class="toc-link" href="#cheatsheet"><span>12</span>速查清单</a>
+    </div>
+  </nav>
+  <div class="sidebar-foot">
+    <div class="doc-meta"><span><span class="dot"></span>v1.1 · DTO / VO 对齐</span><span>2026-12-22</span></div>
+    <div class="sidebar-actions">
+      <button class="chip-btn theme-toggle" type="button" title="切换浅色 / 深色"><span class="theme-icon">◐</span><span class="theme-label">深色</span></button>
+      <button class="chip-btn print-btn" type="button" title="打印或另存为 PDF">打印</button>
+    </div>
+  </div>
+</aside>
+<div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+<header class="mobilebar">
+  <button class="menu-btn" id="menuToggle" type="button" aria-label="打开目录" aria-controls="sidebar" aria-expanded="false">☰</button>
+  <span class="mobile-title">ghrah-core 架构设计规范</span>
+  <button class="theme-icon-btn theme-toggle" type="button" aria-label="切换浅色 / 深色">◐</button>
+</header>
+
+<main class="page" id="top">
+  <div class="page-inner">
+
+    <!-- ================= HERO ================= -->
+    <header class="hero">
+      <div class="hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow">GHRAH-CORE · DESIGN SPECIFICATION · V1.1</div>
+          <h1>分层，让接口<br /><em>一眼可见。</em></h1>
+          <p class="hero-lead">一份写给 <strong>ghrah-core</strong> 开发者的架构定稿与施工手册：<strong>一个 action 一个接口</strong>。TOML 只负责声明契约，路由表显式指向门面，业务落在 Service，所有数据实体统一归入 <code>entity</code>。</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#architecture">查看架构全景 <span aria-hidden="true">↓</span></a>
+            <a class="btn btn-ghost" href="#howto">按步骤新增一个接口</a>
+          </div>
+          <dl class="hero-facts">
+            <div><dt>01 / 唯一命名</dt><dd>一个 action 只有一枚枚举、一条路由、一份实现</dd></div>
+            <div><dt>02 / 显式路由</dt><dd>Action → Facade 写成一张表，重复即拒绝启动</dd></div>
+            <div><dt>03 / 单向依赖</dt><dd>entity 不依赖任何外层，业务不感知协议与 scheme</dd></div>
+          </dl>
+        </div>
+        <div class="hero-stack" aria-label="一条接口的完整路径">
+          <div class="stack-item"><span class="stack-tag">CONTRACT</span><b>TOML</b><small>声明 action 与调用场景</small></div>
+          <div class="stack-link"><span></span></div>
+          <div class="stack-item"><span class="stack-tag">IDENTITY</span><b>Action 枚举</b><small>全局唯一动作名</small></div>
+          <div class="stack-link"><span></span></div>
+          <div class="stack-item"><span class="stack-tag">ROUTING</span><b>ROUTES 表</b><small>显式的一维映射</small></div>
+          <div class="stack-link"><span></span></div>
+          <div class="stack-item accent"><span class="stack-tag">FACADE</span><b>门面函数</b><small>解码 · 转换 · 转调</small></div>
+          <div class="stack-link"><span></span></div>
+          <div class="stack-item"><span class="stack-tag">SERVICE</span><b>Service</b><small>业务规则与事务</small></div>
+          <div class="stack-link"><span></span></div>
+          <div class="stack-item"><span class="stack-tag">ENTITY</span><b>DTO / VO · BO / PO</b><small>输入、输出与领域模型集中定义</small></div>
+          <div class="stack-note"><i></i><span>从入口到数据，路径只有这一条</span></div>
+        </div>
+      </div>
+    </header>
+
+    <!-- ================= 01 OVERVIEW ================= -->
+    <section class="sec" id="overview">
+      <div class="sec-head">
+        <span class="sec-no">01</span>
+        <div>
+          <h2>先看结论：这套架构在解决什么</h2>
+          <p class="sec-lead">重构不是为了多几层文件夹，而是让一次调用从接口名开始就能被读懂、被定位、被测试。下面这句话，是全文的压缩版。</p>
+        </div>
+      </div>
+
+      <div class="callout">
+        <span class="callout-icon">TL;DR</span>
+        <div class="callout-body">
+          <b>TOML 声明「有哪些接口、从哪些场景进来」；Action 枚举给每个接口唯一的名字；ROUTES 把每个 Action 显式绑定到一个门面；路由层负责 input → DTO、VO → wire 的编解码与门禁；门面只做边界转换与转调；业务在 Service；DTO、VO、BO、PO 等所有数据类统一放在 entity。</b>
+          <p>判断一个新同学是否看得懂的标准也只有一条：<strong>从接口名出发，能否沿着 3 次以内的跳转找到业务实现，并且沿路看不到按 scheme 的分支、隐式注册或后注册覆盖前注册。</strong></p>
+        </div>
+      </div>
+
+      <div class="grid-4" style="margin-top:18px;">
+        <div class="card">
+          <span class="tag brand">可读</span>
+          <h4 style="margin-top:10px;">一条直线走到业务</h4>
+          <p class="small" style="margin:0;">入口 → Action → 路由 → 门面 → Service。每一跳都有唯一、显式的落点，不靠字符串约定和反射猜。</p>
+        </div>
+        <div class="card">
+          <span class="tag blue">可查</span>
+          <h4 style="margin-top:10px;">三处可核对</h4>
+          <p class="small" style="margin:0;">TOML 的 scheme 声明、Action 枚举、ROUTES 路由表，启动时互相校验，缺一处就报错。</p>
+        </div>
+        <div class="card">
+          <span class="tag green">可测</span>
+          <h4 style="margin-top:10px;">业务脱离协议</h4>
+          <p class="small" style="margin:0;">路由边界用严格的输入 DTO 与声明式输出 VO 固定形状；Service 用 BO/领域对象和端口测试；适配器独立替换。</p>
+        </div>
+        <div class="card">
+          <span class="tag amber">可扩</span>
+          <h4 style="margin-top:10px;">新增接口有固定工位</h4>
+          <p class="small" style="margin:0;">加一个 action 就是按模板补 TOML、输入 DTO、输出 VO、Service、门面、路由行与测试，不改分发器。</p>
+        </div>
+      </div>
+
+      <h3>从「能跑」到「看得懂」：这次要改掉的四个习惯 <span class="h3-note">before → after</span></h3>
+      <div class="compare">
+        <div class="compare-col bad">
+          <div class="compare-title"><b>现状里让人迷路的写法</b><span class="compare-badge">DON'T</span></div>
+          <ul>
+            <li>路由藏在 <code>{**api.handlers(), **PROJECT_AGENTS, ...}</code> 的字典展开里，后写的安静覆盖先写的。</li>
+            <li>一个闭包工厂同时做参数校验、权限、业务分派；要看清某个 action 做什么，得跨三四个文件拼图。</li>
+            <li><code>ProviderContext + dict</code> 一路穿透到业务代码，字段靠运行期按字符串猜，函数签名看不出契约。</li>
+            <li>一个文件既启动装配、又建依赖、又注册 Provider、又写业务；scheme 还混进了分派判断。</li>
+          </ul>
+        </div>
+        <div class="compare-col good">
+          <div class="compare-title"><b>这次要立住的写法</b><span class="compare-badge">DO</span></div>
+          <ul>
+            <li>一维 <code>ROUTES</code>：<code>Action → 门面</code>。重复注册直接启动失败，没有覆盖。</li>
+            <li>每个 action 有且只有一个输入 <code>XxxDTO</code> 与一个独立输出 <code>XxxVO</code>；门面签名是 <code>(CallContext, XxxDTO) → ActionOutcome</code>，即接口文档。</li>
+            <li>bootstrap 只装配和托管；Service 只写业务和事务；entity 只放数据；各层不越界。</li>
+            <li>scheme 只留在 TOML 做分组与调度声明；代码只认 action，一个 action 只有一条路由。</li>
+          </ul>
+        </div>
+      </div>
+
+      <h3>边界：这次重构做什么、不做什么</h3>
+      <div class="grid-2">
+        <div class="card">
+          <h4>范围内 · 目标态必须满足</h4>
+          <ul class="plain-list small">
+            <li>路由、门面、Service、Entity、Bootstrap 的职责与依赖方向清晰可审查。</li>
+            <li>所有接口的参数与返回值都有明确的数据类型，且集中放在 entity。</li>
+            <li>同一 action 被多个 scheme 复用时，只保留一个实现入口。</li>
+            <li>启动装配、Provider 宿主、每次调用分发彻底分开，路由表启动后冻结。</li>
+            <li>每个新接口都有契约校验、参数解码、业务单测与一条集成测试。</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h4>范围外 · 不要顺手塞进来</h4>
+          <ul class="plain-list small">
+            <li>不引入 DI 框架、装饰器自动扫描、运行时反射路由或代码生成框架。</li>
+            <li>不拆微服务、不改 Kernel ABI、不改 ProviderResult / effect 语义。</li>
+            <li>不在架构迁移 PR 中顺手改业务行为或数据格式。</li>
+            <li>不要求一次性搬完所有旧文件；按纵向切片逐步迁移，但新增代码必须按本规范。</li>
+            <li>不定义产品 UI；本文档自身的导航与交互只是阅读辅助。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 02 DECISIONS ================= -->
+    <section class="sec" id="decisions">
+      <div class="sec-head">
+        <span class="sec-no">02</span>
+        <div>
+          <h2>六个核心决策，先定下来</h2>
+          <p class="sec-lead">后面写代码、审 PR、遇到争论时，都回到这六条。它们共同构成一句话：<strong>协议声明留在 TOML，代码结构只围绕 action 与分层展开。</strong></p>
+        </div>
+      </div>
+
+      <div class="formula" aria-label="接口唯一性公式">
+        <span class="f-item hot">1 个 action</span><span class="f-eq">=</span>
+        <span class="f-item">1 枚枚举</span><span class="f-eq">=</span>
+        <span class="f-item">1 条路由</span><span class="f-eq">=</span>
+        <span class="f-item">1 个门面函数</span><span class="f-eq">=</span>
+        <span class="f-item">1 份业务实现</span>
+        <span class="f-op">// scheme 可以出现多次，实现只此一份</span>
+      </div>
+
+      <div class="decision-grid" style="margin-top:18px;">
+        <article class="decision">
+          <div class="decision-top"><span class="decision-id">D-01</span><span class="tag brand">接口单位</span></div>
+          <h3>Action 是接口的原子单位</h3>
+          <p>一个 action 代表一个对外可调用的接口。它有全局唯一的动作名，对应唯一一枚 <code>Action</code> 枚举成员、一条路由、一个门面方法与一份业务实现。</p>
+          <p class="why"><b>为什么</b>接口的粒度不跟 scheme、不跟文件、不跟 HTTP 路径走；只要需要新增行为，就新增一个 action。</p>
+        </article>
+        <article class="decision">
+          <div class="decision-top"><span class="decision-id">D-02</span><span class="tag amber">scheme 定位</span></div>
+          <h3>Scheme 只是 TOML 里的分组声明</h3>
+          <p>scheme 表示「这组 action 在哪个契约 / 调用场景下可用」。它可以被 Kernel 用来管理句柄与权限，但<strong>不进入路由键、不进入 Action 枚举、不产生第二份实现</strong>。</p>
+          <p class="why"><b>为什么</b>同一个接口本来就会被多个场景复用；把 scheme 带进代码结构只会长出 <code>(scheme, action)</code> 二维路由和分叉逻辑。</p>
+        </article>
+        <article class="decision">
+          <div class="decision-top"><span class="decision-id">D-03</span><span class="tag blue">路由方式</span></div>
+          <h3>路由表一维、显式、不可重复</h3>
+          <p>路由层只有一张从 <code>Action</code> 到门面的表。每一行都必须手写出来，不使用装饰器自动登记、不合并多张映射表、不按 scheme 重建。</p>
+          <p class="why"><b>为什么</b>显式表可以用编辑器跳转、可以一次性审完；重复 action 在装配时立刻报错，行为不再依赖初始化顺序。</p>
+        </article>
+        <article class="decision">
+          <div class="decision-top"><span class="decision-id">D-04</span><span class="tag green">门面定位</span></div>
+          <h3>门面薄，Service 厚</h3>
+          <p>门面是「实际被路由指向的函数」，只接收 <code>CallContext + XxxDTO</code>，把可信输入转换为 Service 调用或旧服务参数，再把结果归一为 <code>ActionOutcome(XxxVO, effect)</code>。输入只描述形状，输出用独立 VO 声明；业务规则、分支、事务与编排全部在 Service。</p>
+          <p class="why"><b>为什么</b>门面薄才能一眼读完接口边界；业务留在 Service 才能脱离协议、脱离 Kernel 做单元测试与复用。</p>
+        </article>
+        <article class="decision">
+          <div class="decision-top"><span class="decision-id">D-05</span><span class="tag violet">数据实体</span></div>
+          <h3>entity 统一收纳所有数据类</h3>
+          <p>DTO、VO、BO、PO 都放在顶层 <code>entity/</code> 模块，用后缀区分角色：<strong>DTO 只做输入</strong>、<strong>VO 只做输出</strong>，BO/PO 承载业务与持久化模型。入口不暴露裸 <code>dict</code>、元组、ORM Row 或协议上下文；输出由独立的 VO 声明并经 <code>ActionOutcome</code> 返回。</p>
+          <p class="why"><b>为什么</b>数据契约集中在一个目录，字段改名、影响面搜索、类型引用都只有一个入口；不会出现每个 Service 各养一套模型。</p>
+        </article>
+        <article class="decision">
+          <div class="decision-top"><span class="decision-id">D-06</span><span class="tag orange">装配与宿主</span></div>
+          <h3>bootstrap 是唯一组装现场</h3>
+          <p>创建适配器、组装 Service、构造门面与路由表、校验契约、向 Kernel 注册并托管 Provider 生命周期，这些启动动作全部在 bootstrap。运行期分发由 Dispatcher 完成，不拼装对象。</p>
+          <p class="why"><b>为什么</b>依赖关系集中可见，启动失败点集中且明确；Service 不再自己 <code>new</code> 客户端，也不依赖启动顺序。</p>
+        </article>
+      </div>
+
+      <h3>一个被反复确认的例子：<code>agent_ability_update_members</code> <span class="h3-note">same action, two schemes</span></h3>
+      <p style="max-width:860px;">这个接口会同时出现在 <code>ability</code> 和 <code>agent</code> 两个 scheme 中。TOML 里写两处，表达的是同一件事：两个场景都可以调用它。代码里从 Action 开始只有一条路、一个实现。</p>
+      <div class="reuse-visual" aria-label="同一 action 被两个 scheme 复用">
+        <div class="reuse-side">
+          <div class="reuse-scheme">
+            <div class="r-k"><code>schemes.ability</code><span class="tag amber">场景 A</span></div>
+            <b>actions = [ "agent_ability_update_members", … ]</b>
+            <small>能力管理场景引用同一接口</small>
+          </div>
+          <div class="reuse-scheme">
+            <div class="r-k"><code>schemes.agent</code><span class="tag blue">场景 B</span></div>
+            <b>actions = [ "agent_ability_update_members", … ]</b>
+            <small>Agent 管理场景引用同一接口</small>
+          </div>
+        </div>
+        <div class="reuse-merge">
+          <span>两个入口</span>
+          <span class="merge-arrows">⇢ ⇠</span>
+          <span>同一身份</span>
+        </div>
+        <div class="reuse-target">
+          <div class="reuse-action">
+            <small>ACTION ENUM · 全局唯一</small>
+            <b>Action.AGENT_ABILITY_UPDATE_MEMBERS</b>
+          </div>
+          <div class="reuse-target-row">
+            <span class="pill hot">1 条 RouteSpec</span><span class="arrow">→</span>
+            <span class="pill">1 个门面方法</span><span class="arrow">→</span>
+            <span class="pill">1 份 Service 实现</span>
+          </div>
+          <div class="reuse-target-row"><span>不按 scheme 建两份路由，不按 scheme 写两个函数，也不拆成两个 action 名。</span></div>
+        </div>
+      </div>
+      <div class="callout warm">
+        <span class="callout-icon">!</span>
+        <div class="callout-body">
+          <b>旧代码里的冲突怎么处理</b>
+          <p>现有实现中 <code>AbilityApi</code> 与 <code>ProjectAgents</code> 各自注册过同名 action，后构造的覆盖前者。既然它们本就是同一个接口，重构时合并为<strong>一条路由、一个门面、一个 Service 入口</strong>。如果两份旧实现行为有差异，先以正确行为为准对齐并补测试，再删除被覆盖的重复实现。</p>
+        </div>
+      </div>
+
+      <h3>考虑过但不采用的方案</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>候选方案</th><th style="width:96px;">结论</th><th>原因</th></tr></thead>
+          <tbody>
+            <tr><td>以 <code>(scheme, action)</code> 作为路由键，不同 scheme 各挂一个实现</td><td><span class="tag red">不采用</span></td><td>同一接口会在多个场景被复用，二维路由必然导致分叉、重复和某条路径被遗漏。</td></tr>
+            <tr><td>同一个接口被两个 scheme 使用时，拆成两个 action 名</td><td><span class="tag red">不采用</span></td><td>语义上本就是一个接口；拆名会让业务实现、权限与测试都复制一份，调用方还要记两个名字。</td></tr>
+            <tr><td>保留多张 handler 映射，用字典展开合并，后注册覆盖先注册</td><td><span class="tag red">不采用</span></td><td>行为依赖构造顺序，重复实现不会被发现；排查一个 action 要翻遍所有 <code>*_ACTIONS</code>。</td></tr>
+            <tr><td>用装饰器 / 反射扫描自动登记路由</td><td><span class="tag red">不采用</span></td><td>登记关系分散在函数定义处，导入副作用、重名覆盖和启动顺序都会变成隐式问题。</td></tr>
+            <tr><td>门面直接写 SQL、调 Kernel、做业务分支</td><td><span class="tag red">不采用</span></td><td>门面会变成新的上帝函数，无法脱离协议单测，也无法被其他入口复用。</td></tr>
+            <tr><td>接口参数继续用 <code>dict</code> / <code>**kwargs</code>，各 Service 自建模型</td><td><span class="tag red">不采用</span></td><td>契约不可静态检查，字段名只能靠约定；实体分散后改名与影响分析都很困难。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ================= 03 ARCHITECTURE ================= -->
+    <section class="sec" id="architecture">
+      <div class="sec-head">
+        <span class="sec-no">03</span>
+        <div>
+          <h2>架构全景：一张图看完分层与流向</h2>
+          <p class="sec-lead">左边是入口与契约，中间是 <code>ghrah-core</code> 的四个核心分区及适配边界。实线表示运行期调用或依赖，虚线表示启动期装配与校验。先看颜色带，再看箭头。</p>
+        </div>
+      </div>
+
+      <div class="arch-shell">
+        <div class="arch-scroll">
+          <svg class="arch-svg" viewBox="0 0 1120 810" role="img" aria-labelledby="archTitle archDesc">
+            <title id="archTitle">ghrah-core 分层架构全景图</title>
+            <desc id="archDesc">HTTP 与 Kernel 调用方进入 ghrah-core 的 bootstrap Provider 宿主，经 Dispatcher 按 Action 查 ROUTES 路由表，调用 Facade 门面，再进入 Service 服务层，读写 entity 数据，并通过 adapters 端口访问外部能力。TOML 契约在启动时参与校验。</desc>
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--arch-line)"/></marker>
+              <marker id="arrowSoft" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--arch-line-soft)"/></marker>
+              <marker id="arrowRoute" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--arch-route-title)"/></marker>
+            </defs>
+
+            <!-- Core boundary -->
+            <rect class="core-bg" x="286" y="24" width="808" height="758" rx="28" />
+            <text class="core-title" x="316" y="58">ghrah-core</text>
+            <text class="core-sub" x="422" y="58">/ src/ghrah · 模块内部</text>
+            <text class="core-note" x="1062" y="58" text-anchor="end">依赖只向内 · 装配只在启动</text>
+
+            <!-- External entry: HTTP -->
+            <rect class="ext-http" x="22" y="86" width="196" height="72" rx="14" />
+            <rect x="22" y="104" width="4" height="36" rx="2" fill="var(--arch-ext-http-title)" opacity=".7"/>
+            <text class="ext-title http-title" x="42" y="116">HTTP / Web 入口</text>
+            <text class="ext-sub http-sub" x="42" y="136">Observer 薄适配 · 页面与前端</text>
+
+            <!-- External entry: Kernel -->
+            <rect class="ext-kernel" x="22" y="186" width="196" height="76" rx="14" />
+            <rect x="22" y="204" width="4" height="40" rx="2" fill="var(--arch-ext-kernel-title)" opacity=".7"/>
+            <text class="ext-title kernel-title" x="42" y="216">Kernel 调用方</text>
+            <text class="ext-sub kernel-sub" x="42" y="236">其他 Provider · 句柄 + action</text>
+            <text class="ext-sub kernel-sub" x="42" y="249">handle → invoke</text>
+
+            <!-- Contract TOML -->
+            <rect class="ext-toml" x="22" y="300" width="196" height="184" rx="14" />
+            <text class="ext-title toml-title" x="42" y="330">TOML 契约</text>
+            <text class="toml-line" x="42" y="357">schemes · action 清单</text>
+            <text class="toml-line" x="42" y="376">observer.web.routes</text>
+            <text class="toml-line" x="42" y="395">provider bindings</text>
+            <line x1="42" y1="410" x2="198" y2="410" stroke="var(--arch-toml-border)" stroke-width="1" stroke-dasharray="3 4" />
+            <text class="toml-line" x="42" y="432">同一 action 可以属于</text>
+            <text class="toml-line" x="42" y="449">多个 scheme，仅此而已</text>
+            <text class="toml-line" x="42" y="468">→ 启动时与代码三方校验</text>
+
+            <!-- Layer 1: bootstrap -->
+            <rect class="band-boot" x="310" y="78" width="758" height="90" rx="16" />
+            <text class="band-title boot-title" x="326" y="111">bootstrap</text>
+            <text class="band-sub boot-sub" x="326" y="130">启动装配 / Provider 宿主</text>
+            <text class="band-sub boot-sub" x="326" y="146">唯一组装现场</text>
+            <rect class="node-boot" x="490" y="94" width="176" height="58" rx="12" />
+            <text class="node-boot-text" x="578" y="118">装配根</text>
+            <text class="node-boot-sub" x="578" y="137">构建依赖 · 组装对象图</text>
+            <rect class="node-boot" x="682" y="94" width="176" height="58" rx="12" />
+            <text class="node-boot-text" x="770" y="118">契约校验</text>
+            <text class="node-boot-sub" x="770" y="137">TOML ↔ Action ↔ 路由表</text>
+            <rect class="node-boot" x="874" y="94" width="178" height="58" rx="12" />
+            <text class="node-boot-text" x="963" y="118">Provider 宿主</text>
+            <text class="node-boot-sub" x="963" y="137">注册 · 生命周期 · 结果封装</text>
+
+            <!-- Layer 2: routing -->
+            <rect class="band-route" x="310" y="192" width="758" height="124" rx="16" />
+            <text class="band-title route-title" x="326" y="224">routing</text>
+            <text class="band-sub route-sub" x="326" y="244">显式 · 唯一 · 可校验</text>
+            <text class="band-sub route-sub" x="326" y="260">不按 scheme 分支</text>
+            <rect class="node" x="488" y="208" width="140" height="58" rx="12" />
+            <text class="node-text" x="558" y="233">Action 枚举</text>
+            <text class="node-sub" x="558" y="251">全局唯一动作名</text>
+            <line class="route-arrow" x1="630" y1="237" x2="648" y2="237" />
+            <rect class="node" x="650" y="208" width="170" height="58" rx="12" />
+            <text class="node-text" x="735" y="233">ROUTES 路由表</text>
+            <text class="node-sub" x="735" y="251">Action → Facade</text>
+            <line class="route-arrow" x1="822" y1="237" x2="840" y2="237" />
+            <rect class="node" x="842" y="208" width="208" height="58" rx="12" />
+            <text class="node-text" x="946" y="233">Facade 门面</text>
+            <text class="node-sub" x="946" y="251">解码 · DTO 转换 · 转调</text>
+            <text class="band-caption" x="488" y="298">一次调用只在这里查一次表；没有反射、闭包工厂，也没有按场景重建的路由。</text>
+
+            <!-- Layer 3: service -->
+            <rect class="band-service" x="310" y="340" width="758" height="124" rx="16" />
+            <text class="band-title service-title" x="326" y="370">service</text>
+            <text class="band-sub service-sub" x="326" y="390">业务规则</text>
+            <text class="band-sub service-sub" x="326" y="406">事务边界</text>
+            <rect class="node" x="488" y="354" width="150" height="58" rx="12" />
+            <text class="node-text" x="563" y="379">project_runtime</text>
+            <text class="node-sub" x="563" y="397">回合 · 项目 · 房间</text>
+            <rect class="node" x="652" y="354" width="174" height="58" rx="12" />
+            <text class="node-text" x="739" y="379">ability_management</text>
+            <text class="node-sub" x="739" y="397">能力目录 · 装配 · 导入</text>
+            <rect class="node" x="840" y="354" width="210" height="58" rx="12" />
+            <text class="node-text" x="945" y="379">agent · turn · …</text>
+            <text class="node-sub" x="945" y="397">其余按功能域分包</text>
+            <text class="band-caption" x="488" y="446">门面不写业务；Service 只依赖 entity 与端口抽象，事务在服务方法内收口。</text>
+
+            <!-- Layer 4: entity -->
+            <rect class="band-entity" x="310" y="488" width="758" height="108" rx="16" />
+            <text class="band-title entity-title" x="326" y="520">entity</text>
+            <text class="band-sub entity-sub" x="326" y="540">所有数据类</text>
+            <text class="band-sub entity-sub" x="326" y="556">只此一个目录</text>
+            <rect class="node" x="488" y="504" width="128" height="58" rx="12" />
+            <text class="node-text" x="552" y="529">DTO</text>
+            <text class="node-sub" x="552" y="547">动作输入契约</text>
+            <rect class="node" x="630" y="504" width="124" height="58" rx="12" />
+            <text class="node-text" x="692" y="529">BO</text>
+            <text class="node-sub" x="692" y="547">业务对象 / 命令</text>
+            <rect class="node" x="768" y="504" width="124" height="58" rx="12" />
+            <text class="node-text" x="830" y="529">PO</text>
+            <text class="node-sub" x="830" y="547">持久化记录</text>
+            <rect class="node" x="906" y="504" width="144" height="58" rx="12" />
+            <text class="node-text" x="978" y="529">VO</text>
+            <text class="node-sub" x="978" y="547">动作输出声明</text>
+            <text class="band-caption" x="488" y="584">后缀区分职责，目录只有一个；entity 不依赖任何其他分层，也不认识 Kernel。</text>
+
+            <!-- Layer 5: adapters -->
+            <rect class="band-adapter" x="310" y="624" width="758" height="124" rx="16" />
+            <text class="band-title adapter-title" x="326" y="654">adapters</text>
+            <text class="band-sub adapter-sub" x="326" y="674">端口适配</text>
+            <text class="band-sub adapter-sub" x="326" y="690">只实现接口</text>
+            <rect class="node" x="488" y="640" width="168" height="58" rx="12" />
+            <text class="node-text" x="572" y="665">SQLite / 文件</text>
+            <text class="node-sub" x="572" y="683">Repository 实现</text>
+            <rect class="node" x="670" y="640" width="176" height="58" rx="12" />
+            <text class="node-text" x="758" y="665">Kernel Caller</text>
+            <text class="node-sub" x="758" y="683">出站句柄调用</text>
+            <rect class="node" x="860" y="640" width="190" height="58" rx="12" />
+            <text class="node-text" x="955" y="665">其他 Provider</text>
+            <text class="node-sub" x="955" y="683">远端协议客户端</text>
+            <text class="band-caption" x="488" y="728">外部世界只出现在这里；Service 通过端口获得能力，不感知路径、协议与客户端类型。</text>
+
+            <!-- Runtime entry arrows -->
+            <path class="flow-line" d="M218 122 H310" />
+            <path class="flow-line" d="M218 224 H262 V140 H310" />
+            <!-- TOML validation arrow -->
+            <path class="wiring-line" d="M218 360 H260 V278 H310" />
+            <text class="gap-label" x="254" y="351" text-anchor="end" style="text-anchor:end;">声明与校验</text>
+
+            <!-- Inner layer arrows -->
+            <path class="flow-line" d="M980 168 V192" />
+            <text class="gap-label" x="970" y="185">装配并冻结</text>
+            <path class="flow-line" d="M980 316 V340" />
+            <text class="gap-label" x="970" y="333">门面调用</text>
+            <path class="flow-line" d="M980 464 V488" />
+            <text class="gap-label" x="970" y="481">读写数据</text>
+            <path class="flow-line" d="M1068 438 H1084 V670 H1068" />
+            <text class="gap-label" x="972" y="611" style="text-anchor:end;">经端口访问外部</text>
+
+            <!-- Left bottom reading guide -->
+            <text class="step-title" x="22" y="532">读图顺序</text>
+            <text class="step-text" x="22" y="556">① TOML 声明接口属于哪些场景</text>
+            <text class="step-text" x="22" y="580">② bootstrap 组装依赖、校验并冻结路由表</text>
+            <text class="step-text" x="22" y="604">③ 请求经 Provider 宿主进入 Dispatcher</text>
+            <text class="step-text" x="22" y="628">④ Action → Route → Facade → Service</text>
+            <text class="step-text" x="22" y="652">⑤ Service 经端口访问外部，entity 贯穿各层</text>
+            <line x1="22" y1="692" x2="54" y2="692" stroke="var(--arch-line)" stroke-width="1.8" marker-end="url(#arrow)" />
+            <text class="legend-text" x="64" y="696">运行期调用 / 依赖方向</text>
+            <line x1="22" y1="720" x2="54" y2="720" stroke="var(--arch-line-soft)" stroke-width="1.5" stroke-dasharray="4 4" marker-end="url(#arrowSoft)" />
+            <text class="legend-text" x="64" y="724">启动期装配 / 契约校验</text>
+          </svg>
+        </div>
+        <div class="arch-foot">
+          <div class="legend">
+            <span><i></i>运行期调用 / 依赖</span>
+            <span><i class="dash"></i>启动期装配 / 校验</span>
+            <span><i class="thin"></i>Action → 门面</span>
+          </div>
+          <div>小屏可左右滑动查看；打印版保留完整矢量图。</div>
+        </div>
+      </div>
+
+      <div class="callout blue" style="margin-top:18px;">
+        <span class="callout-icon">读</span>
+        <div class="callout-body">
+          <b>只记住三句话</b>
+          <p>① <strong>TOML 是入口契约，不是路由表</strong>：它声明某个 action 在哪些场景可用，不决定代码里调哪个函数。② <strong>Action 在路由层才变成函数调用</strong>：入口无论来自 HTTP 还是 Kernel，进入宿主后都变成 <code>action + 参数</code>，之后走同一条路。③ <strong>箭头只向内</strong>：bootstrap 可以认识所有层；routing 认识 service 和 entity；service 只认识 entity 与端口；entity 谁也不认识。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 04 LAYERS ================= -->
+    <section class="sec" id="layers">
+      <div class="sec-head">
+        <span class="sec-no">04</span>
+        <div>
+          <h2>分层职责：每一层只回答一个问题</h2>
+          <p class="sec-lead">分层不是把同一个函数拆成四个文件，而是让每一层只处理一类变化：<strong>契约变化在 TOML 与 DTO，路由变化在 ROUTES，业务变化在 Service，外部实现变化在 Adapters，装配变化在 Bootstrap。</strong></p>
+        </div>
+      </div>
+
+      <h3>推荐的目录骨架 <span class="h3-note">target layout · 可增量迁移</span></h3>
+      <div class="codeblock">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span><span>ghrah-core/src/ghrah · 目标结构</span><span class="lang">tree</span></div>
+        <pre><code>ghrah-core/src/ghrah/
+├── entity/                       # 数据层：所有数据类只住在这里
+│   ├── ability.py                #   CatalogProfileDTO / VO / CatalogProfileBO …
+│   ├── agent.py                  #   AgentAbilityUpdateMembersDTO / VO / AgentBO …
+│   ├── turn.py                   #   TurnBO / TurnPO / TurnVO …
+│   └── common.py                 #   CallContext、PageQuery 等跨域值对象
+│
+├── routing/                      # 路由层：接口身份、显式路由、门面、分发
+│   ├── actions.py                #   Action(StrEnum)：全局唯一的动作名
+│   ├── routes.py                 #   RouteSpec 行 + build_routes() 冻结路由表
+│   ├── dispatch.py               #   action 字符串 → 查表 → 解码 DTO → 调门面
+│   └── facades/
+│       ├── ability.py            #   AbilityFacade：一个 action 一个薄方法
+│       └── agents.py             #   AgentFacade / 其他功能域门面
+│
+├── service/                      # 服务层：业务规则、编排、事务
+│   ├── ability_management/       #   按现有功能域划分；每域可含 ports.py 定义端口
+│   ├── project_runtime/
+│   └── ...
+│
+├── adapters/                     # 端口适配：SQLite、Kernel Caller、远端 Provider
+│   ├── persistence/
+│   └── kernel/
+│
+├── bootstrap/                    # 装配与宿主：只在启动时认识所有人
+│   ├── composition.py            #   装配根：建 adapter → service → facade → routes
+│   ├── validation.py             #   TOML ↔ Action ↔ ROUTES 三方一致性校验
+│   ├── provider_host.py          #   Provider 宿主：把 Kernel 调用变成 dispatch
+│   └── lifecycle.py              #   启动、就绪、停机、信号/后台任务收尾
+│
+└── legacy/                       # 过渡区：原 ghrah.* 旧域实现，已并入单包，只减不增
+    ├── ability/                  #   按纵向切片逐步绞杀迁出
+    ├── agents/
+    ├── communication/
+    └── persistence/</code></pre>
+      </div>
+      <p class="code-caption">目录名是本文推荐约定；关键是依赖方向与职责边界。仓库里已按 <code>entity/</code>、<code>service/</code> 拆出的模块继续沿用同一原则，不需要为了名字一致再搬一次家。原 <code>src/ghrah/</code> 的实现已全部并入本包：迁完的代码落在 <code>entity/ports/service/adapters/routing/bootstrap</code>，尚未迁出的旧域暂存 <code>legacy/</code> 并按纵向切片逐步迁出；<code>src/ghrah/</code> 只保留一个自动别名垫片供下游旧导入过渡，新代码不得再向其中添加实现。</p>
+
+      <div class="layer-grid">
+        <article class="layer-card route">
+          <div class="layer-head"><h3><code>routing/</code> 路由层</h3><span class="layer-q">这个 action 调谁？</span></div>
+          <p>把一次调用的「动作名」变成一次明确的函数调用。它知道参数如何解码、返回值如何编码、错误如何交给宿主；它<strong>不知道业务规则，也不认识数据库和 Kernel 内部类型</strong>。</p>
+          <ul>
+            <li><code>actions.py</code>：唯一的 <code>Action</code> 枚举，动作名与 TOML 中的字符串一一对应。</li>
+            <li><code>routes.py</code>：一张只读的 <code>Action → RouteSpec</code> 表；每一行显式引用门面函数与输入 DTO 类型。</li>
+            <li><code>dispatch.py</code>：解析 Action、查表、解码 DTO、调用门面；未知 action / 缺路由 / 参数错误都在这里变成类型化错误。</li>
+            <li><code>facades/</code>：每个 action 对应一个薄方法，签名固定为 <code>(CallContext, DTO) → VO</code>。</li>
+          </ul>
+          <div class="forbid"><b>禁止</b>：按 scheme 分叉、直接 import SQLite / httpx / Kernel Caller、在门面里写业务分支或事务、运行期动态改路由。</div>
+        </article>
+
+        <article class="layer-card service">
+          <div class="layer-head"><h3><code>service/</code> 服务层</h3><span class="layer-q">业务怎么做？</span></div>
+          <p>所有领域规则、状态流转、权限决策、事务边界与跨能力编排都在这里。Service 是真正的「厚」层，也是单元测试的主要对象。</p>
+          <ul>
+            <li>按功能域分包：<code>service/project_runtime/</code>、<code>service/ability_management/</code> 等，包内高内聚。</li>
+            <li>Service 方法使用 entity 中语义化的 BO、领域模型或 <code>DTO</code> 作为输入，返回语义化结果或 <code>ActionOutcome</code>；不把裸 <code>dict</code> 当接口，也不把边界 DTO / VO 的设计职责搬进 Service。</li>
+            <li>需要访问数据库或其他 Provider 时，依赖自己定义的端口接口（<code>ports.py</code>），由 bootstrap 注入具体适配器。</li>
+            <li>事务在这里开启、提交或回滚；幂等、并发冲突、状态合法性都在这里收口。</li>
+          </ul>
+          <div class="forbid"><b>禁止</b>：import routing / bootstrap；出现 <code>ProviderContext</code>、Kernel handle、HTTP Request、ORM Session 或 SQL 细节；直接 <code>new</code> 外部客户端。</div>
+        </article>
+
+        <article class="layer-card entity">
+          <div class="layer-head"><h3><code>entity/</code> 数据层</h3><span class="layer-q">数据长什么样？</span></div>
+          <p>所有数据实体类的唯一归属地。它只描述数据形状、类型与少量自洽校验，不依赖任何其他分层，也不执行 I/O。</p>
+          <ul>
+            <li>按领域文件组织：<code>ability.py</code>、<code>agent.py</code>、<code>turn.py</code>，避免一个文件堆完全部模型。</li>
+            <li>用后缀明确角色：<strong>DTO</strong> 动作输入契约、<strong>VO</strong> 动作输出声明、<strong>BO</strong> 业务对象、<strong>PO</strong> 持久化记录。写命令属于业务意图，不叫 VO；DTO / VO 只住在这个边界实体区，不进 service、facade 或 legacy。</li>
+            <li>默认 <code>@dataclass(frozen=True, slots=True)</code>；字段有类型标注，嵌套用其他实体类。</li>
+            <li>不反向依赖任何协议或服务；可以被所有层安全 import。</li>
+          </ul>
+          <div class="forbid"><b>禁止</b>：import service / routing / bootstrap / adapters；把 ORM Row、<code>ProviderContext</code>、原始 JSON 塞进实体；在 <code>__post_init__</code> 里查库。</div>
+        </article>
+
+        <article class="layer-card adapter">
+          <div class="layer-head"><h3><code>adapters/</code> 端口适配</h3><span class="layer-q">外部世界怎么说话？</span></div>
+          <p>把端口接口翻译成具体技术实现：SQLite、文件系统、Kernel Caller、HTTP 客户端等。它让 Service 只面对稳定的抽象，技术替换不惊动业务规则。</p>
+          <ul>
+            <li>实现 Service 定义的端口协议；输入输出只用 entity / 端口协议中的类型。</li>
+            <li>负责协议级转换与错误翻译：远端错误 → 端口错误，数据库错误 → 存储错误。</li>
+            <li>由 bootstrap 创建并注入；自身不决定业务是否重试、是否降级——由 Service 的显式策略决定。</li>
+          </ul>
+          <div class="forbid"><b>禁止</b>：反向 import routing / bootstrap；在适配器里做业务分支、拼跨表业务事务、或直接把外部 DTO 漏给门面。</div>
+        </article>
+
+        <article class="layer-card bootstrap" style="grid-column: 1 / -1;">
+          <div class="layer-head"><h3><code>bootstrap/</code> 装配与宿主</h3><span class="layer-q">谁把大家装起来，并守住进程边界？</span></div>
+          <p>唯一可以认识所有层与所有外部库的地方。它分成两段：<strong>启动装配</strong>只运行一次，构建对象图、校验契约并冻结路由；<strong>运行期宿主</strong>长期运行，把 Kernel 的 open / invoke / map 回调交给 Dispatcher，并管理生命周期。</p>
+          <ul>
+            <li><code>composition.py</code>：读配置，依次创建 adapter、service、facade，调用 <code>build_routes()</code> 得到不可变路由表。</li>
+            <li><code>validation.py</code>：在开始服务前比对 TOML 声明、Action 枚举与路由键；任何不一致都直接失败并列出差异。</li>
+            <li><code>provider_host.py</code>：将 Kernel 的 <code>ProviderContext</code> 转成中立的 <code>CallContext</code>，调用 Dispatcher；捕获领域错误并映射为 ProviderResult / ProviderFault；按既有协议上报 effect。</li>
+            <li><code>lifecycle.py</code>：启动顺序、后台任务、就绪信号、停机收尾；不写业务规则。</li>
+          </ul>
+          <div class="forbid"><b>禁止</b>：把业务判断、SQL、字段级规则写进宿主；在每次 dispatch 时临时构造 Service 或修改路由表。</div>
+        </article>
+      </div>
+
+      <h3>依赖规则：只能向内，不能回头 <span class="h3-note">dependency rule</span></h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th style="width:150px;">分层</th><th>可以依赖</th><th>禁止依赖</th></tr></thead>
+          <tbody>
+            <tr><td><strong>bootstrap</strong></td><td>routing、service、adapters、entity、配置、Kernel SDK</td><td>不写业务规则；业务决策必须回落到 service。</td></tr>
+            <tr><td><strong>routing</strong></td><td>service、entity、通用校验/序列化工具</td><td><span class="no">✕</span> bootstrap；<span class="no">✕</span> SQLite / httpx / Kernel 具体类型；<span class="no">✕</span> 直接操作持久化。</td></tr>
+            <tr><td><strong>service</strong></td><td>entity、自己或同域定义的端口协议、纯计算库</td><td><span class="no">✕</span> routing / bootstrap / adapters；<span class="no">✕</span> Kernel、HTTP、ORM 会话、文件系统等协议对象。</td></tr>
+            <tr><td><strong>adapters</strong></td><td>entity、端口协议、外部 SDK（sqlite / Kernel Caller 等）</td><td><span class="no">✕</span> routing / bootstrap；<span class="no">✕</span> 业务规则与用例编排。</td></tr>
+            <tr><td><strong>entity</strong></td><td>Python 标准库、<code>typing</code>、<code>dataclasses</code> 等纯类型工具</td><td><span class="no">✕</span> 本项目任何其他分层；<span class="no">✕</span> I/O、框架与运行期上下文。</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout violet">
+        <span class="callout-icon">↳</span>
+        <div class="callout-body">
+          <b>一个简单判断法</b>
+          <p>如果在 <code>entity/</code> 里写 import 时发现要引用 <code>routing</code> 或 <code>service</code>，说明数据对象里混进了行为；如果 <code>service/</code> 里出现 <code>ProviderContext</code> 或 <code>httpx</code>，说明协议细节漏进了业务。两者都应该停下来，把职责退回边界。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 05 ENTITIES ================= -->
+    <section class="sec" id="entities">
+      <div class="sec-head">
+        <span class="sec-no">05</span>
+        <div>
+          <h2>数据实体：所有数据对象，一个 <code>entity/</code> 目录</h2>
+          <p class="sec-lead">数据类全部放进顶层 <code>entity/</code>，但 DTO 与 VO 不是传统读模型的同义词：<strong>DTO 只表达一个 action 的输入，VO 只表达它的输出</strong>。二者是路由边界的形状契约，不是领域实体，也不承载业务规则；<code>BO / PO</code> 继续分别表达业务对象与持久化记录。</p>
+        </div>
+      </div>
+
+      <h3>后缀即角色：DTO 管入、VO 管出 <span class="h3-note">input DTO · output VO</span></h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th style="width:120px;">后缀 / 基类</th><th style="width:190px;">角色</th><th style="width:190px;">使用位置</th><th>职责与约束</th></tr></thead>
+          <tbody>
+            <tr><td><code>*DTO</code><br><span class="muted small">继承 <code>DTO</code></span></td><td><strong>Input Data Transfer Object</strong><br><span class="muted small">动作输入契约</span></td><td>路由解码结果；门面第二个参数</td><td>一个 action 只有一套 <code>XxxDTO</code>，只描述输入字段，不表达返回字段。不可变 dataclass、无业务行为；<code>as_wire()</code> 仅用于适配旧服务参数，不是输出模型。</td></tr>
+            <tr><td><code>*VO</code><br><span class="muted small">继承 <code>VO</code></span></td><td><strong>Output View Object</strong><br><span class="muted small">动作输出声明</span></td><td><code>decode_vo</code> 产物；<code>ActionOutcome.value</code></td><td>一个 action 有且只有一个独立声明的输出 VO。默认值安全、可向前兼容；未建模字段进 <code>_extra</code>，实际出现字段记入 <code>_present</code>，<code>as_wire()</code> 原样回写。</td></tr>
+            <tr><td><code>ActionOutcome</code></td><td><strong>统一结果信封</strong></td><td>门面返回；<code>encode_vo</code> 门禁</td><td><code>value</code> 必须是声明的 VO（唯一特例是 <code>MappingWindow</code>），<code>effect</code> 独立于 VO。效果、业务结果与输出字段不要混成一个“大杂烩”。</td></tr>
+            <tr><td><code>BO / PO</code></td><td><strong>业务 / 持久化对象</strong></td><td>Service、Repository / Adapter</td><td>BO 表达业务规则处理的对象；PO 映射存储行。<code>PO</code> 不越过适配边界；Service 结果由门面转换为 VO，不直接返回 ORM Row 或裸映射。</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout warm">
+        <span class="callout-icon">v1.1</span>
+        <div class="callout-body">
+          <b>唯一命名对齐现行实现</b>
+          <p>旧输入 / 输出后缀命名已收敛为 <code>XxxDTO</code> / <code>XxxVO</code>，<strong>不保留旧名兼容别名</strong>。VO 不再是 “View / Command” 统称，写命令属于业务层输入，不是路由输出 VO。实现见 <code>ghrah-core/src/ghrah/entity/common.py</code> 与 <code>routing/{routes,dispatch,codec,vo_contract}.py</code>；VO 集中在 <code>ghrah/entity/vos.py</code>（消息类 <code>message_vos.py</code>）。</p>
+        </div>
+      </div>
+
+      <h3>六条边界规则：输入严格，输出声明，扩展不丢 <span class="h3-note">input · output contract</span></h3>
+      <div class="grid-2">
+        <div class="card">
+          <h4><span class="tag violet">01</span> 一个 action 一套 DTO + 一套 VO</h4>
+          <p class="small" style="margin:7px 0 0;">输入统一为 <code>XxxDTO(DTO)</code>，输出统一为独立的 <code>XxxVO(VO)</code>，都使用 <code>@dataclass(frozen=True, slots=True)</code>。没有参数也使用空 DTO；不再出现 <code>**kwargs</code>、散装参数或把 DTO 同时当归一化入参与返回值。</p>
+        </div>
+        <div class="card">
+          <h4><span class="tag violet">02</span> 输入零容忍，必填与可空分开</h4>
+          <p class="small" style="margin:7px 0 0;">没有默认值的字段就是必填；<code>str | None</code> 但无默认值仍是“必填但可为 null”，只有带默认值才可省略。<code>decode_input</code> 严格拒绝非字符串键、未知字段、缺必填、类型不符，统一 <code>INVALID_ARGUMENT</code>；<code>bool</code> 不当整数，字符串数字不隐式转型。</p>
+        </div>
+        <div class="card">
+          <h4><span class="tag violet">03</span> 输出一一映射，不共享大而全 VO</h4>
+          <p class="small" style="margin:7px 0 0;"><code>routing/vo_contract.py</code> 的 <code>VO_TYPES</code> 必须与 <code>Action</code> 枚举键集合完全相等；除特例外，每个动作有独立且继承 <code>VO</code> 的 dataclass。VO 字段不要叫 <code>value</code> / <code>payload</code>。<code>Action.PROJECT_MODEL_INPUT → MappingWindow</code> 是唯一显式透传例外。</p>
+        </div>
+        <div class="card">
+          <h4><span class="tag violet">04</span> 输出声明模型，但保留未知字段</h4>
+          <p class="small" style="margin:7px 0 0;"><code>decode_vo</code> 把声明字段转成 VO，未声明字段原样收进 <code>_extra</code>，实际出现的字段记入 <code>_present</code>。<code>VO.as_wire()</code> 只回写实际出现的声明字段并合并 <code>_extra</code>，嵌套 VO/list/dict/dataclass 也会还原；新增字段不会在 Core 中转时被吞掉。</p>
+        </div>
+        <div class="card">
+          <h4><span class="tag violet">05</span> 结构错误与业务错误分层</h4>
+          <p class="small" style="margin:7px 0 0;">调用方输入不合格由 <code>decode_input</code> 抛 <code>INVALID_ARGUMENT</code>；不存在、状态不允许、权限、冲突由 Service 抛类型化业务错误。输出侧原始值不是映射、声明字段类型不符或无法构造 VO，是提供方违约，由 <code>decode_vo</code> 抛 <code>INTERNAL_ERROR</code>，不是调用方错误。</p>
+        </div>
+        <div class="card">
+          <h4><span class="tag violet">06</span> 出口门禁在 encode_vo</h4>
+          <p class="small" style="margin:7px 0 0;">门面返回 <code>ActionOutcome(VO, effect)</code>；<code>encode_vo</code> 校验它必须是 <code>ActionOutcome</code> 且 <code>value</code> 是 <code>VO</code> 或特例 <code>MappingWindow</code>，否则 <code>INTERNAL_ERROR</code>。旧服务适配用 <code>as_outcome</code> / <code>vo_outcome</code> 归一，不把裸 <code>dict</code> 从处理函数往外扔，也不把 effect 写进 VO。</p>
+        </div>
+        <div class="card" style="grid-column: 1 / -1;">
+          <h4><span class="tag violet">!</span> 形状在边界，业务在领域</h4>
+          <p class="small" style="margin:7px 0 0;">DTO / VO 不放进 service、facade 或 <code>legacy/</code>，也不从 legacy 反向导入；它们只描述边界形状。不要依赖服务端兜底转换，更不要在 DTO 的 <code>__post_init__</code> 或 VO getter 里查库、判权限、跑状态机。旧服务桥接可用 <code>DTO.as_wire()</code>：必填字段即使为 <code>None</code> 也保留，带默认值的可选字段为 <code>None</code> 时省略；只有可 JSON 化的值才直接走 <code>as_wire()</code>，不要把业务适配细节扩成新的协议字段。</p>
+        </div>
+      </div>
+
+      <h3>示例：输入 DTO、输出 VO 与领域 BO 分开声明 <span class="h3-note">illustrative fields</span></h3>
+      <div class="codeblock">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span><span>entity/ability.py · DTO / BO　·　entity/vos.py · VO</span><span class="lang">python</span></div>
+        <pre><code>from dataclasses import dataclass
+
+from ghrah.entity.common import DTO, VO
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogProfileDTO(DTO):
+    """action: catalog_profile 的完整输入契约。"""
+
+    package: str
+    version: str
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogProfileVO(VO):
+    """action: catalog_profile 的完整输出声明。"""
+
+    package: str
+    version: str
+    member_count: int
+    verified: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogProfileBO:
+    """Service 内部使用的业务对象，字段按业务需要定义。"""
+
+    package: str
+    version: str
+    member_count: int
+    verified: bool</code></pre>
+      </div>
+      <p class="code-caption">字段仅用于展示命名、继承与放置方式，不是能力目录现状的字段级契约；落地时以实际 action 的字段为准。注意：<code>XxxDTO</code> 继承 <code>DTO</code>、<code>XxxVO</code> 继承 <code>VO</code>，类名表达动作语义而不是方向后缀。VO 的默认值要安全（<code>None</code> 或独立工厂）；真实线上输出可能带未建模字段，由 VO 基类保留，不要手写 <code>dict</code> 把扩展字段弄丢。</p>
+
+      <h3>常见边界错误：最容易把边界做坏的五种写法</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th style="width:29%;">错误写法</th><th>问题</th><th style="width:36%;">正确做法</th></tr></thead>
+          <tbody>
+            <tr><td><code>async def catalog_profile(self, **kwargs) -&gt; dict:</code></td><td>签名不表达契约；键名拼错在运行期才暴露；裸 dict 从处理函数往外扔还会绕过 VO 门禁。</td><td>门面签名显式写 <code>(CallContext, CatalogProfileDTO) -&gt; ActionOutcome</code>，返回 <code>ActionOutcome(CatalogProfileVO(...), effect)</code> 或 <code>vo_outcome(...)</code>。</td></tr>
+            <tr><td>把原始 arguments / <code>ProviderContext</code> 留在门面里自行解析，或把 <code>sqlite3.Row</code>、<code>_mapping</code> 塞进 DTO / VO</td><td>同一条路由出现多个解码口径；接口契约绑死运行期对象，无法序列化、无法脱离环境测试，还泄露基础设施。</td><td>Dispatcher 唯一负责 <code>decode_input</code>；DTO / VO 只放声明数据；Row 在 Adapter 中转 PO/BO，门面再用 <code>as_outcome</code> / <code>vo_outcome</code> 归一，输出由 <code>encode_vo</code> 检查。</td></tr>
+            <tr><td>把业务规则塞进 DTO 的 <code>__post_init__</code> 或 VO 的 getter / 构造中查库；在门面里把“输出类型不对”当调用方参数错误</td><td>构造边界对象就产生 I/O 或依赖全局状态；把提供方违约错报为 <code>INVALID_ARGUMENT</code>，排障方向完全相反。</td><td>DTO / VO 只描述形状与无副作用的默认值；存在性、权限、状态机归 Service。输入形状错是 <code>INVALID_ARGUMENT</code>；输出解码 / 门禁失败是 <code>INTERNAL_ERROR</code>。</td></tr>
+            <tr><td>让输出 VO 与“大而全”的通用 VO 共用，或者让多个动作返回同一个通用 dict 形状</td><td><code>VO_TYPES</code> 无法做到动作到结果一一对应，字段含义和可空性逐渐漂移，新增字段无法静态审核。</td><td>每个动作在 <code>entity/vos.py</code>（消息类可在 <code>message_vos.py</code>）声明独立 <code>XxxVO(VO)</code>；<code>VO_TYPES</code> 键与 <code>Action</code> 完全相等；<code>PROJECT_MODEL_INPUT → MappingWindow</code> 才允许透传。</td></tr>
+            <tr><td>为了“输出严格”拒绝未知字段或自行 <code>vars()</code> / 手拼字典；把 <code>value</code> / <code>payload</code> 当成 VO 字段</td><td>新版本提供方新增字段会在 Core 中转时被吞掉；绕过 VO 基类会让 <code>_extra</code> / <code>_present</code> 丢失，或与 <code>ActionOutcome.value</code> 职责混淆。</td><td>保留 VO 基类的未知字段机制：<code>decode_vo</code> 填 <code>_extra</code> / <code>_present</code>，<code>as_wire()</code> 回写；effect 放在 <code>ActionOutcome.effect</code>，不写进 VO。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ================= 06 ROUTING ================= -->
+    <section class="sec" id="routing">
+      <div class="sec-head">
+        <span class="sec-no">06</span>
+        <div>
+          <h2>路由层：以 <code>action</code> 为键，一张表走到底</h2>
+          <p class="sec-lead">路由层只做三件事：<strong>把动作名解析成一条路由，把原始参数解码成 DTO，把 DTO 交给门面。</strong>它不按 scheme 分叉，不读数据库，不拼业务规则。HTTP 和内部 Kernel 调用最终都到达同一个 Dispatcher。</p>
+        </div>
+      </div>
+
+      <h3>为什么以 action 为路由键 <span class="h3-note">the only dispatch key</span></h3>
+      <div class="grid-2">
+        <div class="card">
+          <h4><span class="tag mint">入口只影响协议</span></h4>
+          <p class="small" style="margin:7px 0 0;">HTTP 请求带的是 path + method，Kernel 调用带的是 handle + action。它们在各自的入口适配层完成「协议归一化」后，交给 Core 的都只是一个 action 字符串与一份参数。同一个 action 无论从哪里来，都命中同一条路由、同一个门面、同一份业务规则。</p>
+        </div>
+        <div class="card">
+          <h4><span class="tag mint">Scheme 只是分组</span></h4>
+          <p class="small" style="margin:7px 0 0;">TOML 中的 scheme 划分是<strong>能力分组与绑定作用域</strong>，不是第二个路由维度。一个 action 可以出现在多个 scheme 中（例如 <code>agent_ability_update_members</code> 同时在 <code>ability</code> 与 <code>agent</code> 场景使用）；路由表仍只有一行。</p>
+        </div>
+      </div>
+
+      <h3>路由层的四件套 <span class="h3-note">actions · routes · dispatch · facades</span></h3>
+      <div class="codeblock">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span><span>ghrah-core/src/ghrah/routing/actions.py</span><span class="lang">python</span></div>
+        <pre><code>from enum import StrEnum
+
+
+class Action(StrEnum):
+    """全局唯一的动作名。成员值必须与 TOML 中声明的 action 完全一致。"""
+
+    CATALOG_PROFILE = "catalog_profile"
+    AGENT_ABILITY_PUBLISH = "agent_ability_publish"
+    AGENT_ABILITY_UPDATE_MEMBERS = "agent_ability_update_members"
+    # ... 每个对外动作恰好一个成员；不在 TOML 中声明的动作不得加入</code></pre>
+      </div>
+
+      <div class="codeblock">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span><span>ghrah-core/src/ghrah/routing/routes.py</span><span class="lang">python</span></div>
+        <pre><code>from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Any
+
+from ghrah.entity import CallContext
+from ghrah.routing.actions import Action
+
+
+@dataclass(frozen=True, slots=True)
+class RouteSpec:
+    """一条显式路由：动作 → 输入 DTO 类型 + 门面方法。没有隐式命名约定。"""
+
+    action: Action
+    input_type: type[Any]          # 必须是 dataclass，且字段可解码
+    handler: Callable[[CallContext, Any], Any]
+
+
+def build_routes(rows: tuple[RouteSpec, ...]) -> Mapping[Action, RouteSpec]:
+    """把静态行编译为只读路由表；重复 action 在启动期直接失败。"""
+
+    table: dict[Action, RouteSpec] = {}
+    for row in rows:
+        if not isinstance(row.action, Action):
+            raise TypeError(f"RouteSpec.action 必须是 Action 枚举，得到 {row.action!r}")
+        if row.action in table:
+            raise ValueError(f"重复注册 action: {row.action.value}")
+        table[row.action] = row
+    return MappingProxyType(table)</code></pre>
+      </div>
+
+      <h3>路由表长什么样 <span class="h3-note">显式引用，可跳转可搜索</span></h3>
+      <div class="codeblock">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span><span>ghrah-core/src/ghrah/bootstrap/composition.py</span><span class="lang">python</span></div>
+        <pre><code>def build_ability_routes(facade: AbilityFacade) -> tuple[RouteSpec, ...]:
+    return (
+        RouteSpec(
+            action=Action.CATALOG_PROFILE,
+            input_type=CatalogProfileDTO,
+            handler=facade.catalog_profile,
+        ),
+        RouteSpec(
+            action=Action.AGENT_ABILITY_PUBLISH,
+            input_type=AgentAbilityPublishDTO,
+            handler=facade.agent_ability_publish,
+        ),
+        RouteSpec(
+            action=Action.AGENT_ABILITY_UPDATE_MEMBERS,
+            input_type=AgentAbilityUpdateMembersDTO,
+            handler=facade.agent_ability_update_members,
+        ),
+        # ... 每个 Action 有且只有一行
+    )</code></pre>
+      </div>
+      <p class="code-caption">以上行用于展示结构；属性名与字段以实际契约为准。<code>RouteSpec.input_type</code> 只声明该动作的输入 DTO，返回值契约由独立的 <code>routing/vo_contract.py:VO_TYPES</code> 声明：键集合必须与 <code>Action</code> 完全相等，每个动作返回自己的 <code>XxxVO</code>（唯一例外 <code>Action.PROJECT_MODEL_INPUT → MappingWindow</code>）。新增一个动作时，需要同时考虑 TOML 声明、<code>Action</code> 枚举、<code>RouteSpec</code> 行与输入 DTO、独立 VO 及 <code>VO_TYPES</code>、门面方法。</p>
+
+      <h3>门面：只做「输入 DTO → 业务 → ActionOutcome(VO, effect)」的翻译 <span class="h3-note">thin facade</span></h3>
+      <p class="code-caption" style="margin-top:-4px;">输入 <code>AgentAbilityUpdateMembersDTO</code> 与输出 <code>AgentAbilityUpdateMembersVO</code> 都是独立的冻结 dataclass，分别继承 <code>DTO</code> / <code>VO</code>，住在 <code>entity/</code>；它们不是 Service 内部 BO，也不在这里重复声明。</p>
+      <div class="codeblock">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span><span>ghrah-core/src/ghrah/routing/facades/ability.py · 示意</span><span class="lang">python</span></div>
+        <pre><code>class AbilityFacade:
+    """一个 Action 对应一个薄方法：只归一结果，不写业务分支。"""
+
+    def __init__(self, service: AbilityService) -> None:
+        self._service = service
+
+    async def catalog_profile(
+        self, ctx: CallContext, dto: CatalogProfileDTO
+    ) -> ActionOutcome:
+        result = await self._service.catalog_profile(
+            ctx, CatalogProfileBO(package=dto.package, version=dto.version)
+        )
+        return vo_outcome(
+            CatalogProfileVO(
+                package=result.package,
+                version=result.version,
+                member_count=result.member_count,
+                verified=result.verified,
+            )
+        )
+
+    async def agent_ability_update_members(
+        self, ctx: CallContext, dto: AgentAbilityUpdateMembersDTO
+    ) -> ActionOutcome:
+        # 同一个 action 无论从 ability 还是 agent scheme 进入，都走到这里。
+        command = UpdateMembersCommand(
+            agent_id=dto.agent_id,
+            selections=tuple(
+                MemberSelection(member=m.member, alias=m.alias) for m in dto.members
+            ),
+        )
+        result = await self._service.agent_ability_update_members(ctx, command)
+        return vo_outcome(
+            AgentAbilityUpdateMembersVO(agent_id=result.agent_id, ...),
+            effect=result.effect,
+        )</code></pre>
+      </div>
+      <p class="code-caption">门面里允许做输入 DTO → BO / Command 的适配、结果 → VO 的映射；输出统一归一到 <code>ActionOutcome(value, effect)</code>，effect 不塞进 VO。兼容旧服务时，纯 JSON 值可用 <code>as_outcome</code>，已是 VO 时用 <code>vo_outcome</code>。不允许出现「如果是 agent scheme 就……」这类协议分叉，也不允许直接发 SQL 或组装 Kernel handle。方法体变厚、出现多个业务分支时，就是该下沉到 Service 的信号。</p>
+
+      <h3>Dispatcher：每一步都能单独测试 <span class="h3-note">decode · route · call · encode</span></h3>
+      <div class="codeblock">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span><span>ghrah-core/src/ghrah/routing/dispatch.py</span><span class="lang">python</span></div>
+        <pre><code>class Dispatcher:
+    """所有入口共用的唯一动作分发器；路由表启动后只读。"""
+
+    def __init__(self, routes: Mapping[Action, RouteSpec]) -> None:
+        self._routes = routes
+
+    async def dispatch(
+        self, action: str, ctx: CallContext, arguments: Mapping[str, Any]
+    ) -> Any:
+        try:
+            typed_action = Action(action)
+        except ValueError as exc:
+            raise InvalidActionError(action) from exc
+
+        spec = self._routes.get(typed_action)
+        if spec is None:
+            raise RouteNotRegisteredError(typed_action)
+
+        payload = decode_input(spec.input_type, arguments)  # raw → DTO；未知字段/缺必填/类型错 → INVALID_ARGUMENT
+        result = await spec.handler(ctx, payload)            # 业务错误向上抛类型化领域错误
+        return encode_vo(result)                             # 门禁：必须是 ActionOutcome(VO/MappingWindow, effect)；输出违约 → INTERNAL_ERROR</code></pre>
+      </div>
+
+      <h4>解码器必须做到的检查</h4>
+      <div class="check-grid">
+        <div class="check ok"><b>✓ 未知字段直接拒绝</b><span>输入零容忍：非字符串键、未知字段、缺必填、类型不符都拒绝，错误带字段名与 action，避免拼写错误被静默忽略。</span></div>
+        <div class="check ok"><b>✓ 必填与可空分开</b><span>无默认值即必填；<code>str | None</code> 无默认值仍必须出现，带默认值才可省。<code>bool</code> 不当整数、字符串数字不隐式转型。</span></div>
+        <div class="check ok"><b>✓ 嵌套 DTO 递归解码</b><span>字段类型为 DTO / tuple / dict 时递归；不把普通 dict 透传进 Service。旧服务桥接才用 <code>DTO.as_wire()</code>，保留必填 None、省略可选 None。</span></div>
+        <div class="check ok"><b>✓ 输出编码声明且兼容</b><span><code>decode_vo</code> 把声明字段转成 VO，未知字段收进 <code>_extra</code>、实际出现的字段记入 <code>_present</code>；<code>encode_vo(as_wire())</code> 只回写出现的声明字段并合并扩展字段，不吞新版本字段，不让 ORM Row / datetime / 异常对象漏出。</span></div>
+        <div class="check bad"><b>✕ 不在路由层做业务存在性 / 状态判断</b><span>那属于 Service；Dispatcher 只决定「形状是否正确」。</span></div>
+        <div class="check bad"><b>✕ 不按 scheme / HTTP path 写条件</b><span>入口适配层已经完成归一并传入 action；Core 内不再区分。</span></div>
+      </div>
+
+      <h3>一次调用的完整时序 <span class="h3-note">HTTP 与 Kernel 在这里汇合</span></h3>
+      <div class="diagram-wrap">
+        <svg viewBox="0 0 1080 520" role="img" aria-label="HTTP 与 Kernel 调用进入同一 Dispatcher 的时序图" style="min-width:900px;">
+          <defs>
+            <marker id="seqArrow" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="var(--ink-2)"/></marker>
+            <marker id="seqArrowAccent" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="var(--amber)"/></marker>
+          </defs>
+          <g font-family="ui-monospace, 'Cascadia Code', Consolas, monospace" font-size="12.5" fill="var(--ink)">
+            <!-- actors -->
+            <g>
+              <rect x="24" y="18" width="176" height="46" rx="10" fill="var(--paper-2)" stroke="var(--line)"/>
+              <text x="112" y="38" text-anchor="middle" font-weight="700">浏览器 / 前端</text>
+              <text x="112" y="54" text-anchor="middle" font-size="10.5" fill="var(--muted)">HTTP JSON</text>
+              <rect x="290" y="18" width="196" height="46" rx="10" fill="var(--paper-2)" stroke="var(--line)"/>
+              <text x="388" y="38" text-anchor="middle" font-weight="700">Observer / HTTP 适配</text>
+              <text x="388" y="54" text-anchor="middle" font-size="10.5" fill="var(--muted)">path + method → action</text>
+              <rect x="590" y="18" width="186" height="46" rx="10" fill="var(--paper-2)" stroke="var(--line)"/>
+              <text x="683" y="38" text-anchor="middle" font-weight="700">Kernel Caller 适配</text>
+              <text x="683" y="54" text-anchor="middle" font-size="10.5" fill="var(--muted)">handle + action + args</text>
+              <rect x="850" y="18" width="204" height="46" rx="10" fill="var(--paper-2)" stroke="var(--line)"/>
+              <text x="952" y="38" text-anchor="middle" font-weight="700">Dispatcher / Facade / Service</text>
+              <text x="952" y="54" text-anchor="middle" font-size="10.5" fill="var(--muted)">action 之后的共同路径</text>
+            </g>
+            <!-- lifelines -->
+            <g stroke="var(--line-strong)" stroke-dasharray="4 5">
+              <line x1="112" y1="64" x2="112" y2="495"/>
+              <line x1="388" y1="64" x2="388" y2="495"/>
+              <line x1="683" y1="64" x2="683" y2="495"/>
+              <line x1="952" y1="64" x2="952" y2="495"/>
+            </g>
+            <!-- HTTP sequence -->
+            <g stroke="var(--ink-2)" fill="none" stroke-width="1.6" marker-end="url(#seqArrow)">
+              <line x1="112" y1="94" x2="388" y2="94"/>
+              <line x1="388" y1="132" x2="952" y2="132"/>
+              <line x1="952" y1="214" x2="388" y2="214"/>
+              <line x1="388" y1="252" x2="112" y2="252"/>
+              <line x1="952" y1="290" x2="388" y2="290" marker-end="none"/>
+            </g>
+            <g font-size="11.5" fill="var(--ink-2)">
+              <text x="250" y="84" text-anchor="middle">POST /api/core/... + JSON body</text>
+              <text x="670" y="122" text-anchor="middle">dispatch(action, ctx, args) … 执行完成</text>
+              <text x="670" y="204" text-anchor="middle">VO / DomainError</text>
+              <text x="250" y="242" text-anchor="middle">HTTP status + JSON</text>
+              <text x="670" y="280" text-anchor="middle" fill="var(--muted)">Observer 负责 HTTP 状态与响应封装</text>
+            </g>
+            <!-- Kernel sequence -->
+            <g stroke="var(--amber)" fill="none" stroke-width="1.6" marker-end="url(#seqArrowAccent)">
+              <line x1="112" y1="334" x2="683" y2="334"/>
+              <line x1="683" y1="368" x2="952" y2="368"/>
+              <line x1="952" y1="444" x2="683" y2="444"/>
+              <line x1="683" y1="474" x2="112" y2="474"/>
+            </g>
+            <g font-size="11.5" fill="var(--ink-2)">
+              <text x="398" y="324" text-anchor="middle">Agent 的 Kernel 调用（Subject / Ability 客户端）</text>
+              <text x="818" y="358" text-anchor="middle">dispatch(action, ctx, args) … 同一条路径</text>
+              <text x="818" y="434" text-anchor="middle">ProviderResult / ProviderFault</text>
+              <text x="398" y="464" text-anchor="middle">结果返回调用方</text>
+            </g>
+            <rect x="766" y="106" width="292" height="210" rx="12" fill="none" stroke="var(--amber)" stroke-dasharray="4 5" opacity=".55"/>
+            <text x="912" y="330" text-anchor="middle" font-size="11" fill="var(--amber)" font-weight="700">同一个 Action → 同一条路由 → 同一个门面</text>
+          </g>
+        </svg>
+      </div>
+
+      <h3>适配器只做「翻译」，不做业务 <span class="h3-note">HTTP ingress · Kernel host</span></h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th style="width:170px;">入口</th><th>负责</th><th>交出去时</th></tr></thead>
+          <tbody>
+            <tr><td><strong>HTTP 适配</strong><br><span class="muted small">Observer → Core 路由端点</span></td><td>读取 <code>[observer.web.routes]</code> 的 path / method → action 绑定；解析 JSON 请求体与 query；把认证后的调用者身份放进 <code>CallContext</code>；把 Result / Error 映射成 HTTP 状态与响应。</td><td>给 Dispatcher：<code>action</code>、<code>CallContext</code>、原始参数字典。HTTP 细节到此为止。</td></tr>
+            <tr><td><strong>Kernel 宿主</strong><br><span class="muted small">Provider 回调</span></td><td>处理 Kernel 的 open / invoke / map 回调；校验 handle 并得到可调用动作集合；把 <code>ProviderContext</code> 中的身份、请求号、允许动作转成中立的 <code>CallContext</code>；按现有协议写回结果、错误与 effect 记录。</td><td>给 Dispatcher：<code>action</code>、<code>CallContext</code>、原始 arguments 映射。ProviderContext / handle 不会越过这里。</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout">
+        <span class="callout-icon">!</span>
+        <div class="callout-body">
+          <b>门面不按 scheme 分支</b>
+          <p>如果某个动作真的只能从特定入口到达，这是 <strong>TOML 的绑定 / 权限 / 可达动作声明</strong>要表达的事，在入口就拒绝；不要进入同一个门面后再写 <code>if scheme == "agent": ...</code>。对 <code>agent_ability_update_members</code> 这种多 scheme 共用的动作，更应只有一份实现。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 07 TOML ================= -->
+    <section class="sec" id="toml">
+      <div class="sec-head">
+        <span class="sec-no">07</span>
+        <div>
+          <h2>TOML 契约：所有接口声明都在配置里，但配置不写实现</h2>
+          <p class="sec-lead">TOML 是<strong>接口契约的唯一声明来源</strong>：有哪些 action、它们属于哪些 scheme、通过哪些协议路径暴露、通过哪些绑定提供可达入口，全都写在 TOML。Python 只实现这些声明的动作，并通过启动校验证明双方一致。</p>
+        </div>
+      </div>
+
+      <div class="callout violet">
+        <span class="callout-icon">⌘</span>
+        <div class="callout-body">
+          <b>一句边界：TOML 声明「有什么、怎么到达」，Python 决定「怎么做」</b>
+          <p>TOML 不承载函数名或实现代码，也不承载业务规则；Action 枚举、显式 <code>RouteSpec</code> 与门面实现都在代码里。二者由启动期校验绑定，避免「配置里写了但代码没实现」或「代码实现了却没声明」。</p>
+        </div>
+      </div>
+
+      <h3>接口声明的三个维度 <span class="h3-note">action · scheme · binding</span></h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th style="width:160px;">TOML 位置</th><th>声明什么</th><th>消费方</th></tr></thead>
+          <tbody>
+            <tr><td><code>[providers.&lt;id&gt;.schemes.&lt;scheme&gt;]</code></td><td>一个能力域对外提供哪些 action（字符串数组）；<code>contract</code> 标识契约版本或名称。</td><td>启动校验：声明的 action 必须属于 <code>Action</code> 枚举并存在路由；Kernel 可达动作声明也来源于此。</td></tr>
+            <tr><td><code>[providers.&lt;id&gt;.bindings.&lt;name&gt;]</code></td><td>为某个 scheme 提供可达入口：<code>path</code>（Kernel 路由）、<code>scope</code> / <code>namespace</code> 等。Handle 打开时据此确定 scheme 与可达动作集合。</td><td>Provider 宿主 / Kernel 注册层；决定「谁可以到达哪些 scheme」，不产生新的业务动作。</td></tr>
+            <tr><td><code>[observer.web.routes.&lt;name&gt;]</code></td><td>为 action 暴露一个 HTTP 端点：<code>method</code>、<code>path</code>、<code>action</code>（以及上传等入口参数）。</td><td>Observer 薄适配器；把 path + method 转换成 action。一个 action 可以有多个 HTTP 路由（例如不同参数形态），但路由表仍然只有一行。</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>完整 TOML 片段示例 <span class="h3-note">同一 action 可在多个 scheme 出现</span></h3>
+      <div class="codeblock">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span><span>ghrah-core/ghrah-core.toml 或发行版配置 · 示意片段</span><span class="lang">toml</span></div>
+        <pre><code>[providers.core-abilities]
+# ... 其他字段按实际配置
+
+# ── 能力域 groups：只做声明，不代表这里有第二套路由 ──
+[providers.core-abilities.schemes.ability]
+contract = "ghrah.core-abilities.ability"
+actions = [
+  "catalog_profile",
+  "agent_ability_publish",
+  "agent_ability_update_members",
+]
+
+[providers.core-abilities.schemes.agent]
+contract = "ghrah.core-abilities.agent"
+actions = [
+  "agent_ability_update_members",   # 同一个 action，另一个使用场景
+]
+
+# ── Kernel 可达入口绑定：handle 由绑定的 scheme / scope 决定 ──
+[providers.core-abilities.bindings.ability]
+path = "/scheme/ability/default"
+scheme = "ability"
+scope = "system"
+namespace = "system"
+
+[providers.core-abilities.bindings.agent]
+path = "/scheme/agent/default"
+scheme = "agent"
+scope = "system"
+namespace = "system"
+
+# ── HTTP 入口：由 Observer 适配，path + method 映射到 action ──
+[observer.web.routes.catalog-profile]
+method = "POST"
+path = "/api/core/ability/catalog-profile"
+action = "catalog_profile"
+
+[observer.web.routes.agent-ability-publish]
+method = "POST"
+path = "/api/core/ability/agent-ability-publish"
+action = "agent_ability_publish"
+
+[observer.web.routes.agent-ability-update-members]
+method = "POST"
+path = "/api/core/ability/agent-ability-update-members"
+action = "agent_ability_update_members"</code></pre>
+      </div>
+      <p class="code-caption">示例中 hash 注释、路径与字段为说明用；实际配置以仓库 TOML 为准。重点观察：<code>agent_ability_update_members</code> 在 <code>ability</code> 与 <code>agent</code> 两个 scheme 中都出现，但 Action 枚举只有一项，<code>ROUTES</code> 只有一行，门面和 Service 只有一份实现。</p>
+
+      <h3>启动校验：三份契约必须完全对齐 <span class="h3-note">fail fast at composition</span></h3>
+      <div class="codeblock">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span><span>ghrah-core/src/ghrah/bootstrap/validation.py · 规则示意</span><span class="lang">python</span></div>
+        <pre><code>declared: set[Action] = (
+    http_route_actions(config)            # [observer.web.routes.*].action
+    | provider_scheme_actions(config)     # [providers.*.schemes.*].actions
+)
+implemented: set[Action] = set(build_routes().keys())
+
+if undeclared := implemented - declared:
+    raise ContractMismatchError(
+        "已实现但未在 TOML 声明: " + ", ".join(sorted(a.value for a in undeclared))
+    )
+if unimplemented := declared - implemented:
+    raise ContractMismatchError(
+        "TOML 已声明但未实现路由: " + ", ".join(sorted(a.value for a in unimplemented))
+    )
+
+# 同一 action 在一个或多个合法位置出现都允许；重复实现（routes 重复键）在 build_routes 中已拒绝。</code></pre>
+      </div>
+      <div class="callout">
+        <span class="callout-icon">✓</span>
+        <div class="callout-body">
+          <b>校验放在装配期，不放在请求期</b>
+          <p>启动时一次性比对并打印完整差异。服务就绪后路由表与声明都是冻结的；请求路径上只做 action 查表，不再重新解析 TOML。配置错误、漏实现、漏声明在发布前就会失败，而不是等某个用户点到那个按钮才发现。</p>
+        </div>
+      </div>
+
+      <h3>特殊入口怎么处理，才不破坏主干</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th style="width:190px;">现有特殊形态</th><th>建议归属</th><th>不要怎么做</th></tr></thead>
+          <tbody>
+            <tr><td>生命周期动作（如 <code>publish</code> / <code>publish_ui</code>）</td><td>仍作为一等 Action 声明与路由；如果只在启动或宿主生命周期可达，由 <code>lifecycle</code> scheme / bindings 与权限控制可达性，门面与服务正常实现。</td><td>让 Dispatcher 识别「这是启动期动作」然后特判。</td></tr>
+            <tr><td>运行期才确定的映射（例如 project_model_input 的映射通道）</td><td>如果它本质上是一个独立 action，就给它独立 Action 枚举与路由行，由门面转给对应服务；动态的是 bond / 参数内容，不是路由身份。</td><td>在路由表里存闭包列表、按 scheme 从某个 <code>_mapping</code> 取值再调用。</td></tr>
+            <tr><td>HTTP 静态资源、文件上传、下载等非 DTO JSON 场景</td><td>留在 Observer 适配层作为独立端点，不强行塞进 Core Action 路由；若需要业务能力，调用已注册的 action 或专门的应用服务。</td><td>把 upload / 文件流分支写进 Dispatcher 或门面。</td></tr>
+            <tr><td>仅某个入口可用的动作</td><td>在 TOML 的 scheme / binding / 权限声明里限制可达入口；入口适配层在进入 Dispatcher 前拒绝。</td><td>门面内判断来源或用布尔参数控制行为。</td></tr>
+            <tr><td>同一业务对象在多个 scheme 复用动作</td><td>保持一个 action、一条路由、一份实现；多个 scheme 只是多个合法入口与权限域。</td><td>为每个 scheme 复制一份 action 名或复制一份 Service。</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>新增 / 修改一个接口的契约工作流 <span class="h3-note">five aligned edits</span></h3>
+      <ol class="steps">
+        <li><span class="step-n">1</span><div><strong>先改 TOML 声明</strong><span>在对应 <code>[providers.&lt;id&gt;.schemes.&lt;scheme&gt;]</code> 的 actions 中加入动作名；如需 HTTP 暴露，再增加 <code>[observer.web.routes.&lt;name&gt;]</code> 的 method / path / action。</span></div></li>
+        <li><span class="step-n">2</span><div><strong>在 entity 建输入 DTO、输出 VO 与领域 BO</strong><span>在对应领域文件编写继承 <code>DTO</code> 的 <code>XxxDTO</code>，在 <code>entity/vos.py</code>（消息类可在 <code>message_vos.py</code>）编写继承 <code>VO</code> 的独立 <code>XxxVO</code>，需要服务内部模型时定义 BO / PO / Command。DTO / VO 只住边界实体区，不放 service、facade 或 legacy。</span></div></li>
+        <li><span class="step-n">3</span><div><strong>在 Service 实现业务</strong><span>写用例、校验状态与权限、开事务、调端口；返回 BO 或领域结果。单测在这一层覆盖主要分支。</span></div></li>
+        <li><span class="step-n">4</span><div><strong>在 Facade + ROUTES + VO_TYPES 接入</strong><span>门面做输入 DTO → BO / Command 与业务结果 → VO 的映射，签名固定为 <code>(CallContext, DTO) -&gt; ActionOutcome</code>；用 <code>vo_outcome</code>（已是 VO）或 <code>as_outcome</code>（旧服务的纯 JSON 值）归一，effect 不写进 VO。在域路由文件中加一行 <code>RouteSpec(input_type=该 DTO)</code> 并在 <code>routing/vo_contract.py:VO_TYPES</code> 登记该动作的独立 VO（键与 <code>Action</code> 全等）；在 <code>actions.py</code> 加 Action 成员。</span></div></li>
+        <li><span class="step-n">5</span><div><strong>补启动校验 / 契约测试并运行</strong><span>测试至少覆盖：路由存在且唯一、<code>VO_TYPES</code> 与 Action 一致、输入解码拒绝未知字段且必填与可空分明、输出 decode/encode 保留未知字段与效果、门面经 <code>encode_vo</code> 门禁返回 ActionOutcome、Service 关键规则、入口映射（HTTP / Kernel）。</span></div></li>
+      </ol>
+    </section>
+
+    <!-- ================= 08 FLOWS ================= -->
+    <section class="sec" id="flows">
+      <div class="sec-head">
+        <span class="sec-no">08</span>
+        <div>
+          <h2>端到端流程：每一跳都知道自己在哪一层</h2>
+          <p class="sec-lead">看流程时只问三个问题：<strong>这一跳谁在调用谁？跨边界传的是什么对象？这一跳允许知道什么？</strong>下面四条主线都遵循同一件事：控制流向内，数据流经 DTO / BO / 端口协议，协议对象只在适配器与宿主出现。</p>
+        </div>
+      </div>
+
+      <div class="flow-tabs" role="tablist" aria-label="端到端流程">
+        <button class="flow-tab" type="button" role="tab" aria-selected="true" data-flow="answer">Agent 回答用户消息</button>
+        <button class="flow-tab" type="button" role="tab" aria-selected="false" data-flow="control">HTTP 控制面操作</button>
+        <button class="flow-tab" type="button" role="tab" aria-selected="false" data-flow="kernel">Kernel 内部调用</button>
+        <button class="flow-tab" type="button" role="tab" aria-selected="false" data-flow="tools">模型工具装配</button>
+      </div>
+
+      <!-- Flow 1 -->
+      <div class="flow-panel" role="tabpanel" data-flow-panel="answer">
+        <div class="flow-intro"><span class="tag blue">用户消息</span><span>→</span><span class="tag mint">Agent 工作者</span><span>→</span><span class="tag">模型请求</span><span>→</span><span class="tag">回复落库</span></div>
+        <div class="flow-list">
+          <div class="flow-step" data-accent="route">
+            <div class="flow-num">01</div>
+            <div class="flow-body">
+              <div class="flow-title">入口：消息到达并触发本轮 <code>TurnService</code></div>
+              <p class="flow-desc">用户通过 HTTP / 前端的消息 action 发送内容，入口适配层归一化成 action（或由 Room / Subject 的直接应用服务调用）后进入 Agent 工作者。工作者把消息持久化并读取会话历史；此时它只知道自己负责「处理一条 Agent 消息」，不关心模型工具最终如何执行。</p>
+            </div>
+          </div>
+          <div class="flow-step" data-accent="entity">
+            <div class="flow-num">02</div>
+            <div class="flow-body">
+              <div class="flow-title">读取 <code>instance.members</code>，只认 <code>axes.bind == true</code></div>
+              <p class="flow-desc">Service 从实例权威存储读取成员池，逐个解析精确版本（package + version + member）。<strong>不经过白名单、不经过 managed/legacy 声明判断、不读可见性开关。</strong>成员不存在、版本不存在或必要实现缺失，直接以 <code>BOUND_MEMBER_MISSING</code> 失败，而不是悄悄跳过。</p>
+            </div>
+          </div>
+          <div class="flow-step" data-accent="service">
+            <div class="flow-num">03</div>
+            <div class="flow-body">
+              <div class="flow-title">装配上下文：成员能力直接变成技能 / 对话 / 工具</div>
+              <p class="flow-desc"><strong>Skill</strong> → 技能正文与说明进入上下文；<strong>conversation</strong> → 标记本轮可以回复文本；<strong>Operation</strong> → 使用成员自己的名称 / 别名生成工具定义，加入本轮可直接声明的工具列表。需要按需发现时，只声明发现入口，并冻结本轮可转调目标（见「模型工具装配」）。</p>
+            </div>
+          </div>
+          <div class="flow-step" data-accent="service">
+            <div class="flow-num">04</div>
+            <div class="flow-body">
+              <div class="flow-title">构建模型请求，调用模型端口</div>
+              <p class="flow-desc"><code>TurnService</code> 把消息历史、技能说明、工具定义与策略参数交给 <code>ModelGateway</code> 端口。具体是哪个模型端点、如何做 token / tool 格式编码，由 <code>adapters/model/</code> 完成并返回结构化输出（文本或工具调用）。Service 不接触 HTTP SDK 或 Provider 私有响应。</p>
+            </div>
+          </div>
+          <div class="flow-step" data-accent="service">
+            <div class="flow-num">05</div>
+            <div class="flow-body">
+              <div class="flow-title">执行工具调用，再把结果交回模型</div>
+              <p class="flow-desc">模型返回工具调用时，由工具运行服务在<strong>本轮冻结的工具集合</strong>内解析目标，调用对应 Ability 的执行端口（通常经 Kernel 到实际 Provider），把结果写回消息序列；随后再次调用模型，直到得到最终回复或达到轮次上限。每次调用与结果都由同一个 Turn 负责编排，不在路由层或模型适配器里偷偷递归。</p>
+            </div>
+          </div>
+          <div class="flow-step" data-accent="route">
+            <div class="flow-num">06</div>
+            <div class="flow-body">
+              <div class="flow-title">回复落库，返回 Room / UI</div>
+              <p class="flow-desc">最终助手消息由 Service 通过持久化端口落库；调用结果、效果记录与状态变化按各自端口完成。展示层通过读模型查询消息与运行记录。整个流程里协议宿主只负责把回调送进来、把结果送出去。</p>
+            </div>
+          </div>
+        </div>
+        <div class="flow-result"><span>⇢</span><div><b>输出：</b>一条已持久化的助手消息；本轮使用的成员快照、可用工具集合与调用记录可由读模型查询/审计。任何已绑定成员的解析失败都在进入模型调用之前暴露。</div></div>
+      </div>
+
+      <!-- Flow 2 -->
+      <div class="flow-panel" role="tabpanel" data-flow-panel="control" hidden>
+        <div class="flow-intro"><span class="tag amber">TOML route</span><span>→</span><span class="tag blue">HTTP 适配</span><span>→</span><span class="tag mint">Dispatcher</span><span>→</span><span class="tag">Facade</span><span>→</span><span class="tag violet">Service</span><span>→</span><span class="tag amber">Adapter</span></div>
+        <div class="flow-list">
+          <div class="flow-step" data-accent="toml">
+            <div class="flow-num">01</div>
+            <div class="flow-body">
+              <div class="flow-title">HTTP 请求命中 <code>[observer.web.routes.*]</code> 声明</div>
+              <p class="flow-desc">例如前端调用 <code>POST /api/core/ability/agent-ability-update-members</code>。Observer 适配器按 method + path 找到配置中的 <code>action = "agent_ability_update_members"</code>，解析 JSON 请求体，并把登录 / 请求上下文放入中立的 <code>CallContext</code>。</p>
+            </div>
+          </div>
+          <div class="flow-step" data-accent="route">
+            <div class="flow-num">02</div>
+            <div class="flow-body">
+              <div class="flow-title"><code>Dispatcher</code> 以 action 查冻结路由表</div>
+              <p class="flow-desc">从 <code>ROUTES</code> 取到对应的 <code>RouteSpec</code>：输入 DTO 类型与门面方法。即使同一个 action 出现在 <code>ability</code> 和 <code>agent</code> 两个 scheme 中，这里仍只有一次查表、一个门面方法。</p>
+            </div>
+          </div>
+          <div class="flow-step" data-accent="route">
+            <div class="flow-num">03</div>
+            <div class="flow-body">
+              <div class="flow-title">结构解码：原始参数 → <code>AgentAbilityUpdateMembersDTO</code></div>
+              <p class="flow-desc">解码器校验字段名、必填项和类型，构造不可变 DTO。未知字段或类型不符直接转成 <code>INVALID_ARGUMENT</code>，不会进入 Service。此时还没有发生任何业务查询或状态修改。</p>
+            </div>
+          </div>
+          <div class="flow-step" data-accent="service">
+            <div class="flow-num">04</div>
+            <div class="flow-body">
+              <div class="flow-title"><code>AbilityFacade</code> 把 DTO 转成业务命令</div>
+              <p class="flow-desc">门面只做字段映射：<code>AgentAbilityUpdateMembersDTO → UpdateMembersCommand / BO</code>，调用 <code>AbilityService.agent_ability_update_members(ctx, command)</code>。无 if 业务分支、无 SQL、无 Kernel 对象。</p>
+            </div>
+          </div>
+          <div class="flow-step" data-accent="service">
+            <div class="flow-num">05</div>
+            <div class="flow-body">
+              <div class="flow-title"><code>AbilityService</code> 编排规则与事务</div>
+              <p class="flow-desc">校验目标 Agent / 成员 / 版本合法性、权限与状态；通过 Repository 端口在事务内更新 <code>agent_instances.members</code>（这是唯一权威）；如需刷新运行态 / 发事件，经相应端口在明确的先后顺序下完成。全部业务规则只在这一层。</p>
+            </div>
+          </div>
+          <div class="flow-step" data-accent="entity">
+            <div class="flow-num">06</div>
+            <div class="flow-body">
+              <div class="flow-title">Adapter 落库并返回 BO，门面输出 ActionOutcome(VO, effect)</div>
+              <p class="flow-desc"><code>SqliteAgentInstanceRepository</code> 把 BO 写为 PO / 行记录，返回结果；Service 组装业务结果 BO；门面转成 <code>AgentAbilityUpdateMembersVO</code>，以 <code>ActionOutcome(value=VO, effect=…)</code> 返回（旧服务用 <code>as_outcome</code> / <code>vo_outcome</code> 归一）；<code>encode_vo</code> 校验并保留未知输出字段、输出兼容 JSON 值，HTTP 适配器再按约定返回。前端刷新列表时再经读 action 查询，看到的就是权威表里的成员。</p>
+            </div>
+          </div>
+        </div>
+        <div class="flow-result"><span>⇢</span><div><b>关键边界：</b>这条路径没有任何地方按 scheme 分支；<code>ability</code> 与 <code>agent</code> 入口只影响「从哪来到这」，不影响执行哪段代码。下一轮 Agent 读取成员池时，自然看到刚更新的 <code>bind=true / bind=false</code> 结果，无需第二份配置副本。</div></div>
+      </div>
+
+      <!-- Flow 3 -->
+      <div class="flow-panel" role="tabpanel" data-flow-panel="kernel" hidden>
+        <div class="flow-intro"><span class="tag">Caller</span><span>→</span><span class="tag blue">Kernel</span><span>→</span><span class="tag">Provider 宿主</span><span>→</span><span class="tag mint">Dispatcher</span><span>→</span><span class="tag violet">Service</span><span>→</span><span class="tag">返回 / Fault</span></div>
+        <div class="flow-list">
+          <div class="flow-step" data-accent="route">
+            <div class="flow-num">01</div>
+            <div class="flow-body">
+              <div class="flow-title">调用方打开 handle</div>
+              <p class="flow-desc">内部调用方（例如 Subject、Agent 工具运行服务或其他模块的 Kernel Caller）根据 TOML 中的 binding 路径请求打开 handle。Provider 宿主 / Kernel 依据 binding 确定 scheme、scope、namespace 与该 handle 可用的动作集合。handle 是<strong>一次授权上下文</strong>，不是函数指针。</p>
+            </div>
+          </div>
+          <div class="flow-step" data-accent="route">
+            <div class="flow-num">02</div>
+            <div class="flow-body">
+              <div class="flow-title">调用方 invoke(handle, action, arguments)</div>
+              <p class="flow-desc">参数走 Kernel 协议到达 Provider 宿主。宿主检查该 handle 是否允许该 action（入口权限 / 可达性），把 <code>ProviderContext</code> 中的调用者、请求号、权限范围等转成中立的 <code>CallContext</code>；<code>ProviderContext</code> 本身不外泄。</p>
+            </div>
+          </div>
+          <div class="flow-step" data-accent="service">
+            <div class="flow-num">03</div>
+            <div class="flow-body">
+              <div class="flow-title">进入与 HTTP 完全相同的 <code>Dispatcher</code></div>
+              <p class="flow-desc">宿主拿 action 与 arguments 调 <code>Dispatcher.dispatch</code>。查同一个路由表、解码同一个 DTO、调用同一个门面与 Service。门面与 Service 不知道请求来自 Kernel、HTTP 还是定时任务。</p>
+            </div>
+          </div>
+          <div class="flow-step" data-accent="service">
+            <div class="flow-num">04</div>
+            <div class="flow-body">
+              <div class="flow-title">Service 通过端口访问外部，必要时继续经 Kernel 调其他模块</div>
+              <p class="flow-desc">如果业务需要调用其他 Provider，Service 只调用自己定义的端口；对应 Adapter 负责构造 Caller、打开 handle 并发起 invoke。返回后 Adapter 把远端错误翻译成端口错误，Service 按显式策略处理，不接触 Kernel 类型。</p>
+            </div>
+          </div>
+          <div class="flow-step" data-accent="route">
+            <div class="flow-num">05</div>
+            <div class="flow-body">
+              <div class="flow-title">宿主把结果映射为 <code>ProviderResult</code> 或 <code>ProviderFault</code></div>
+              <p class="flow-desc">VO / 领域错误经宿主映射回 Kernel 协议；效果（effect）记录、回执与调用账本由宿主 / 适配层按协议完成。调用方收到结果，看到的仍然是动作语义与类型化错误，而不是 Core 内部异常堆栈。</p>
+            </div>
+          </div>
+        </div>
+        <div class="flow-result"><span>⇢</span><div><b>和 HTTP 的关系：</b>HTTP 是面向浏览器的协议适配，Kernel 是面向内部模块的协议适配。两者共享 <code>Action → RouteSpec → Facade → Service</code> 主干；差异只在协议转换、身份来源、错误/结果包装与 effect 记录。</div></div>
+      </div>
+
+      <!-- Flow 4 -->
+      <div class="flow-panel" role="tabpanel" data-flow-panel="tools" hidden>
+        <div class="flow-intro"><span class="tag violet">instance.members</span><span>→</span><span class="tag mint">解析精确版本</span><span>→</span><span class="tag">直接声明 / 按需发现</span><span>→</span><span class="tag amber">冻结本轮工具</span></div>
+        <div class="flow-list">
+          <div class="flow-step" data-accent="entity">
+            <div class="flow-num">01</div>
+            <div class="flow-body">
+              <div class="flow-title">成员池是唯一授权事实</div>
+              <p class="flow-desc"><code>instance.members</code> 中 <code>axes.bind == true</code> 的条目即本轮参与成员。没有额外白名单、可见性开关或 managed/legacy 二次筛选。页面显示的已绑定成员与本轮可参与成员来自同一份数据。</p>
+            </div>
+          </div>
+          <div class="flow-step" data-accent="entity">
+            <div class="flow-num">02</div>
+            <div class="flow-body">
+              <div class="flow-title">按 package + version + member 精确解析</div>
+              <p class="flow-desc">Skill 取技能正文；conversation 开启文本回复；Operation 取能力定义、输入输出模式与执行目标。若精确版本或必要实现不存在，抛 <code>BOUND_MEMBER_MISSING</code>，让问题在模型调用前可见，而不是少注入一个工具继续运行。</p>
+            </div>
+          </div>
+          <div class="flow-step" data-accent="service">
+            <div class="flow-num">03</div>
+            <div class="flow-body">
+              <div class="flow-title">模式 A：直接声明（默认）</div>
+              <p class="flow-desc">每个已绑定的 Operation 直接生成模型工具定义，工具名取成员别名（显式 <code>axes.tools</code> 或确定性派生），参数模式来自能力定义。模型看到的就是本轮可调用的完整工具集合；调用时按同一映射回到对应能力，无需再查白名单。</p>
+            </div>
+          </div>
+          <div class="flow-step" data-accent="route">
+            <div class="flow-num">04</div>
+            <div class="flow-body">
+              <div class="flow-title">模式 B：按需发现（显式开启时）</div>
+              <p class="flow-desc">上下文只声明少量发现 / 执行入口（例如 <code>search_tools</code>、<code>describe_tool</code>、<code>execute_tool</code>）。Service 在装配本轮时<strong>冻结可转调目标集合</strong>：只有本轮 bind 的 Operation 才在允许范围内；<code>execute_tool</code> 只接受冻结集合内的工具名，不能再泛化到任意外部能力。</p>
+            </div>
+          </div>
+          <div class="flow-step" data-accent="toml">
+            <div class="flow-num">05</div>
+            <div class="flow-body">
+              <div class="flow-title">系统入口由能力自身声明，不是 Core 硬编码版本白名单</div>
+              <p class="flow-desc">发现入口、脚本执行、绑定管理等作为 Core 能力目录中的明确能力，由能力定义声明其类别；不再用一组精确到补丁版本的 <code>SYSTEM_ENTRIES</code> 充当全局模型准入名单。保留名称 / 不可被泛化转调这类约束放在能力定义与执行范围里。</p>
+            </div>
+          </div>
+          <div class="flow-step" data-accent="service">
+            <div class="flow-num">06</div>
+            <div class="flow-body">
+              <div class="flow-title">执行与审计由执行层负责</div>
+              <p class="flow-desc">managed / legacy、审批、账本与 effect 都属于调用执行时如何记账与控制；它们不再决定某个绑定工具能否被模型看到。装配层只产出一个结果：本轮可声明的工具清单与可执行的目标映射，其余交给执行层。</p>
+            </div>
+          </div>
+        </div>
+        <div class="flow-result"><span>⇢</span><div><b>验收口径：</b>对任意 <code>instance.members</code>，凡 <code>bind=true</code> 且解析成功的成员，必须要么进入技能 / 对话上下文，要么以直接工具或冻结的按需执行目标参与本轮；不可能出现「页面显示已绑定、却既不在上下文也没有明确错误」的静默丢弃。</div></div>
+      </div>
+
+      <h3>把流程映射到代码目录 <span class="h3-note">where each hop lives</span></h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th style="width:170px;">流程中的一跳</th><th style="width:190px;">代码位置</th><th>允许依赖 / 禁止出现</th></tr></thead>
+          <tbody>
+            <tr><td>HTTP route → action</td><td><code>ghrah-observer-backend</code> 的 HTTP 适配 + TOML <code>[observer.web.routes]</code></td><td>允许 HTTP、认证、JSON；进入 Core 前完成归一化。Core 内不 import HTTP 框架。</td></tr>
+            <tr><td>Kernel open / invoke → action</td><td><code>ghrah/bootstrap/provider_host.py</code> + 现有 Kernel Provider SDK</td><td>允许 ProviderContext、handle、Kernel Caller；在边界转为 CallContext。</td></tr>
+            <tr><td>action → facade</td><td><code>ghrah/routing/</code></td><td>只依赖 Action、DTO、门面；不认识 SQLite、httpx、Kernel 对象。</td></tr>
+            <tr><td>装配成员 → 模型工具</td><td>project_runtime 的服务层（Turn / 工具装配）；实例与能力目录经端口读取</td><td>Service 只产出中立工具定义与执行映射；模型 SDK 编码留给 adapters/model。</td></tr>
+            <tr><td>业务规则 / 事务</td><td><code>ghrah/service/&lt;domain&gt;/</code></td><td>依赖 entity 与端口协议；禁止 import routing、bootstrap、Kernel、HTTP。</td></tr>
+            <tr><td>SQLite / 文件 / 远端能力</td><td><code>ghrah/adapters/</code>（或现有 <code>agents/storage</code> 等持久化模块的适配层）</td><td>实现 Service 定义的端口；不承载业务分支。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ================= 09 HOWTO ================= -->
+    <section class="sec" id="howto">
+      <div class="sec-head">
+        <span class="sec-no">09</span>
+        <div>
+          <h2>开发指南：从零新增一个接口，照着这六步做</h2>
+          <p class="sec-lead">下面的示例新增一个控制面动作 <code>agent_ability_revoke_member</code>（示意）：从一个 Agent 的实例成员池里撤销一个绑定。请跟着关注<strong>每一步改了哪个文件、为什么放在这一层、跨边界的是什么对象</strong>，而不是只抄代码。</p>
+        </div>
+      </div>
+
+      <div class="callout blue">
+        <span class="callout-icon">▶</span>
+        <div class="callout-body">
+          <b>开始之前：三句前提</b>
+          <p>① 先确定这是<strong>一个明确的用例</strong>，再起 action 名；不要用「更新数据」这种模糊动作。② 接口参数先写成 DTO，不要用散装参数；字段变化属于契约变化。③ 如果这件事只是内部实现细节、没有外部调用者，不要新增 action——直接写 Service 内部方法。</p>
+        </div>
+      </div>
+
+      <div class="recipe">
+        <div class="recipe-step">
+          <div class="recipe-content">
+            <h3>定义用例与契约：先起名，再写 TOML</h3>
+            <p>动作名用 <code>snake_case</code> 的动词短语，表达完整意图（<code>agent_ability_revoke_member</code> 而不是 <code>revoke</code>）。先写 TOML，让接口在配置里出现；实现紧接着补齐，启动校验会保证双方不脱节。</p>
+            <div class="encode-pair">
+              <div class="codeblock">
+                <div class="code-head" style="margin-top:0;"><span>ghrah-core.toml · 声明</span><span class="lang">toml</span></div>
+                <pre><code>[providers.core-abilities.schemes.ability]
+actions = [
+  "agent_ability_revoke_member",
+]
+
+[observer.web.routes.agent-ability-revoke-member]
+method = "POST"
+path = "/api/core/ability/agent-ability-revoke-member"
+action = "agent_ability_revoke_member"</code></pre>
+              </div>
+              <div class="codeblock">
+                <div class="code-head" style="margin-top:0;"><span>routing/actions.py · 身份</span><span class="lang">python</span></div>
+                <pre><code>class Action(StrEnum):
+    # ...
+    AGENT_ABILITY_REVOKE_MEMBER = "agent_ability_revoke_member"</code></pre>
+              </div>
+            </div>
+            <div class="recipe-files"><span class="tag">TOML schemes</span><span class="tag">TOML observer.web.routes</span><span class="tag">routing/actions.py</span></div>
+          </div>
+        </div>
+
+        <div class="recipe-step">
+          <div class="recipe-content">
+            <h3>数据实体：DTO 只描述输入，VO 声明输出，BO 表达业务</h3>
+            <p>在 <code>entity/ability.py</code> 建继承 <code>DTO</code> 的动作输入、继承 <code>VO</code> 的独立输出声明，以及业务命令 / BO；VO 集中在 <code>entity/vos.py</code>（消息类可在 <code>message_vos.py</code>）。DTO 字段是严格入参契约：无默认值即必填，<code>reason: str | None = None</code> 才是可省略的可选项。VO 默认值要安全、可向前兼容；未建模的输出字段由 <code>_extra</code> / <code>_present</code> 保留。BO 可以包含业务需要的更多信息；不要让 Service 接收原始 dict，也不要把 BO 直接返回给 HTTP。</p>
+            <div class="codeblock">
+              <div class="code-head"><span class="dots"><i></i><i></i><i></i></span><span>entity/ability.py · DTO / BO　·　entity/vos.py · VO</span><span class="lang">python</span></div>
+              <pre><code>from dataclasses import dataclass
+
+from ghrah.entity.common import DTO, VO
+
+
+@dataclass(frozen=True, slots=True)
+class AgentAbilityRevokeMemberDTO(DTO):
+    """撤销一个 Agent 上某个已绑定成员。"""
+
+    agent_id: str
+    member: str                      # 必填，例如 ghrah.shell.execute_command
+    reason: str | None = None        # 有默认值，才允许省略；显式 null 合法
+
+
+@dataclass(frozen=True, slots=True)
+class AgentAbilityRevokeMemberVO(VO):
+    """撤销成员后的输出声明；未声明字段由 VO 基类保留。"""
+
+    agent_id: str
+    member: str
+    remaining_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class RevokeMemberCommand:
+    """Service 的业务输入：准备做存在性与状态判断。"""
+
+    agent_id: str
+    member: str
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AgentInstanceBO:
+    """业务对象，按实际需要定义字段；不直接等于数据库行。"""
+
+    agent_id: str
+    members: tuple[InstanceMemberBO, ...]</code></pre>
+            </div>
+            <div class="recipe-files"><span class="tag">entity/ability.py</span><span class="tag">DTO</span><span class="tag">VO</span><span class="tag">BO</span></div>
+          </div>
+        </div>
+
+        <div class="recipe-step">
+          <div class="recipe-content">
+            <h3>端口协议：Service 只声明它需要外部做什么</h3>
+            <p>Service 不应直接知道 SQLite 或 Kernel。在功能域（或 <code>ports.py</code>）里声明最小端口：读实例、事务保存成员。具体实现（SQLite Adapter、内存 Fake）在装配时注入。端口参数和返回值只用 BO / PO 等实体及标准类型。</p>
+            <div class="codeblock">
+              <div class="code-head"><span class="dots"><i></i><i></i><i></i></span><span>ghrah-core/src/ghrah/service/ability_management/ports.py</span><span class="lang">python</span></div>
+              <pre><code>from typing import Protocol
+
+from ghrah.entity.ability import AgentInstanceBO
+
+
+class AgentInstanceRepository(Protocol):
+    async def get(self, agent_id: str) -> AgentInstanceBO | None:
+        """按 Agent ID 读取实例成员池；不存在返回 None。"""
+        ...
+
+    async def save(self, instance: AgentInstanceBO) -> None:
+        """在同一事务边界内保存实例成员池。"""
+        ...
+
+
+class UnitOfWork(Protocol):
+    async def commit(self) -> None: ...
+    async def rollback(self) -> None: ...</code></pre>
+            </div>
+            <p>如果实现需要「读取 → 修改 → 事务提交」，可让 Repository 暴露事务上下文，或把整个用例封装在端口实现之外由 Service 编排 UoW。<strong>不要</strong>把 <code>sqlite3.Connection</code> 传给 Service。</p>
+            <div class="recipe-files"><span class="tag">service/…/ports.py</span><span class="tag">Protocol</span><span class="tag">不 import SQLite / Kernel</span></div>
+          </div>
+        </div>
+
+        <div class="recipe-step">
+          <div class="recipe-content">
+            <h3>Service：把业务规则写完整，且只写在这里</h3>
+            <p>Service 做存在性校验、状态判断、权限检查、构造新的业务对象、编排事务与端口调用。它抛类型化领域错误（例如 <code>NotFoundError</code> / <code>ConflictError</code>），由路由或宿主统一翻译；它不返回 HTTP 状态码，也返回业务结果 / BO，由门面投影成边界 VO 并用 <code>vo_outcome</code> 包成 <code>ActionOutcome</code>。</p>
+            <div class="codeblock">
+              <div class="code-head"><span class="dots"><i></i><i></i><i></i></span><span>ghrah-core/src/ghrah/service/ability_management/revoke_member.py</span><span class="lang">python</span></div>
+              <pre><code>class AgentAbilityRevokeMemberService:
+    """撤销成员：存在性、状态与持久化都在 Service 内闭环。"""
+
+    def __init__(self, instances: AgentInstanceRepository) -> None:
+        self._instances = instances
+
+    async def execute(
+        self, ctx: CallContext, command: RevokeMemberCommand
+    ) -> AgentInstanceBO:
+        instance = await self._instances.get(command.agent_id)
+        if instance is None:
+            raise NotFoundError("agent_instance_not_found", agent_id=command.agent_id)
+
+        bound = [m for m in instance.members if m.bind]
+        target = next((m for m in bound if m.ref == command.member), None)
+        if target is None:
+            raise ConflictError("member_not_bound", member=command.member)
+
+        remaining = tuple(m for m in instance.members if m.ref != command.member)
+        updated = replace(instance, members=remaining)
+        await self._instances.save(updated)
+        return updated</code></pre>
+            </div>
+            <p>注意：这里直接把 <code>bind</code> 撤销后的成员集合写回实例成员池，不再另写一份「期望配置」供运行时猜测；下一轮装配读取同一份权威表。<code>save</code> 内部负责事务与持久化细节；若还有其他副本需要同步，经显式端口在该用例中完成。</p>
+            <div class="recipe-files"><span class="tag">service/…/revoke_member.py</span><span class="tag">业务规则</span><span class="tag">类型化领域错误</span></div>
+          </div>
+        </div>
+
+        <div class="recipe-step">
+          <div class="recipe-content">
+            <h3>Adapter：把端口翻译成具体技术</h3>
+            <p>Adapter 实现端口协议：SQL、行映射、事务、远端错误翻译。它不决定「能不能撤销」，只负责把 <code>save(instance)</code> 忠实执行。测试中可用内存 Fake 替代，Service 的单测无需数据库。</p>
+            <div class="codeblock">
+              <div class="code-head"><span class="dots"><i></i><i></i><i></i></span><span>ghrah-core/src/ghrah/adapters/persistence/sqlite_agent_instances.py</span><span class="lang">python</span></div>
+              <pre><code>class SqliteAgentInstanceRepository:
+    """把 AgentInstanceBO 持久化到 agent_instances.members 权威表。"""
+
+    def __init__(self, database: Database) -> None:
+        self._database = database
+
+    async def get(self, agent_id: str) -> AgentInstanceBO | None:
+        row = await self._database.fetch_one(
+            "SELECT agent_id, members FROM agent_instances WHERE agent_id = ?",
+            (agent_id,),
+        )
+        return None if row is None else instance_from_row(row)
+
+    async def save(self, instance: AgentInstanceBO) -> None:
+        async with self._database.transaction():
+            await self._database.execute(
+                "UPDATE agent_instances SET members = ?, updated_at = ? WHERE agent_id = ?",
+                (encode_members(instance.members), utc_now(), instance.agent_id),
+            )</code></pre>
+            </div>
+            <p>如果读取路径变了（例如从 JSON 列迁移到规范化表），只改 Adapter 与 PO 映射，Service 与门面不动。若 Adapter 遇到数据库锁、约束冲突等基础设施错误，先翻译成端口级错误，再由 Service 决定是否转成业务错误。</p>
+            <div class="recipe-files"><span class="tag">adapters/persistence/…</span><span class="tag">实现端口</span><span class="tag">无业务分支</span></div>
+          </div>
+        </div>
+
+        <div class="recipe-step">
+          <div class="recipe-content">
+            <h3>Facade + 路由表 + 装配：把这条用例接到主干</h3>
+            <p>写一个只做映射的门面方法，在 <code>ROUTES</code> 增加一行显式 <code>RouteSpec</code>，然后在 <code>composition.py</code> 里把 Adapter、Service、Facade 接起来。不要在这一步按 scheme 分支，也不要写额外注册装饰器或动态扫描。</p>
+            <div class="codeblock">
+              <div class="code-head"><span class="dots"><i></i><i></i><i></i></span><span>ghrah-core/src/ghrah/routing/facades/ability.py · 增加门面方法</span><span class="lang">python</span></div>
+              <pre><code>class AbilityFacade:
+    async def agent_ability_revoke_member(
+        self, ctx: CallContext, dto: AgentAbilityRevokeMemberDTO
+    ) -> ActionOutcome:
+        command = RevokeMemberCommand(
+            agent_id=dto.agent_id,
+            member=dto.member,
+            reason=dto.reason,
+        )
+        result = await self._revoke_member.execute(ctx, command)
+        remaining = sum(1 for m in result.members if m.bind)
+        return vo_outcome(
+            AgentAbilityRevokeMemberVO(
+                agent_id=result.agent_id,
+                member=dto.member,
+                remaining_count=remaining,
+            )
+        )  # 若业务结果另有 effect，作为 vo_outcome 的第二参数随信封返回，不放进 VO</code></pre>
+            </div>
+            <div class="encode-pair">
+              <div class="codeblock">
+                <div class="code-head" style="margin-top:0;"><span>routing/routes.py · 注册行</span><span class="lang">python</span></div>
+                <pre><code>RouteSpec(
+    action=Action.AGENT_ABILITY_REVOKE_MEMBER,
+    input_type=AgentAbilityRevokeMemberDTO,
+    handler=facade.agent_ability_revoke_member,
+),</code></pre>
+              </div>
+              <div class="codeblock">
+                <div class="code-head" style="margin-top:0;"><span>bootstrap/composition.py · 装配</span><span class="lang">python</span></div>
+                <pre><code>instances = SqliteAgentInstanceRepository(database)
+service = AgentAbilityRevokeMemberService(instances)
+facade = AbilityFacade(service=service)
+routes = build_routes(build_ability_routes(facade))</code></pre>
+              </div>
+            </div>
+            <div class="codeblock">
+              <div class="code-head"><span class="dots"><i></i><i></i><i></i></span><span>routing/vo_contract.py · 输出声明（一一对应）</span><span class="lang">python</span></div>
+              <pre><code>VO_TYPES: Mapping[Action, type[VO] | type[MappingWindow]] = {
+    # ...
+    Action.AGENT_ABILITY_REVOKE_MEMBER: AgentAbilityRevokeMemberVO,
+    # 契约测试：set(VO_TYPES) == set(Action)
+}</code></pre>
+            </div>
+            <p>装配根是唯一知道三者的地方。门面构造函数需要多个 Service 时显式列出依赖，不用服务定位器或全局单例。输出由 <code>decode_vo</code> 按 <code>VO_TYPES</code> 还原成 VO，再由 <code>encode_vo</code> 门禁检查 <code>ActionOutcome</code>；若返回裸 <code>dict</code> 或类型不符，会以 <code>INTERNAL_ERROR</code> 拒绝，而不是把它当调用方输入错误。</p>
+            <div class="recipe-files"><span class="tag">routing/facades/ability.py</span><span class="tag">routing/routes.py</span><span class="tag">routing/vo_contract.py</span><span class="tag">bootstrap/composition.py</span></div>
+          </div>
+        </div>
+
+        <div class="recipe-step">
+          <div class="recipe-content">
+            <h3>测试：每层只测自己的职责</h3>
+            <p>不需要为一条链路写一个全栈黑盒测试才叫覆盖。按层给最小但有效的证据：<strong>Service 单测</strong>覆盖规则与错误分支，用内存 Fake Repository；<strong>路由/门面测试</strong>验证解码、映射与错误翻译；<strong>Adapter 集成测试</strong>验证 SQL / 事务；<strong>契约测试</strong>验证 TOML ↔ Action ↔ ROUTES 对齐；<strong>入口映射测试</strong>验证 HTTP path 或 Kernel action 确实到达预期 action。</p>
+            <div class="codeblock">
+              <div class="code-head"><span class="dots"><i></i><i></i><i></i></span><span>tests/service/test_revoke_member.py · 规则优先，用 Fake 替身</span><span class="lang">python</span></div>
+              <pre><code>async def test_revoke_bound_member_removes_it_from_pool() -> None:
+    fake = InMemoryAgentInstances(seed=instance_with("ghrah.shell.execute_command"))
+    service = AgentAbilityRevokeMemberService(fake)
+    result = await service.execute(
+        ctx=CallContext.for_test(),
+        command=RevokeMemberCommand(
+            agent_id="agent-1",
+            member="ghrah.shell.execute_command",
+        ),
+    )
+    assert result.members == ()
+    assert fake.saved_members() == ()
+
+
+async def test_revoke_unbound_member_is_conflict() -> None:
+    service = AgentAbilityRevokeMemberService(InMemoryAgentInstances(seed=instance_with()))
+    with pytest.raises(ConflictError) as error:
+        await service.execute(
+            CallContext.for_test(),
+            RevokeMemberCommand(agent_id="agent-1", member="ghrah.shell.execute_command"),
+        )
+    assert error.value.code == "member_not_bound"</code></pre>
+            </div>
+            <div class="recipe-files"><span class="tag">tests/service/…</span><span class="tag">Fake Repository</span><span class="tag">契约测试</span><span class="tag">入口映射测试</span></div>
+          </div>
+        </div>
+      </div>
+
+      <h3>常见踩坑：从代码评审里最容易抓到的十件事</h3>
+      <div class="pitfall-list">
+        <div class="pitfall"><span class="x">✕</span><div><b>门面里写「如果是 agent 来源就……」</b><br>协议差异应在入口适配 / 权限声明解决；门面与 Service 对入口无感。</div></div>
+        <div class="pitfall"><span class="x">✕</span><div><b>Service 直接收 <code>ProviderContext</code> 或 <code>sqlite3.Connection</code></b><br>业务层被基础设施绑死，无法脱离环境测试。改为 <code>CallContext</code> + 端口协议。</div></div>
+        <div class="pitfall"><span class="x">✕</span><div><b>把 ORM Row / PO 直接塞进 VO</b><br>接口契约随数据库列变化；在门面之前完成 PO → BO → VO 转换。</div></div>
+        <div class="pitfall"><span class="x">✕</span><div><b>DTO 用 <code>dict[str, Any]</code> 兜底</b><br>等于没有契约；字段拼错只能运行期发现。定义具体 DTO / 枚举 / 值对象。</div></div>
+        <div class="pitfall"><span class="x">✕</span><div><b>Service 里 import routing / bootstrap</b><br>反向依赖会形成环，也让业务无法独立复用；依赖只能向内。</div></div>
+        <div class="pitfall"><span class="x">✕</span><div><b>每个 Service 自带一套 <code>models.py</code></b><br>同一概念多份实体；统一放 <code>entity/</code>，Service 只 import。</div></div>
+        <div class="pitfall"><span class="x">✕</span><div><b>用字符串拼 action 名或动态扫描装饰器</b><br>路由不可静态追踪；Action 枚举 + 显式 RouteSpec 行 + 启动校验才是单一事实。</div></div>
+        <div class="pitfall"><span class="x">✕</span><div><b>在路由层做存在性、权限或状态判断</b><br>路由层只校验形状；权限与业务状态属于 Service，入口权限属于 TOML / 适配层。</div></div>
+        <div class="pitfall"><span class="x">✕</span><div><b>事务一半在 Adapter，一半在门面</b><br>事务边界归 Service；Adapter 只执行事务性操作或提供显式 UoW。</div></div>
+        <div class="pitfall"><span class="x">✕</span><div><b>为省事把异常对象 / 堆栈直接返回前端</b><br>领域错误映射为稳定错误码与安全消息，详细堆栈只进日志。</div></div>
+      </div>
+    </section>
+
+    <!-- ================= 10 QUALITY ================= -->
+    <section class="sec" id="quality">
+      <div class="sec-head">
+        <span class="sec-no">10</span>
+        <div>
+          <h2>测试与评审：让分层成为可执行的约束</h2>
+          <p class="sec-lead">好架构不能只靠自觉。用<strong>启动契约校验</strong>守住声明与实现一致，用<strong>分层单测</strong>把规则从基础设施里隔离出来，用<strong>边界守卫测试</strong>防止依赖反向，再用<strong>提交前清单</strong>兜住自动化抓不到的设计味道。</p>
+        </div>
+      </div>
+
+      <h3>每层测什么、怎么测 <span class="h3-note">test pyramid by layer</span></h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th style="width:150px;">层</th><th style="width:28%;">必须证明的事</th><th style="width:25%;">测试替身 / 工具</th><th>不该在这里测什么</th></tr></thead>
+          <tbody>
+            <tr><td><strong>entity</strong></td><td>字段级校验、序列化 / 反序列化形状稳定；枚举与值对象自洽。</td><td>纯函数测试；不需要任何 Fake。</td><td>业务规则、数据库存在性。</td></tr>
+            <tr><td><strong>routing</strong></td><td>每个 Action 有且只有一条路由；解码拒绝未知字段 / 缺字段 / 类型错误；门面正确转调 Service 并映射错误。</td><td>Fake Service 或桩；<code>pytest.raises</code> 检查错误码。</td><td>真实业务分支、真实 SQL、HTTP 框架细节。</td></tr>
+            <tr><td><strong>service</strong></td><td>核心业务规则、状态流转、权限判断、事务边界、幂等与冲突。这是测试投入最多的一层。</td><td>内存 Fake Repository / Fake Gateway；不启动数据库、不启动 Kernel。</td><td>HTTP 状态码、JSON 字段大小写、Kernel handle。</td></tr>
+            <tr><td><strong>adapters</strong></td><td>SQL 映射、事务提交/回滚、外部协议编解码、远端错误翻译。</td><td>临时 SQLite / 测试容器 / 本地 stub server。</td><td>重复测试 Service 的业务分支。</td></tr>
+            <tr><td><strong>bootstrap</strong></td><td>启动装配正确；TOML 与 Action / ROUTES 对齐；HTTP path 与 Kernel action 的入口映射到达预期 action。</td><td>临时配置 + 真实 composition；契约测试 / 路由表快照。</td><td>重复单元测试每个业务细节。</td></tr>
+            <tr><td><strong>E2E</strong></td><td>少量主路径贯通：用户消息 → 模型请求 → 工具执行 → 回复落库；关键控制面操作后，下一轮装配读到最新权威状态。</td><td>真实实例或受控测试环境；固定模型 / 工具桩。</td><td>用 E2E 代替所有分支覆盖——慢且难定位。</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>三层自动化护栏 <span class="h3-note">contract · boundary · behavior</span></h3>
+      <div class="recipe">
+        <div class="recipe-step">
+          <div class="recipe-content">
+            <h3>护栏一：启动时契约校验 <span class="tag blue">零运行期成本</span></h3>
+            <p><code>bootstrap/validation.py</code> 在服务就绪前比对三份集合：TOML 中所有 scheme 与 HTTP route 声明的 action、<code>Action</code> 枚举、<code>build_routes()</code> 的键。差异必须让启动失败并打印完整清单。重复的 <code>RouteSpec</code> 在 <code>build_routes</code> 中直接拒绝。这样「TOML 写了但没实现」「实现了但没声明」「同一个 action 注册两次」在发布前必然暴露。</p>
+            <div class="recipe-files"><span class="tag">bootstrap/validation.py</span><span class="tag">startup test</span><span class="tag">fail fast</span></div>
+          </div>
+        </div>
+        <div class="recipe-step">
+          <div class="recipe-content">
+            <h3>护栏二：依赖方向守卫 <span class="tag mint">architecture test</span></h3>
+            <p>用 AST 扫描或 import-linter 守住「只能向内」：<code>entity</code> 不 import 任何本项目 runtime 模块；<code>service</code> 不 import <code>routing</code> / <code>bootstrap</code> / <code>sqlite3</code> / <code>httpx</code> / Kernel SDK；<code>routing</code> 不 import <code>bootstrap</code> / 数据库 / 网络客户端；<code>adapters</code> 不 import <code>routing</code> / <code>bootstrap</code>。这些测试跑得很快，却能在重构中第一时间抓住反向依赖。</p>
+            <div class="codeblock">
+              <div class="code-head"><span class="dots"><i></i><i></i><i></i></span><span>tests/architecture/test_import_boundaries.py · 思路示意</span><span class="lang">python</span></div>
+              <pre><code>import ast
+from pathlib import Path
+
+BOUNDARIES = {
+    "entity": {"ghrah.service", "ghrah.routing", "ghrah.adapters", "ghrah.bootstrap"},
+    "service": {"ghrah.routing", "ghrah.adapters", "ghrah.bootstrap", "sqlite3", "httpx"},
+    "routing": {"ghrah.bootstrap", "sqlite3", "httpx"},
+    "adapters": {"ghrah.routing", "ghrah.bootstrap"},
+}
+
+
+def test_layers_do_not_import_outward() -> None:
+    for layer, forbidden in BOUNDARIES.items():
+        for path in Path("src/ghrah", layer).rglob("*.py"):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            imported = imported_modules(tree)
+            violations = imported & forbidden
+            assert not violations, f"{path} 反向依赖: {sorted(violations)}"</code></pre>
+            </div>
+            <p>实现时可把领域包（如 <code>service/ability_management</code>）映射成顶层判断，排除同域内的端口协议自身；关键不是照抄规则，而是让规则在 CI 中可执行，评审时不再靠记忆。</p>
+            <div class="recipe-files"><span class="tag">tests/architecture/…</span><span class="tag">AST / import-linter</span><span class="tag">CI</span></div>
+          </div>
+        </div>
+        <div class="recipe-step">
+          <div class="recipe-content">
+            <h3>护栏三：行为回归与关键场景 <span class="tag amber">behavior baseline</span></h3>
+            <p>重构前先把现有关键行为钉住：HTTP 状态与输出形状、Kernel Provider 的 result / fault 契约、工具声明与执行映射、实例成员更新后下一轮装配结果。迁移期间不改变外部行为；新的目标行为（例如绑定成员必须注入）单独加验收测试，不以「顺手修」混进机械迁移提交。</p>
+            <div class="recipe-files"><span class="tag">golden traces</span><span class="tag">contract snapshots</span><span class="tag">E2E smoke</span></div>
+          </div>
+        </div>
+      </div>
+
+      <h3>提交前评审清单 <span class="h3-note">definition of done</span></h3>
+      <div class="check-panel" id="reviewChecklist">
+        <div class="check-top">
+          <h3>每个涉及架构的改动，合并前逐项确认</h3>
+          <div class="check-progress-wrap">
+            <div class="check-progress"><i id="checkBar"></i></div>
+            <span class="check-count" id="checkCount">0 / 14</span>
+            <button class="check-reset" id="checkReset" type="button">重置</button>
+          </div>
+        </div>
+        <div class="checklist">
+          <label class="check-item"><input type="checkbox" data-check="c1"><span class="check-box"></span><span class="check-text"><strong>契约先行：</strong>新增 / 修改的 action 已在 TOML 声明，HTTP 暴露与否明确；没有未声明的隐式接口。</span></label>
+          <label class="check-item"><input type="checkbox" data-check="c2"><span class="check-box"></span><span class="check-text"><strong>唯一身份：</strong>一个 action 只有一个 Action 枚举成员、一条 RouteSpec、一个门面方法、一份 Service 实现。</span></label>
+          <label class="check-item"><input type="checkbox" data-check="c3"><span class="check-box"></span><span class="check-text"><strong>多入口不分叉：</strong>多个 scheme 复用动作时，门面与 Service 内没有按来源 / scheme 的 if 分支。</span></label>
+          <label class="check-item"><input type="checkbox" data-check="c4"><span class="check-box"></span><span class="check-text"><strong>完整 DTO：</strong>输入输出均为具名 DTO；没有 <code>**kwargs</code>、散装参数或原始 dict 作为接口边界。</span></label>
+          <label class="check-item"><input type="checkbox" data-check="c5"><span class="check-box"></span><span class="check-text"><strong>实体归位：</strong>新建的数据类都在 <code>entity/</code>，没有在 Service 私建平行 <code>models.py</code> 或接口专用 dict。</span></label>
+          <label class="check-item"><input type="checkbox" data-check="c6"><span class="check-box"></span><span class="check-text"><strong>门面无业务：</strong>只做输入 DTO → BO / Command、业务结果 → VO 的边界转换，并用 <code>vo_outcome</code> / <code>as_outcome</code> 归一到 <code>ActionOutcome</code>；没有业务判断、SQL、事务或外部调用。</span></label>
+          <label class="check-item"><input type="checkbox" data-check="c7"><span class="check-box"></span><span class="check-text"><strong>Service 无协议：</strong>Service 参数与返回值是实体 / 端口类型；不出现 ProviderContext、httpx、sqlite Row、Kernel handle。</span></label>
+          <label class="check-item"><input type="checkbox" data-check="c8"><span class="check-box"></span><span class="check-text"><strong>端口与适配：</strong>外部依赖经端口注入；Adapter 不写业务分支，事务边界由 Service 明确拥有。</span></label>
+          <label class="check-item"><input type="checkbox" data-check="c9"><span class="check-box"></span><span class="check-text"><strong>错误分层：</strong>结构错误 → INVALID_ARGUMENT；业务错误 → 类型化领域错误；基础设施错误在 Adapter 翻译，不把异常对象裸抛给前端。</span></label>
+          <label class="check-item"><input type="checkbox" data-check="c10"><span class="check-box"></span><span class="check-text"><strong>无第二真相：</strong>成员授权 / 能力配置只读写权威 <code>instance.members</code>，不新增白名单、可见性第二开关或运行期特判绕过。</span></label>
+          <label class="check-item"><input type="checkbox" data-check="c11"><span class="check-box"></span><span class="check-text"><strong>契约校验：</strong>启动 / 单测已证明 TOML、Action 枚举、ROUTES 三者完全一致；新增或删除 action 没有漏改。</span></label>
+          <label class="check-item"><input type="checkbox" data-check="c12"><span class="check-box"></span><span class="check-text"><strong>分层守卫：</strong>新增模块没有反向 import；架构边界测试通过；没有为图省事 import 外层模块。</span></label>
+          <label class="check-item"><input type="checkbox" data-check="c13"><span class="check-box"></span><span class="check-text"><strong>测试匹配职责：</strong>Service 规则用 Fake 覆盖；Adapter 有真实集成测试；入口映射与关键异常路径有测试；E2E 只覆盖主路径。</span></label>
+          <label class="check-item"><input type="checkbox" data-check="c14"><span class="check-box"></span><span class="check-text"><strong>重构不改行为：</strong>纯结构迁移没有混入业务语义修改；行为变更单独提交、单独验收，并有旧→新兼容 / 回滚说明。</span></label>
+        </div>
+      </div>
+
+      <div class="callout warm">
+        <span class="callout-icon">✓</span>
+        <div class="callout-body">
+          <b>评审时最有用的一个提问</b>
+          <p>「如果明天换掉 SQLite、换掉 HTTP 框架，或者把 Kernel 换成另一个 RPC，哪些文件必须改？」如果答案波及 Service 或门面，说明边界没守住；如果只改 Adapter 与 bootstrap 装配，说明分层是真实有效的。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 11 MIGRATION ================= -->
+    <section class="sec" id="migration">
+      <div class="sec-head">
+        <span class="sec-no">11</span>
+        <div>
+          <h2>迁移路线：不推倒重来，一域一域把路修直</h2>
+          <p class="sec-lead">现有 <code>ghrah-core</code> 已经有大量可用功能和协议边界，不能为了目录好看让业务停摆。采用<strong>绞杀者式增量迁移</strong>：先让主干（Action 路由 + 统一入口）跑通，再把数据和规则逐步收进对应层；机械搬家与语义修正分成不同提交，每一步都可运行、可回滚。</p>
+        </div>
+      </div>
+
+      <div class="callout danger">
+        <span class="callout-icon">!</span>
+        <div class="callout-body">
+          <b>不要做的三件事</b>
+          <p>① 不要一次性关停旧入口、边改代码边改业务规则；② 不要为每个旧模块包一层同名「Service」却仍把业务放在 Provider / HTTP 回调里；③ 不要在迁移期间再造第二份权威数据（「临时快照」「兼容表」）来让两边都跑，除非明确有截止时间与单一写者——否则调试时最先骗你的就是它。</p>
+        </div>
+      </div>
+
+      <h3>七个阶段：每步都有可验收的出口 <span class="h3-note">incremental path</span></h3>
+      <div class="timeline">
+        <div class="phase">
+          <div class="phase-rail"><div class="phase-badge">P0</div></div>
+          <div class="phase-body">
+            <h4>冻结基线：先把现有行为钉住</h4>
+            <p>为关键 HTTP 端点、Kernel action 的结果 / 错误形状、成员绑定后的模型工具集合、工具执行路径建立契约测试或 golden traces。记录当前调用链与已知差异（例如历史版本工具的兼容行为）作为迁移对照，而不是凭印象改。确定本期只做结构迁移还是也包含语义修正，并拆开验收。</p>
+            <div class="phase-meta"><span class="tag">golden traces</span><span class="tag">HTTP / Kernel 契约快照</span><span class="tag">工具注入基线</span><span class="tag">出口：现有测试全绿且基线可重复</span></div>
+          </div>
+        </div>
+        <div class="phase">
+          <div class="phase-rail"><div class="phase-badge">P1</div></div>
+          <div class="phase-body">
+            <h4>路由主干：Action + ROUTES + Dispatcher 先成立</h4>
+            <p>建立 <code>routing/</code>：定义 <code>Action</code> 枚举、<code>RouteSpec</code>、只读 <code>ROUTES</code> 与 <code>Dispatcher</code>。一次性把现有 HTTP 动作与 Provider 动作登记进表，但业务实现暂时委托给现有函数（Adapter / Facade 薄转发），保持外部行为不变。HTTP 适配与 Kernel 宿主改为统一进入 Dispatcher；<code>bootstrap/validation.py</code> 接入启动校验。</p>
+            <div class="phase-meta"><span class="tag mint">收益最大的一步</span><span class="tag">routing/*</span><span class="tag">bootstrap/provider_host.py</span><span class="tag">出口：所有 action 一表可查，旧入口同一路径返回一致</span></div>
+          </div>
+        </div>
+        <div class="phase">
+          <div class="phase-rail"><div class="phase-badge">P2</div></div>
+          <div class="phase-body">
+            <h4>数据实体收敛：DTO / VO / BO / PO 归位</h4>
+            <p>按功能域把现有 <code>models.py</code> / <code>types.py</code> / 内联 TypedDict / dataclass 归并到 <code>entity/</code>，用 DTO 输入、VO 输出、BO 业务、PO 持久化分清角色。为每个 action 建立独立输入 DTO 与输出 VO，登记 <code>VO_TYPES</code>，让 Dispatcher 的 <code>decode_input</code> / <code>encode_vo</code> 成为唯一契约入口与出口。DTO / VO 不放在 service、facade 或 legacy；暂不改变数据库 schema 与业务语义。</p>
+            <div class="phase-meta"><span class="tag">entity/*.py</span><span class="tag">DTO · VO · BO · PO</span><span class="tag">decode_input + VO_TYPES + encode_vo</span><span class="tag">出口：输入严格、输出声明且兼容未知字段</span></div>
+          </div>
+        </div>
+        <div class="phase">
+          <div class="phase-rail"><div class="phase-badge">P3</div></div>
+          <div class="phase-body">
+            <h4>Service 抽离：业务规则离开 Provider / 路由回调</h4>
+            <p>每次选一个功能域，把散在 Provider 宿主、HTTP 回调、helpers 里的业务判断、状态流转与事务移到 <code>service/&lt;domain&gt;/</code>。为持久化与外部调用定义窄端口，把具体 SQLite / Kernel Caller / httpx 调用移到 <code>adapters/</code>。Facade 变薄。保持外部接口与行为不变，每一步都由现有测试与新增 Service 单测保护。</p>
+            <div class="phase-meta"><span class="tag">service/*</span><span class="tag">adapters/*</span><span class="tag">Fake 单测</span><span class="tag">出口：一个域的业务规则全部可在无基础设施条件下测试</span></div>
+          </div>
+        </div>
+        <div class="phase">
+          <div class="phase-rail"><div class="phase-badge">P4</div></div>
+          <div class="phase-body">
+            <h4>装配收口：bootstrap 只负责认识所有人</h4>
+            <p>将启动装配、TOML 校验、Provider 宿主、后台任务与停机收尾归到 <code>bootstrap/</code>；把运行期单例、模块级缓存与隐式注册改为 composition 显式构造并注入。Provider 宿主只剩协议转换、权限入口检查、结果 / fault 映射与 effect 记录；不承载业务判断。生命周期动作也纳入显式 Action 路由，不再在业务模块里散落启动特判。</p>
+            <div class="phase-meta"><span class="tag">bootstrap/composition.py</span><span class="tag">bootstrap/lifecycle.py</span><span class="tag">依赖注入</span><span class="tag">出口：宿主变薄；启动契约错误一眼定位</span></div>
+          </div>
+        </div>
+        <div class="phase">
+          <div class="phase-rail"><div class="phase-badge">P5</div></div>
+          <div class="phase-body">
+            <h4>成员装配收直：instance.members 成为模型工具的唯一事实</h4>
+            <p>在 project runtime 的 Turn / 工具装配中只读 <code>instance.members</code> 的 <code>bind=true</code> 条目：Skill → 技能正文，conversation → 文本回复，Operation → 直接工具声明；版本或实现缺失立即 <code>BOUND_MEMBER_MISSING</code>。按需发现改为显式模式并冻结本轮可转调集合；删除 <code>SYSTEM_ENTRIES</code> 版本白名单作为全局注入门、<code>managed/legacy</code> 对模型可见性的耦合，以及任何与成员池并行的「期望配置」第二事实。managed / legacy 仅保留在执行层的记账与审批。</p>
+            <div class="phase-meta"><span class="tag violet">主链路简化</span><span class="tag">Turn / 工具装配</span><span class="tag">移除白名单门槛</span><span class="tag">出口：页面已绑定 = 本轮参与或有明确错误</span></div>
+          </div>
+        </div>
+        <div class="phase">
+          <div class="phase-rail"><div class="phase-badge">P6</div></div>
+          <div class="phase-body">
+            <h4>清理与护栏：删掉临时桥，锁住新边界</h4>
+            <p>确认所有调用方迁完后删除旧路由表、兼容开关、重复注册与一次性转换代码；不要保留「以后可能用」的死分支。把边界测试、契约校验、关键 E2E 纳入必跑 CI；文档同步更新并记录 ADR（为什么是 action 作为唯一键、为什么 scheme 只做分组、为什么产品主链路只认成员池）。此后新增功能直接按目标结构落位，不再走旧桥。</p>
+            <div class="phase-meta"><span class="tag">删除兼容代码</span><span class="tag">architecture tests</span><span class="tag">ADR + 文档</span><span class="tag">出口：无临时桥；新增代码不再产生第二真相</span></div>
+          </div>
+        </div>
+      </div>
+
+      <h3>迁移时的提交与回滚纪律 <span class="h3-note">safe change</span></h3>
+      <div class="grid-2">
+        <div class="card">
+          <h4><span class="tag mint">小步垂直切片</span></h4>
+          <p class="small" style="margin:7px 0 0;">按「一个功能域 / 一个 action 组」端到端迁移：TOML → 路由 → DTO → Service → Adapter → 测试。每个提交可独立部署、独立回滚，避免大分支长期漂移导致合并地狱。</p>
+        </div>
+        <div class="card">
+          <h4><span class="tag amber">兼容留在边界</span></h4>
+          <p class="small" style="margin:7px 0 0;">需要同时支持新旧行为时，把差异放在入口适配器或明确版本策略里，并给兼容分支设退出条件；不要让兼容条件渗透到门面、Service 实体字段或工具装配主干。</p>
+        </div>
+        <div class="card">
+          <h4><span class="tag blue">机械与语义分开</span></h4>
+          <p class="small" style="margin:7px 0 0;">移动文件、改 import、抽 DTO 的提交不要顺带改业务规则；反过来修 bug / 改注入范围的提交也尽量不改目录。评审时两类变更都容易看清楚。</p>
+        </div>
+        <div class="card">
+          <h4><span class="tag violet">有度量地完成</span></h4>
+          <p class="small" style="margin:7px 0 0;">每个阶段定义可观察出口：旧路径调用数归零、重复模型数量下降、Provider 宿主中业务分支归零、目标测试全绿。没有出口指标的「重构完成」只是搬家。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 12 CHEATSHEET ================= -->
+    <section class="sec" id="cheatsheet">
+      <div class="sec-head">
+        <span class="sec-no">12</span>
+        <div>
+          <h2>一页速查：写代码前扫一眼，评审时对一遍</h2>
+          <p class="sec-lead">把前面的规范压缩成可以放在第二块屏幕上的速查表。记住一条主线：<strong>TOML 声明契约 → Action 标识动作 → ROUTES 显式指向门面 → Service 处理业务 → Adapter 接触世界 → entity 承载数据。</strong></p>
+        </div>
+      </div>
+
+      <div class="cheat-grid">
+        <div class="cheat-card">
+          <h3><span class="tag">01</span> 分层速查</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>层</th><th>一句话职责</th><th>可以知道</th></tr></thead>
+              <tbody>
+                <tr><td><code>routing/</code></td><td>action 查表 → decode_input 得 DTO → 调门面 → encode_vo 校验 ActionOutcome(VO, effect)</td><td>Action、DTO、VO、VO_TYPES、门面</td></tr>
+                <tr><td><code>service/</code></td><td>业务规则、编排、事务边界</td><td>entity（BO / 领域模型 / 命令）、端口</td></tr>
+                <tr><td><code>entity/</code></td><td>边界契约 DTO（仅输入）/ VO（仅输出）与 BO / PO 数据类</td><td>只依赖纯类型工具；DTO / VO 不放 service、facade 或 legacy</td></tr>
+                <tr><td><code>adapters/</code></td><td>把端口翻译成 SQLite / Kernel / HTTP</td><td>entity、端口、外部 SDK</td></tr>
+                <tr><td><code>bootstrap/</code></td><td>装配对象图、校验契约、守住进程边界</td><td>所有层 &amp; 外部库</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="cheat-card">
+          <h3><span class="tag violet">02</span> 数据实体后缀速查</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>后缀</th><th>全称</th><th>住在哪 / 用来干嘛</th></tr></thead>
+              <tbody>
+                <tr><td><code>*DTO</code></td><td>Input Data Transfer Object · 仅动作输入</td><td>继承 <code>DTO</code> 的冻结 dataclass；<code>decode_input</code> 产物，一个 action 一套；严格拒绝未知 / 缺失 / 错类型</td></tr>
+                <tr><td><code>*VO</code></td><td>Output View Object · 仅动作输出</td><td>继承 <code>VO</code> 的独立冻结 dataclass；<code>decode_vo</code> 产物，登记在 <code>VO_TYPES</code> 与 Action 一一对应；未知字段进 <code>_extra</code>，出现字段记入 <code>_present</code></td></tr>
+                <tr><td><code>ActionOutcome</code></td><td>统一结果信封</td><td>门面返回 <code>ActionOutcome(value=VO, effect=…)</code>；<code>encode_vo</code> 校验 value 是 VO（或特例 <code>MappingWindow</code>），effect 独立于 VO</td></tr>
+                <tr><td><code>*BO</code></td><td>业务对象 / 领域模型</td><td>Service 内部与端口间使用；可含内部业务字段，不直接返回给接口调用方</td></tr>
+                <tr><td><code>*PO</code></td><td>持久化对象</td><td>Repository / Adapter 与存储行映射；不外泄</td></tr>
+                <tr><td><code>*Command</code></td><td>写操作意图 · 业务输入</td><td>属于业务层，不叫 VO、不承担查询输出；放相应领域实体模块</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="cheat-card">
+          <h3><span class="tag mint">03</span> 这段代码该写在哪？</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>你想做的事</th><th>放置位置</th><th>不要放在</th></tr></thead>
+              <tbody>
+                <tr><td>给动作起名、声明入口</td><td>TOML + <code>Action</code> 枚举</td><td>Service / SQL 注释</td></tr>
+                <tr><td>校验输入字段类型 / 必填 / 拒绝未知字段</td><td><code>decode_input</code>（路由 codec）</td><td>Service 业务校验里、门面自行解析</td></tr>
+                <tr><td>声明动作输出形状 / 保留未知输出字段</td><td><code>VO</code> + <code>VO_TYPES</code> + <code>decode_vo</code> / <code>encode_vo</code></td><td>裸 dict、共享大而全 VO、手写 vars()</td></tr>
+                <tr><td>判断对象是否存在、状态能否操作</td><td>Service</td><td>DTO / VO 的构造器或 getter、门面、Dispatcher</td></tr>
+                <tr><td>拼 SQL、处理事务 / 连接</td><td>Adapter（事务边界由 Service 定）</td><td>Service / 门面</td></tr>
+                <tr><td>调外部 Ability / Kernel</td><td>端口 + Adapter + Kernel Caller</td><td>Service 直接 new Client</td></tr>
+                <tr><td>输入 DTO → BO / Command，业务结果 → VO，归一到 ActionOutcome</td><td>Facade：<code>as_outcome</code>（旧服务纯 JSON 值）/ <code>vo_outcome</code>（已是 VO）</td><td>Service 返回边界 VO、DTO 的 getter 或 ORM Row</td></tr>
+                <tr><td>把 HTTP 错误映射成状态码</td><td>HTTP 适配 / Provider 宿主</td><td>Service 抛 HTTPException</td></tr>
+                <tr><td>决定本轮注入哪些工具</td><td>Turn / 工具装配 Service：只读 <code>instance.members</code></td><td>白名单 / 可见性 / 随机副本</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="cheat-card">
+          <h3><span class="tag amber">04</span> 核心术语表</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>术语</th><th>含义</th></tr></thead>
+              <tbody>
+                <tr><td><code>Action</code></td><td>全局唯一动作名；路由、审计、权限都以它为身份。</td></tr>
+                <tr><td><code>RouteSpec</code></td><td>一行显式映射：Action → 输入 DTO 类型 + Facade 方法；输出契约由 <code>VO_TYPES</code> 单独声明。</td></tr>
+                <tr><td><code>VO_TYPES</code></td><td><code>routing/vo_contract.py</code> 的动作 → 输出 VO 映射；键与 <code>Action</code> 全等，独立 VO，唯一透传例外 <code>PROJECT_MODEL_INPUT → MappingWindow</code>。</td></tr>
+                <tr><td><code>Dispatcher</code></td><td>所有入口共用的唯一分发器：<code>decode_input</code> → 查表调门面 → <code>encode_vo</code>；不按 scheme 分支。</td></tr>
+                <tr><td><code>Facade</code></td><td>薄边界翻译层：输入 DTO → BO / Command，业务结果 → VO，并用 <code>as_outcome</code> / <code>vo_outcome</code> 包成 <code>ActionOutcome</code>。</td></tr>
+                <tr><td><code>DTO / VO</code></td><td>路由边界的形状契约：DTO 只表示动作输入，VO 只声明动作输出。不是业务意图 / 查询投影的统称，不承载业务规则。</td></tr>
+                <tr><td><code>ActionOutcome</code></td><td>门面统一结果信封：<code>value</code> 是声明的 VO（或特例 <code>MappingWindow</code>），<code>effect</code> 单独放置。</td></tr>
+                <tr><td><code>CallContext</code></td><td>中立调用上下文：调用者身份、请求号、权限范围等。</td></tr>
+                <tr><td><code>Port / Adapter</code></td><td>Service 定义的抽象接口 / 它的具体技术实现。</td></tr>
+                <tr><td>TOML scheme / binding</td><td>能力分组与 Kernel 可达入口声明，不是第二套路由。</td></tr>
+                <tr><td><code>instance.members</code></td><td>实例成员池；<code>bind=true</code> 是成员参与的授权事实。</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="cheat-card" style="grid-column: 1 / -1;">
+          <h3><span class="tag blue">05</span> 一个 action 落地清单：五处对齐，不多不少</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th style="width:16%;">位置</th><th>要写什么</th><th style="width:22%;">对应代码</th><th style="width:22%;">漏了会怎样</th></tr></thead>
+              <tbody>
+                <tr><td><strong>① 契约</strong></td><td>在 TOML 的 scheme actions / observer routes 中声明动作；决定暴露给哪些入口。</td><td><code>TOML</code></td><td>启动校验失败：已实现未声明。</td></tr>
+                <tr><td><strong>② 身份</strong></td><td>在 <code>Action</code> 枚举中添加唯一成员，值等于 action 字符串。</td><td><code>routing/actions.py</code></td><td>请求无法解析成合法动作 / 无法查表。</td></tr>
+                <tr><td><strong>③ 数据</strong></td><td>写继承 <code>DTO</code> 的输入、在 <code>vos.py</code> 写继承 <code>VO</code> 的独立输出；Service 内部需要时加 BO / 命令。</td><td><code>entity/&lt;domain&gt;.py</code> · <code>entity/vos.py</code>（消息类 <code>message_vos.py</code>）</td><td>解码器无类型可用；输出契约散落或漏字段。</td></tr>
+                <tr><td><strong>④ 行为</strong></td><td>Service 返回业务结果；门面转 VO 并用 <code>as_outcome</code> / <code>vo_outcome</code> 包 ActionOutcome；<code>ROUTES</code> 加 <code>RouteSpec</code>；<code>VO_TYPES</code> 登记输出 VO；装配注入依赖。</td><td><code>service/…</code> · <code>routing/facades/…</code> · <code>routing/routes.py</code> · <code>routing/vo_contract.py</code> · <code>bootstrap/composition.py</code></td><td>启动校验失败 / action 无路由 / 缺 VO 映射 / 裸 dict 被 encode_vo 拦截。</td></tr>
+                <tr><td><strong>⑤ 证据</strong></td><td>Service 规则单测 + 输入严格解码 / VO_TYPES 全等 / 输出保未知字段与 effect 测试 + 门面结果归一测试 + 必要 Adapter 集成测试 + 契约 / 入口映射测试。</td><td><code>tests/…</code></td><td>CI 或评审拦截；行为或协议兼容性回归。</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <h3>六条不可协商的红线 <span class="h3-note">non-negotiables</span></h3>
+      <div class="redlines">
+        <div class="redline"><small>RED LINE 01</small><b>一个 action，只有一条实现路径</b><span>不按 scheme、入口、来源写门面或 Service 分叉；多 scheme 只表示多处可达。</span></div>
+        <div class="redline"><small>RED LINE 02</small><b>输入用严格 DTO，输出用声明且兼容的 VO，都放在 entity/</b><span>不散装参数、不裸 dict 穿透、不在 service / facade / legacy 私建 DTO / VO；输出未知字段不丢，effect 不写进 VO。</span></div>
+        <div class="redline"><small>RED LINE 03</small><b>依赖只能向内，运行期对象不跨层</b><span>ProviderContext、HTTP 请求、sqlite Row、Kernel handle 不进门面与 Service。</span></div>
+        <div class="redline"><small>RED LINE 04</small><b>业务规则与事务边界只属于 Service</b><span>门面不判断，路由不查库，Adapter 不做业务分支，宿主不写规则。</span></div>
+        <div class="redline"><small>RED LINE 05</small><b>不要制造第二份真相或第二道暗门</b><span>成员授权只认 <code>instance.members</code>；不新增白名单、可见性开关或运行期特判来绕过主链路。</span></div>
+        <div class="redline"><small>RED LINE 06</small><b>契约必须可校验，边界必须可测试</b><span>TOML ↔ Action ↔ ROUTES 启动即校验；每层职责有对应测试，不靠记忆与口头约定。</span></div>
+      </div>
+
+      <div class="callout violet" style="margin-top:28px;">
+        <span class="callout-icon">✦</span>
+        <div class="callout-body">
+          <b>最后一句：架构的目标不是多几层，而是让下一个改代码的人不用猜</b>
+          <p>当你能从 <code>action</code> 一路找到唯一的 <code>RouteSpec</code>、门面、Service 和它依赖的端口，并且每一层只出现它该出现的对象时，这套结构就成立了。目录是外壳，<strong>依赖方向与唯一的真相</strong>才是骨架。</p>
+        </div>
+      </div>
+
+      <footer class="doc-footer">
+        <div class="foot-brand"><i></i><span>GHRAH-CORE · ARCHITECTURE DESIGN SPEC · V1.1</span></div>
+        <div>面向 ghrah-core 开发者 · 设计定稿 + 开发指导 · DTO / VO 边界修订 · 2026-12-22</div>
+      </footer>
+    </section>
+  </div>
+</main>
+<button id="toTop" type="button" aria-label="回到顶部" title="回到顶部">↑</button>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ---------- Theme ---------- */
+  var root = document.documentElement;
+  var THEME_KEY = 'ghrah-core-arch-theme';
+
+  function readTheme() {
+    try {
+      var saved = localStorage.getItem(THEME_KEY);
+      if (saved === 'dark' || saved === 'light') return saved;
+    } catch (e) {}
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+
+  function applyTheme(theme) {
+    root.setAttribute('data-theme', theme);
+    document.querySelectorAll('.theme-toggle').forEach(function (btn) {
+      var label = btn.querySelector('.theme-label');
+      if (label) label.textContent = theme === 'dark' ? '浅色' : '深色';
+      btn.setAttribute('aria-label', theme === 'dark' ? '切换到浅色主题' : '切换到深色主题');
+      btn.setAttribute('aria-pressed', theme === 'dark' ? 'true' : 'false');
+    });
+  }
+
+  applyTheme(readTheme());
+
+  document.querySelectorAll('.theme-toggle').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      applyTheme(next);
+      try { localStorage.setItem(THEME_KEY, next); } catch (e) {}
+    });
+  });
+
+  document.querySelectorAll('.print-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () { window.print(); });
+  });
+
+  /* ---------- Sidebar (mobile) ---------- */
+  var sidebar = document.getElementById('sidebar');
+  var backdrop = document.getElementById('sidebarBackdrop');
+  var menuToggle = document.getElementById('menuToggle');
+
+  function setSidebar(open) {
+    if (!sidebar || !backdrop || !menuToggle) return;
+    sidebar.classList.toggle('open', open);
+    backdrop.classList.toggle('open', open);
+    menuToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
+  if (menuToggle) menuToggle.addEventListener('click', function () {
+    setSidebar(!sidebar.classList.contains('open'));
+  });
+  if (backdrop) backdrop.addEventListener('click', function () { setSidebar(false); });
+  document.querySelectorAll('.toc-link').forEach(function (link) {
+    link.addEventListener('click', function () { setSidebar(false); });
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') setSidebar(false);
+  });
+
+  /* ---------- Scroll progress, back to top, scrollspy ---------- */
+  var progressBar = document.getElementById('progressBar');
+  var toTop = document.getElementById('toTop');
+  var sections = Array.prototype.slice.call(document.querySelectorAll('.sec[id]'));
+  var tocLinks = Array.prototype.slice.call(document.querySelectorAll('.toc-link'));
+  var ticking = false;
+
+  function updateScrollUI() {
+    ticking = false;
+    var doc = document.documentElement;
+    var max = doc.scrollHeight - window.innerHeight;
+    var ratio = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
+    if (progressBar) progressBar.style.width = (ratio * 100).toFixed(2) + '%';
+    if (toTop) toTop.classList.toggle('show', window.scrollY > 520);
+
+    var currentId = sections.length ? sections[0].id : '';
+    var marker = window.scrollY + 150;
+    for (var i = 0; i < sections.length; i++) {
+      if (sections[i].offsetTop <= marker) currentId = sections[i].id;
+      else break;
+    }
+    tocLinks.forEach(function (link) {
+      var active = link.getAttribute('href') === '#' + currentId;
+      link.classList.toggle('active', active);
+      if (active) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
+    });
+  }
+
+  function requestScrollUI() {
+    if (!ticking) {
+      ticking = true;
+      window.requestAnimationFrame(updateScrollUI);
+    }
+  }
+
+  window.addEventListener('scroll', requestScrollUI, { passive: true });
+  window.addEventListener('resize', requestScrollUI);
+  window.addEventListener('load', updateScrollUI);
+  if (toTop) toTop.addEventListener('click', function () {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  /* ---------- Copy code buttons ---------- */
+  function fallbackCopy(text) {
+    var area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.left = '-9999px';
+    document.body.appendChild(area);
+    area.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(area);
+    return ok;
+  }
+
+  document.querySelectorAll('.codeblock').forEach(function (block) {
+    var head = block.querySelector('.code-head');
+    var code = block.querySelector('pre code');
+    if (!head || !code) return;
+    var btn = document.createElement('button');
+    btn.className = 'copy-btn';
+    btn.type = 'button';
+    btn.textContent = '复制';
+    btn.setAttribute('aria-label', '复制代码');
+    btn.addEventListener('click', function () {
+      var text = code.textContent || '';
+      var done = function (ok) {
+        btn.textContent = ok ? '已复制' : '复制失败';
+        btn.classList.toggle('copied', ok);
+        window.setTimeout(function () {
+          btn.textContent = '复制';
+          btn.classList.remove('copied');
+        }, 1400);
+      };
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(fallbackCopy(text)); });
+      } else {
+        done(fallbackCopy(text));
+      }
+    });
+    head.appendChild(btn);
+  });
+
+  /* ---------- Flow tabs ---------- */
+  document.querySelectorAll('.flow-tabs').forEach(function (tabs) {
+    var scope = tabs.closest('.sec') || document;
+    var buttons = Array.prototype.slice.call(tabs.querySelectorAll('[data-flow]'));
+
+    function activate(key, focus) {
+      buttons.forEach(function (btn) {
+        var selected = btn.getAttribute('data-flow') === key;
+        btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+        btn.setAttribute('tabindex', selected ? '0' : '-1');
+        if (selected && focus) btn.focus();
+      });
+      scope.querySelectorAll('[data-flow-panel]').forEach(function (panel) {
+        panel.hidden = panel.getAttribute('data-flow-panel') !== key;
+      });
+    }
+
+    buttons.forEach(function (btn, index) {
+      btn.addEventListener('click', function () { activate(btn.getAttribute('data-flow'), false); });
+      btn.addEventListener('keydown', function (event) {
+        var targetIndex = index;
+        if (event.key === 'ArrowRight') targetIndex = (index + 1) % buttons.length;
+        else if (event.key === 'ArrowLeft') targetIndex = (index - 1 + buttons.length) % buttons.length;
+        else if (event.key === 'Home') targetIndex = 0;
+        else if (event.key === 'End') targetIndex = buttons.length - 1;
+        else return;
+        event.preventDefault();
+        activate(buttons[targetIndex].getAttribute('data-flow'), true);
+      });
+    });
+
+    if (buttons.length) activate(buttons[0].getAttribute('data-flow'), false);
+  });
+
+  /* ---------- Review checklist ---------- */
+  var CHECK_KEY = 'ghrah-core-arch-review-checklist-v1';
+  var checklist = document.getElementById('reviewChecklist');
+  if (checklist) {
+    var items = Array.prototype.slice.call(checklist.querySelectorAll('input[data-check]'));
+    var bar = document.getElementById('checkBar');
+    var count = document.getElementById('checkCount');
+    var reset = document.getElementById('checkReset');
+
+    function savedChecks() {
+      try {
+        var parsed = JSON.parse(localStorage.getItem(CHECK_KEY) || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (e) { return []; }
+    }
+
+    function updateChecklist() {
+      var done = items.filter(function (input) { return input.checked; }).length;
+      var pct = items.length ? (done / items.length) * 100 : 0;
+      if (bar) bar.style.width = pct.toFixed(1) + '%';
+      if (count) count.textContent = done + ' / ' + items.length;
+      var checkedIds = items.filter(function (input) { return input.checked; })
+        .map(function (input) { return input.getAttribute('data-check'); });
+      try { localStorage.setItem(CHECK_KEY, JSON.stringify(checkedIds)); } catch (e) {}
+    }
+
+    var initial = savedChecks();
+    items.forEach(function (input) {
+      input.checked = initial.indexOf(input.getAttribute('data-check')) !== -1;
+      input.addEventListener('change', updateChecklist);
+    });
+    if (reset) reset.addEventListener('click', function () {
+      items.forEach(function (input) { input.checked = false; });
+      updateChecklist();
+    });
+    updateChecklist();
+  }
+
+  updateScrollUI();
+})();
+</script>
+</body>
+</html>
