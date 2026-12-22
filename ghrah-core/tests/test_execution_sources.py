@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import sqlite3
 from contextlib import closing
 from dataclasses import asdict
@@ -7,24 +8,34 @@ from pathlib import Path
 from runpy import run_path
 
 import pytest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.execution import skill_process
-from ghrah.ability.execution.invocation import HostInvocation
-from ghrah.ability.execution.trust import ExecutablePin, ScriptPin
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.package.lock import read_lock
-from ghrah.ability.records import ToolRef
-from ghrah.ability.system_entries import EXECUTE_TOOL, RUN_SCRIPT, SEARCH_SKILLS
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.model_usage import MeteredReply
-from ghrah.agents.turn_executor import TurnSignal
-from ghrah.agents.turn_state import ToolCall, ToolResult
-from ghrah.chat.actor import Message
-from ghrah.communication.records import BranchTarget
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.execution import skill_process
+from ghrah.legacy.ability.execution.invocation import HostInvocation
+from ghrah.legacy.ability.execution.trust import (
+    ExecutablePin,
+    ScriptPin,
+)
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.package.lock import read_lock
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.ability.system_entries import (
+    EXECUTE_TOOL,
+    RUN_SCRIPT,
+    SEARCH_SKILLS,
+)
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.managed_effects import ManagedCallAddress
+from ghrah.legacy.agents.entity.model_usage import MeteredReply
+from ghrah.legacy.agents.entity.turn_state import (
+    ToolCall,
+    ToolResult,
+)
+from ghrah.legacy.agents.service.turn_signal import TurnSignal
+from ghrah.legacy.chat.actor import Message
+from ghrah.legacy.communication.records import BranchTarget
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 
 CONVERSATION = ToolRef("ghrah.core", "0.1.0", "conversation")
 LOCAL = ToolRef("example.report", "1.0.0", "render")
@@ -76,11 +87,14 @@ async def test_installed_python_needs_deployment_pin_and_receives_model_call_id(
     db = tmp_path / "core.sqlite3"
     with open_core(db, templates=(AgentTemplate("worker"),)) as core:
         with closing(AbilityLibrary(core, root, core_tools)):
-            agent, claim = _claim(core, (LOCAL,))
             assert not core.abilities.managed_declarable(LOCAL)
-            with pytest.raises(CoreError, match="没有该工具"):
-                await core.abilities.execute_granted(claim.run, LOCAL, {"text": "call-id"})
-            core.messages.complete(claim, "读取完毕")
+            assert not core.abilities.executable(LOCAL)
+            with pytest.raises(CoreError) as missing:
+                _claim(core, (LOCAL,))
+            assert missing.value.code == "BOUND_MEMBER_MISSING"
+            assert "example.report@1.0.0/example.report.render（可执行实现未装配）" in str(
+                missing.value
+            )
         with closing(
             AbilityLibrary(
                 core, root, core_tools, python_readonly=frozenset({ExecutablePin(LOCAL, digest)})
@@ -104,16 +118,26 @@ async def test_installed_python_needs_deployment_pin_and_receives_model_call_id(
             assert result.reply.text == "完成"
 
 
-@pytest.mark.parametrize("change", ["success", "no-host", "revoke-entry", "revoke-skill", "scope"])
+async def test_script_without_host_is_rejected_before_claim(tmp_path, installed):
+    root, _ = installed
+    with (
+        open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("worker"),)) as core,
+        closing(AbilityLibrary(core, root, core_tools, scripts=frozenset())),
+    ):
+        assert not core.abilities.executor_registered(RUN_SCRIPT)
+        with pytest.raises(CoreError) as missing:
+            _claim(core, (SKILL, RUN_SCRIPT, SEARCH_SKILLS))
+        assert missing.value.code == "BOUND_MEMBER_MISSING"
+        assert str(missing.value) == f"绑定的能力成员缺失：{RUN_SCRIPT}（可执行实现未装配）"
+
+
+@pytest.mark.parametrize("change", ["success", "revoke-entry", "revoke-skill", "scope"])
+@pytest.mark.skipif(os.name != "posix", reason="Skill 脚本宿主仅在 POSIX 装配")
 async def test_script_permissions_and_original_ledger(tmp_path, installed, monkeypatch, change):
     root, digest = installed
     db = tmp_path / "core.sqlite3"
     monkeypatch.setenv("GHRAH_TEST_SECRET", "must stay in parent")
-    pins = (
-        frozenset()
-        if change == "no-host"
-        else frozenset({ScriptPin(ExecutablePin(SKILL, digest), "render")})
-    )
+    pins = frozenset({ScriptPin(ExecutablePin(SKILL, digest), "render")})
     with (
         open_core(db, templates=(AgentTemplate("worker"),)) as core,
         closing(AbilityLibrary(core, root, core_tools, scripts=pins)) as library,
@@ -143,8 +167,6 @@ async def test_script_permissions_and_original_ledger(tmp_path, installed, monke
                 [skill] = values["search"]["items"]
                 assert skill["scripts"] == ["render"]
                 assert values["script"] == {"result": "from-parent", "secret": False}
-            elif change == "no-host":
-                assert values["script"] == {"error": "TOOL_UNAVAILABLE"}
             else:
                 assert values["script"] == {"error": "ABILITY_DENIED"}
 
@@ -165,6 +187,7 @@ async def test_script_permissions_and_original_ledger(tmp_path, installed, monke
         }
 
 
+@pytest.mark.skipif(os.name != "posix", reason="Skill 脚本宿主仅在 POSIX 装配")
 @pytest.mark.parametrize(
     ("script", "error"), [("slow", "TOOL_TIMEOUT"), ("large", "TOOL_PAYLOAD_TOO_LARGE")]
 )
@@ -203,6 +226,7 @@ async def test_script_process_timeout_and_output_limit(
         ).reply.text == "完成"
 
 
+@pytest.mark.skipif(os.name != "posix", reason="Skill 脚本宿主仅在 POSIX 装配")
 async def test_cancellation_reaps_skill_process(monkeypatch):
     started = asyncio.get_running_loop().create_future()
     spawn = asyncio.create_subprocess_exec

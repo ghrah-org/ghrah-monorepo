@@ -2,8 +2,8 @@
 
 import sqlite3
 
-from ghrah.agents.ask import ASK_KIND
-from ghrah_core.message_management import MOUNT as CORE
+from ghrah.legacy.agents.service.ask import ASK_KIND
+from ghrah.message_management import MOUNT as CORE
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault, ProviderResult

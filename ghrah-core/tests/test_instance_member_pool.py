@@ -1,0 +1,109 @@
+import asyncio
+import json
+from contextlib import closing
+
+import pytest
+from ghrah.ability_management.ability_api import AbilityApi
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.agents.service.management import AgentManagement
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.project_runtime.agent_manager import AgentManager
+
+
+def test_instance_member_pool_uses_catalog_names_and_runtime_refs(tmp_path):
+    request = {
+        "name": "成员池助手",
+        "request_id": "3" * 32,
+        "abilities": [
+            {
+                "package": "ghrah.core",
+                "version": "0.1.0",
+                "member": "branch_info",
+                "kind": "operation",
+            }
+        ],
+    }
+    with (
+        open_core(tmp_path / "core.db") as core,
+        closing(AbilityLibrary(core, None, core_tools)) as library,
+    ):
+        receipt, _ = AgentManagement(core, library).create("host", **request)
+        agent_id = receipt["agent_id"]
+        api = AbilityApi(core, library)
+        listed = api.list_instance_members(agent_id=agent_id)
+        assert listed.value["items"]
+        item = listed.value["items"][0]
+        assert item["ref"] == {
+            "package": "ghrah.core",
+            "version": "0.1.0",
+            "member": "ghrah.core.branch_info",
+        }
+        assert item["bind"] is True
+        assert item["available"] is True
+        assert item["problem"] is None
+        assert "0.1.0" in item["versions"]
+        stored = json.loads(
+            core.agents._db.execute(
+                "SELECT members FROM agent_instances WHERE agent_id = ?", (agent_id,)
+            ).fetchone()[0]
+        )
+        assert stored[0]["member"] == "ghrah.core.branch_info"
+
+        handlers = AgentManager(core, api, None).handlers()
+        assert "project_agent_ability_grant" not in handlers
+        assert "project_agent_ability_revoke" not in handlers
+        assert "project_agent_ability_bind" not in handlers
+        assert "project_agent_ability_unbind" not in handlers
+
+        handlers["agent_ability_update_members"](
+            agent_id=agent_id, members=[{"ref": item["ref"], "visible": True, "bind": False}]
+        )
+        unbound = api.list_instance_members(agent_id=agent_id).value["items"][0]
+        assert unbound["ref"] == item["ref"]
+        assert unbound["bind"] is False
+        assert core.abilities.binding_snapshot(agent_id)["bindings"] == []
+
+        handlers["agent_ability_update_members"](
+            agent_id=agent_id, members=[{"ref": item["ref"], "visible": True, "bind": True}]
+        )
+        rebound = api.list_instance_members(agent_id=agent_id).value["items"][0]
+        assert rebound["bind"] is True
+        assert [row["name"] for row in core.abilities.binding_snapshot(agent_id)["bindings"]] == [
+            "branch_info"
+        ]
+
+
+def test_missing_bound_implementation_is_reported_everywhere(tmp_path):
+    request = {
+        "name": "缺失实现助手",
+        "request_id": "4" * 32,
+        "abilities": [
+            {
+                "package": "ghrah.core",
+                "version": "0.1.0",
+                "member": "branch_info",
+                "kind": "operation",
+            }
+        ],
+    }
+    with (
+        open_core(tmp_path / "core.db") as core,
+        closing(AbilityLibrary(core, None, core_tools)) as library,
+    ):
+        receipt, _ = AgentManagement(core, library).create("host", **request)
+        agent_id = receipt["agent_id"]
+        api = AbilityApi(core, library)
+        core.abilities.replace_package_members({}, ())
+        item = api.list_instance_members(agent_id=agent_id).value["items"][0]
+        assert item["bind"] is True
+        assert item["available"] is False
+        assert item["problem"] == "可执行实现未装配"
+        run = core.agents.attach_run(agent_id, "missing-member-run")
+        ref = ToolRef("ghrah.core", "0.1.0", "branch_info")
+        with pytest.raises(CoreError) as raised:
+            asyncio.run(core.abilities.execute_granted(run, ref, {}))
+        assert raised.value.code == "BOUND_MEMBER_MISSING"
+        assert "ghrah.core@0.1.0/ghrah.core.branch_info（可执行实现未装配）" in str(raised.value)

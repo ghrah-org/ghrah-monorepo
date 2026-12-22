@@ -4,10 +4,10 @@ import asyncio
 import json
 import os
 import sqlite3
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 
-from ghrah_core.project_runtime.manager_contract import (
+from ghrah.project_runtime.manager_contract import (
     BRANCH_DEFAULT,
     BRANCH_DIRECTORY,
     BRANCH_TRANSCRIPT,
@@ -21,6 +21,7 @@ from .agent_deletion import DELETE, AgentDeletions
 from .agent_manager import AgentManager
 from .agent_manager_contract import BRANCH_CREATE, MANAGER_ACTIONS
 from .agent_store import AgentStore
+from .entity.project_agents import ProjectAgentCreateDTO
 from .rooms import Rooms
 from .storage import SubjectError, Write
 from .validation import PAGE_SIZE, page, page_args, resource_id
@@ -217,32 +218,20 @@ class ProjectAgents:
             raise ProviderFault("CORE_UNAVAILABLE", "Core 返回了不同的分支")
         return selected
 
-    async def create(
-        self,
-        principal: str,
-        /,
-        *,
-        request_id: str,
-        project_id: str,
-        template_id: str,
-        template_revision: int,
-        name: str,
-        description: str = "",
-        abilities: Sequence[dict] | None = None,
-    ) -> Write:
-        """从指定模板修订创建或对账同一个 Agent。"""
+    async def create(self, dto: ProjectAgentCreateDTO) -> Write:
+        """接收创建数据实体，从指定模板修订创建或对账同一个 Agent。"""
         payload, existing = self._store.prepare(
-            principal,
-            request_id,
-            project_id,
-            template_id,
-            template_revision,
-            name,
-            description,
-            abilities,
+            dto.principal,
+            dto.request_id,
+            dto.project_id,
+            dto.template_id,
+            dto.template_revision,
+            dto.name,
+            dto.description,
+            dto.abilities,
         )
         if existing:
-            return Write(self._store.get(project_id=project_id, agent_id=existing), False)
+            return Write(self._store.get(project_id=dto.project_id, agent_id=existing), False)
         try:
             receipt = await self._core("agent_create", payload)
         except ProviderFault as exc:

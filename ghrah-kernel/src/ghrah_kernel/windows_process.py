@@ -72,13 +72,23 @@ def _spawn(command: list[str], environment: dict[str, str], inherited: int, *, b
         handles = [inherited]
         startup = subprocess.STARTUPINFO(lpAttributeList={"handle_list": handles})
         if bootstrap:
-            # 服务输出不能混入 Init 生命周期的 stdout。
+            # 服务 stdout 不能混入 Init 生命周期的控制协议；stderr 继承受管内核
+            # 的会话日志句柄，让各工作进程的日志实时出现在终端。
             output = resources.enter_context(open(os.devnull, "wb"))
             output_handle = msvcrt.get_osfhandle(output.fileno())
+            stderr_handle = None
+            if sys.stderr is not None:
+                try:
+                    stderr_handle = msvcrt.get_osfhandle(sys.stderr.fileno())
+                except OSError, ValueError:
+                    stderr_handle = None
             startup.dwFlags = subprocess.STARTF_USESTDHANDLES
             startup.hStdInput = inherited
-            startup.hStdOutput = startup.hStdError = output_handle
+            startup.hStdOutput = output_handle
+            startup.hStdError = stderr_handle if stderr_handle is not None else output_handle
             handles.append(output_handle)
+            if stderr_handle is not None and stderr_handle != inherited:
+                handles.append(stderr_handle)
         for handle in handles:
             os.set_handle_inheritable(handle, True)
             resources.callback(os.set_handle_inheritable, handle, False)

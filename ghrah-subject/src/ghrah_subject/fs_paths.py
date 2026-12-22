@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import BinaryIO
 from uuid import uuid4
 
-from ghrah.errors import CoreError
+from ghrah.legacy.errors import CoreError
 
 MAX_FILE_BYTES = 1_048_576
 DIRECTORY = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)

@@ -1,16 +1,24 @@
 import sqlite3
 from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
-from ghrah.core import open_core
-from ghrah.persistence.action_chain_archive_disk import (
+from ghrah.legacy.core import open_core
+from ghrah.legacy.persistence.action_chain_archive_disk import (
     compact_archive_disk,
     verify_archive_backup,
 )
-from ghrah.persistence.action_chain_archive_file import PACK_FILE, AgentArchive
-from ghrah.persistence.action_chain_archive_maintenance import ArchiveMaintenance, ArchivePolicy
-from ghrah.persistence.action_chain_archive_wire import ArchiveError
-from ghrah.persistence.action_chain_archives import ActionArchives
+from ghrah.legacy.persistence.action_chain_archive_file import (
+    PACK_FILE,
+    AgentArchive,
+)
+from ghrah.legacy.persistence.action_chain_archive_maintenance import (
+    ArchiveMaintenance,
+    ArchivePolicy,
+)
+from ghrah.legacy.persistence.action_chain_archive_wire import ArchiveError
+from ghrah.legacy.persistence.action_chain_archives import ActionArchives
 from test_action_chain_archive import hot_history as hot_history
 
 
@@ -100,48 +108,52 @@ def test_failed_index_publication(hot_history, monkeypatch):
         _check_history(core, data, requests, receipts)
 
 
-def test_offline_vacuum_verified_backup_and_recovery(hot_history, tmp_path):
+def test_offline_vacuum_verified_backup_and_recovery(hot_history):
     data = hot_history
-    destination = tmp_path / "backup"
-    with open_core(data.database) as core:
-        _, _, requests, receipts = _seal(core, data)
-        assert core.archives.compact_indexes(data.agent)
-        with pytest.raises(ValueError, match="已有运行实例"):
+    # Windows 默认路径长度下，pytest 的长临时路径叠加备份归档的 SHA-256 目录会超过 MAX_PATH。
+    with TemporaryDirectory(prefix="ghrah-b-") as short:
+        destination = Path(short) / "b"
+        with open_core(data.database) as core:
+            _, _, requests, receipts = _seal(core, data)
+            assert core.archives.compact_indexes(data.agent)
+            with pytest.raises(ValueError, match="已有运行实例"):
+                compact_archive_disk(data.database, destination)
+        with closing(sqlite3.connect(data.database)) as db, db:
+            db.execute("CREATE TABLE exercise_space(value BLOB)")
+            db.execute("INSERT INTO exercise_space VALUES (zeroblob(2097152))")
+            db.execute("DROP TABLE exercise_space")
+        assert not destination.exists()
+        pack = _files(data).directory / PACK_FILE
+        original = pack.read_bytes()
+        pack.write_bytes(bytes([original[0] ^ 1]) + original[1:])
+        with pytest.raises(ArchiveError, match="校验失败"):
             compact_archive_disk(data.database, destination)
-    with closing(sqlite3.connect(data.database)) as db, db:
-        db.execute("CREATE TABLE exercise_space(value BLOB)")
-        db.execute("INSERT INTO exercise_space VALUES (zeroblob(2097152))")
-        db.execute("DROP TABLE exercise_space")
-    assert not destination.exists()
-    pack = _files(data).directory / PACK_FILE
-    original = pack.read_bytes()
-    pack.write_bytes(bytes([original[0] ^ 1]) + original[1:])
-    with pytest.raises(ArchiveError, match="校验失败"):
-        compact_archive_disk(data.database, destination)
-    assert not destination.exists()
-    assert len(list(_files(data).directory.glob("*.idx"))) == 5
-    pack.write_bytes(original + b"unpublished tail")
-    result = compact_archive_disk(data.database, destination)
-    assert result.before.sqlite_free_bytes >= 2 * 1024 * 1024
-    assert result.after.sqlite_free_bytes == result.after.wal_bytes == 0
-    assert result.after.sqlite_bytes < result.before.sqlite_bytes
-    assert result.before.reclaimable_archive_bytes > 0
-    assert result.after.reclaimable_archive_bytes == result.after.missing_published_files == 0
-    assert result.before.published_data_bytes == result.after.published_data_bytes == len(original)
-    assert pack.read_bytes() == original
-    assert result.backup_database == destination / data.database.name
-    backup_root = destination / (data.database.name + ".archive")
-    backup = AgentArchive(backup_root, data.agent)
-    assert (backup.directory / PACK_FILE).read_bytes() == original
-    assert len(list(backup.directory.glob("*.idx"))) == 1
-    with pytest.raises(FileExistsError):
-        compact_archive_disk(data.database, destination)
-    verify_archive_backup(result.backup_database)
-    backup_pack = backup.directory / PACK_FILE
-    backup_pack.write_bytes(original + b"invalid backup tail")
-    with pytest.raises(ArchiveError, match="未发布尾部"):
+        assert not destination.exists()
+        assert len(list(_files(data).directory.glob("*.idx"))) == 5
+        pack.write_bytes(original + b"unpublished tail")
+        result = compact_archive_disk(data.database, destination)
+        assert result.before.sqlite_free_bytes >= 2 * 1024 * 1024
+        assert result.after.sqlite_free_bytes == result.after.wal_bytes == 0
+        assert result.after.sqlite_bytes < result.before.sqlite_bytes
+        assert result.before.reclaimable_archive_bytes > 0
+        assert result.after.reclaimable_archive_bytes == result.after.missing_published_files == 0
+        assert (
+            result.before.published_data_bytes == result.after.published_data_bytes == len(original)
+        )
+        assert pack.read_bytes() == original
+        assert result.backup_database == destination / data.database.name
+        backup_root = destination / (data.database.name + ".archive")
+        backup = AgentArchive(backup_root, data.agent)
+        assert (backup.directory / PACK_FILE).read_bytes() == original
+        assert len(list(backup.directory.glob("*.idx"))) == 1
+        with pytest.raises(FileExistsError):
+            compact_archive_disk(data.database, destination)
         verify_archive_backup(result.backup_database)
-    backup_pack.write_bytes(original)
-    for database in (data.database, result.backup_database):
-        with open_core(database) as core:
-            _check_history(core, data, requests, receipts)
+        backup_pack = backup.directory / PACK_FILE
+        backup_pack.write_bytes(original + b"invalid backup tail")
+        with pytest.raises(ArchiveError, match="未发布尾部"):
+            verify_archive_backup(result.backup_database)
+        backup_pack.write_bytes(original)
+        for database in (data.database, result.backup_database):
+            with open_core(database) as core:
+                _check_history(core, data, requests, receipts)

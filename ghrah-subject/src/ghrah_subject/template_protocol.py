@@ -18,12 +18,19 @@ ACTIONS = (
     "template_list",
     "template_get",
     "template_revisions",
+    "template_members",
     "template_create",
     "template_update",
     "template_archive",
     "template_endpoints",
+    "template_member_options",
 )
 HTTP_ROOT = "/api/subject/agent-templates"
+
+
+def template_route_path(action: str) -> str:
+    """返回模板动作对应的浏览器 POST 路由。"""
+    return f"{HTTP_ROOT}/{action.removeprefix('template_').replace('_', '-')}"
 
 
 async def model_endpoint_names(
@@ -67,6 +74,7 @@ class TemplateProtocol:
             "template_list": templates.list,
             "template_get": templates.get,
             "template_revisions": templates.revisions,
+            "template_members": templates.members,
             "template_create": templates.create,
             "template_update": templates.update,
             "template_archive": templates.archive,
@@ -103,6 +111,8 @@ class TemplateProtocol:
         if not isinstance(arguments, dict) or action not in self._handlers:
             raise SubjectError("INVALID_ARGUMENT", "模板动作或参数无效")
         call, parameters = self._handlers[action]
+        if action == "template_member_options":
+            raise SubjectError("PROVIDER_UNAVAILABLE", "能力目录暂不可用")
         positional = (principal,) if action == "template_create" else ()
         try:
             parameters.bind(*positional, **arguments)

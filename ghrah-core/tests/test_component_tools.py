@@ -6,19 +6,29 @@ from contextlib import closing
 from dataclasses import replace
 
 import pytest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.component_tools import ComponentAbility, ExecutorInstance
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.model_usage import MeteredReply
-from ghrah.agents.turn_executor import TurnSignal
-from ghrah.agents.turn_state import ToolCall, ToolResult
-from ghrah.chat.actor import Message
-from ghrah.communication.records import BranchTarget
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.component_tools import (
+    ComponentAbility,
+    ExecutorInstance,
+)
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.records import (
+    AbilityPackage,
+    ToolRef,
+    ToolSpec,
+)
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.model_usage import MeteredReply
+from ghrah.legacy.agents.entity.turn_state import (
+    ToolCall,
+    ToolResult,
+)
+from ghrah.legacy.agents.service.turn_signal import TurnSignal
+from ghrah.legacy.chat.actor import Message
+from ghrah.legacy.communication.records import BranchTarget
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 
 DEFINITION = b"""
 format: ghrah.ability-definition
@@ -268,14 +278,22 @@ async def test_component_host_uses_real_turn_authorization_and_ledger(tmp_path):
             return claim
 
         offline = Loopback({"error": "TOOL_UNAVAILABLE"})
-        await roundtrip("offline", offline)
-        assert offline.declaration[0:2] == ("echo", REF)
+        target = BranchTarget(agent, session)
+        pending = core.messages.accept_external(
+            "viewer", target, Submission("offline", "Echo")
+        ).turn
+        with pytest.raises(CoreError) as missing:
+            core.claim_next(run, 1)
+        assert missing.value.code == "BOUND_MEMBER_MISSING"
+        assert "demo.tools@0.1.0/demo.tools.echo（可执行实现未装配）" in str(missing.value)
+        assert offline.declaration is None
+        core.messages.abort(agent, pending.turn_id)
 
         registry.admit(FIRST)
         registry.register(FIRST, SOURCE.contract, (REF,), host.execute)
         online = Loopback({"value": "sample"})
         claim = await roundtrip("online", online)
-        assert offline.declaration == online.declaration
+        assert online.declaration[0:2] == ("echo", REF)
         ref, address, arguments = host.calls[0]
         assert (ref, arguments) == (REF, {"value": "sample"})
         assert (address.agent_id, address.instance_id, address.branch_id) == (

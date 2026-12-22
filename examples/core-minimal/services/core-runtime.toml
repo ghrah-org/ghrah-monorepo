@@ -7,17 +7,15 @@ service_kind = "core"
 [entry]
 type = "python-module"
 artifact = "wheel"
-module = "ghrah_core.runtime"
+module = "ghrah.runtime"
 
 [schemes.ability]
 contract = "ghrah.abilities/v1"
 actions = [
     "catalog_list", "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload",
-    "ability_inspect", "ability_grant", "ability_revoke", "ability_bind", "ability_unbind",
-    "ability_bindings", "ability_bindings_replace", "catalog_import_status", "import_begin",
+    "agent_ability_update_members", "catalog_import_status", "import_begin",
     "import_append", "import_finish", "import_abort",
     "register_executor", "admit_executor", "withdraw_executor",
-    "grant_tool", "bind_tool", "tool_configuration",
 ]
 
 [schemes.agent]

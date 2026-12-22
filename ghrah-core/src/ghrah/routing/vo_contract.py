@@ -1,0 +1,72 @@
+"""动作与输出 VO 类型的显式映射；每个对外动作必须有唯一结果声明。"""
+
+from types import MappingProxyType
+from typing import Any
+
+from ghrah.entity import vos
+from ghrah.routing.actions import Action
+from ghrah_kernel.mapping import MappingWindow
+
+VO_TYPES: MappingProxyType[Action, type[Any]] = MappingProxyType(
+    {
+        Action.ADMIT: vos.AdmitVO,
+        Action.ADMIT_EXECUTOR: vos.AdmitExecutorVO,
+        Action.AGENT_ABILITY_UPDATE_MEMBERS: vos.AgentAbilityUpdateMembersVO,
+        Action.AGENT_BRANCH_CONFIGURATION: vos.AgentBranchConfigurationVO,
+        Action.AGENT_BRANCH_CONFIGURE: vos.AgentBranchConfigureVO,
+        Action.AGENT_BRANCH_CREATE: vos.AgentBranchCreateVO,
+        Action.AGENT_CONFIGURE: vos.AgentConfigureVO,
+        Action.AGENT_CREATE: vos.AgentCreateVO,
+        Action.AGENT_EXECUTION_CONFIGURE: vos.AgentExecutionConfigureVO,
+        Action.AGENT_GET: vos.AgentGetVO,
+        Action.AGENT_RETIRE: vos.AgentRetireVO,
+        Action.AGENT_START: vos.AgentStartVO,
+        Action.AGENT_STOP: vos.AgentStopVO,
+        Action.CATALOG_GROUPS: vos.CatalogGroupsVO,
+        Action.CATALOG_IMPORT_STATUS: vos.CatalogImportStatusVO,
+        Action.CATALOG_LIST: vos.CatalogListVO,
+        Action.CATALOG_MEMBER: vos.CatalogMemberVO,
+        Action.CATALOG_PROFILE: vos.CatalogProfileVO,
+        Action.CATALOG_RELOAD: vos.CatalogReloadVO,
+        Action.IMPORT_ABORT: vos.ImportAbortVO,
+        Action.IMPORT_APPEND: vos.ImportAppendVO,
+        Action.IMPORT_BEGIN: vos.ImportBeginVO,
+        Action.IMPORT_FINISH: vos.ImportFinishVO,
+        Action.MESSAGE_COMMIT_MANAGED: vos.MessageCommitManagedVO,
+        Action.MESSAGE_GET: vos.MessageGetVO,
+        Action.MESSAGE_GET_SENT: vos.MessageGetSentVO,
+        Action.MESSAGE_SEND: vos.MessageSendVO,
+        Action.MESSAGE_SEND_FROM: vos.MessageSendFromVO,
+        Action.PROJECT_AGENT_ABILITY_LIST: vos.ProjectAgentAbilityListVO,
+        Action.PROJECT_AGENT_BRANCH_COMPACT: vos.ProjectAgentBranchCompactVO,
+        Action.PROJECT_AGENT_BRANCH_COMPACTION_STATUS: vos.ProjectAgentBranchCompactionStatusVO,
+        Action.PROJECT_AGENT_BRANCH_CONFIGURATION: vos.ProjectAgentBranchConfigurationVO,
+        Action.PROJECT_AGENT_BRANCH_CONFIGURE: vos.ProjectAgentBranchConfigureVO,
+        Action.PROJECT_AGENT_BRANCH_DEFAULT: vos.ProjectAgentBranchDefaultVO,
+        Action.PROJECT_AGENT_BRANCH_DIRECTORY: vos.ProjectAgentBranchDirectoryVO,
+        Action.PROJECT_AGENT_BRANCH_TRANSCRIPT: vos.ProjectAgentBranchTranscriptVO,
+        Action.PROJECT_AGENT_BRANCH_UPDATE: vos.ProjectAgentBranchUpdateVO,
+        Action.PROJECT_AGENT_CHAIN_BRANCHES: vos.ProjectAgentChainBranchesVO,
+        Action.PROJECT_AGENT_CHAIN_FORK: vos.ProjectAgentChainForkVO,
+        Action.PROJECT_AGENT_CHAIN_HISTORY: vos.ProjectAgentChainHistoryVO,
+        Action.PROJECT_AGENT_CHAIN_NODE: vos.ProjectAgentChainNodeVO,
+        Action.PROJECT_AGENT_CHAIN_TOPOLOGY: vos.ProjectAgentChainTopologyVO,
+        Action.PROJECT_AGENT_CHAIN_TURN: vos.ProjectAgentChainTurnVO,
+        Action.PROJECT_AGENT_MODEL: vos.ProjectAgentModelVO,
+        Action.PROJECT_AGENT_TURN_ABORT: vos.ProjectAgentTurnAbortVO,
+        Action.PROJECT_AGENT_TURN_PAUSE: vos.ProjectAgentTurnPauseVO,
+        Action.PROJECT_AGENT_TURN_RESUME: vos.ProjectAgentTurnResumeVO,
+        Action.PROJECT_AGENT_USAGE: vos.ProjectAgentUsageVO,
+        Action.PROJECT_MODEL_INPUT: MappingWindow,
+        Action.PUBLISH: vos.PublishVO,
+        Action.REGISTER_EXECUTOR: vos.RegisterExecutorVO,
+        Action.ROOM_BRANCH_CHECK: vos.RoomBranchCheckVO,
+        Action.ROOM_HISTORY_ARCHIVE: vos.RoomHistoryArchiveVO,
+        Action.ROOM_INPUT_RESPOND: vos.RoomInputRespondVO,
+        Action.ROOM_MESSAGE_APPEND: vos.RoomMessageAppendVO,
+        Action.ROOM_MODEL_ATTACHMENT: vos.RoomModelAttachmentVO,
+        Action.ROOM_TRANSCRIPT_READ: vos.RoomTranscriptReadVO,
+        Action.WITHDRAW: vos.WithdrawVO,
+        Action.WITHDRAW_EXECUTOR: vos.WithdrawExecutorVO,
+    }
+)

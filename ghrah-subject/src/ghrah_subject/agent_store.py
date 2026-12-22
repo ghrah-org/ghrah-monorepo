@@ -5,54 +5,68 @@ import sqlite3
 from collections.abc import Sequence
 from uuid import uuid4
 
-from ghrah.ability.binding_policy import indexed_bindings
-from ghrah.errors import CoreError
-from pydantic import ValidationError
-
 from .projects import require_project
 from .storage import SubjectError, Write, transaction
-from .template_models import AbilityReference
 from .template_store import Templates
 from .validation import PAGE_SIZE, page, page_args, request_key, resource_id, revision, text
 
+_NEW_MEMBER_KEYS = {"namespace", "name", "member", "type", "version", "ability_type"}
+
+
+def _grant_member(item: dict) -> dict | None:
+    """把模板成员或实例选择映射为 Core 的精确能力授予引用。"""
+    if isinstance(item, dict) and item.keys() == _NEW_MEMBER_KEYS:
+        if item.get("ability_type") not in {"kernel", "external"}:
+            return None
+        version = item["version"]
+        if version is not None and (not isinstance(version, str) or not version.strip()):
+            return None
+        package = f"{item['namespace']}.{item['name']}"
+        full = item["member"]
+        if not isinstance(full, str) or not full.startswith(package + "."):
+            return None
+        return {
+            "package": package,
+            # 仅旧修订会保存内核成员 version=null；实际启动一直使用 0.1.0。
+            "version": version if version is not None else "0.1.0",
+            "member": full[len(package) + 1 :],
+            "kind": item["type"],
+        }
+    if (
+        isinstance(item, dict)
+        and item.keys() == {"package", "version", "member", "kind"}
+        and all(isinstance(item[key], str) for key in ("package", "version", "member", "kind"))
+        and item["kind"] in {"operation", "skill", "mcp"}
+        and item["package"]
+        and item["version"]
+        and item["member"]
+    ):
+        return dict(item)
+    return None
+
 
 def _selected_members(template: list, request: Sequence[dict] | None) -> list[dict]:
-    available = {choice.ref: choice for choice in map(AbilityReference.model_validate, template)}
-    try:
-        selected = (
-            tuple(available.values())
-            if request is None
-            else tuple(AbilityReference.model_validate(item) for item in request)
-        )
-        choices = {}
-        for item in selected:
-            source = available.get(item.ref)
-            if source is None or item.kind != source.kind:
-                raise SubjectError("INVALID_ARGUMENT", "所选能力不属于该模板修订")
-            if item.ref in choices:
-                raise SubjectError("INVALID_ARGUMENT", "能力成员不能重复")
-            if "default_binding" not in item.model_fields_set:
-                item = source
-            elif item.default_binding is not None and source.default_binding is None:
-                raise SubjectError("INVALID_ARGUMENT", "创建时只能调整模板已有的默认绑定")
-            choices[item.ref] = item
-        indexed_bindings(
-            tuple(
-                (item.default_binding, item.ref)
-                for item in choices.values()
-                if item.default_binding is not None
-            )
-        )
-        return [
-            item.model_dump()
-            for item in sorted(
-                choices.values(), key=lambda choice: (choice.package, choice.version, choice.member)
-            )
-        ]
-    except CoreError as exc:
-        raise SubjectError(exc.code, str(exc)) from exc
-    except ValidationError as exc:
-        raise SubjectError("INVALID_ARGUMENT", "能力成员引用无效") from exc
+    """按模板可用成员核对实例选择，只生成 Core 的精确授予引用。"""
+    available: dict[tuple[str, str, str, str], dict] = {}
+    for entry in template:
+        grant = _grant_member(entry)
+        if grant is None:
+            raise SubjectError("INVALID_ARGUMENT", "模板成员定义无效")
+        key = grant["package"], grant["version"], grant["member"], grant["kind"]
+        available[key] = grant
+    items = available.values() if request is None else tuple(request)
+    choices = {}
+    for raw in items:
+        item = _grant_member(raw)
+        if item is None:
+            raise SubjectError("INVALID_ARGUMENT", "能力成员引用无效")
+        key = item["package"], item["version"], item["member"], item["kind"]
+        if key not in available:
+            raise SubjectError("INVALID_ARGUMENT", "所选能力不属于该模板修订")
+        if key in choices:
+            raise SubjectError("INVALID_ARGUMENT", "能力成员不能重复")
+        choices[key] = dict(available[key])
+    return [choices[key] for key in sorted(choices)]
 
 
 def _view(row: sqlite3.Row) -> dict:
@@ -170,7 +184,8 @@ class AgentStore:
             if old is None or old["agent_id"] is None:
                 require_project(self._db, project_id, writable=True)
             snapshot = self._templates.get(template_id=template_id, revision=template_revision)
-            selected = _selected_members(snapshot["abilities"], abilities)
+            selected = _selected_members(snapshot["available_members"], abilities)
+            visible = _selected_members(snapshot["available_members"], None)
             identity = {
                 "project_id": project_id,
                 "template_id": template_id,
@@ -191,11 +206,12 @@ class AgentStore:
             payload = {
                 "request_id": core_request,
                 "name": f"agent-{core_request}",
-                "model_endpoint": snapshot["endpoint_name"],
-                "system_prompt": snapshot["system_prompt"],
-                "max_iterations": snapshot["max_iterations"],
-                "communication_timeout": snapshot["communication_timeout"],
+                "model_endpoint": snapshot["model"]["endpoint_name"],
+                "system_prompt": snapshot["prompt"]["system_prompt"],
+                "max_iterations": snapshot["context_policy"]["max_iterations"],
+                "communication_timeout": snapshot["context_policy"]["communication_timeout"],
                 "abilities": selected,
+                "visible_abilities": visible,
             }
             self._db.execute(
                 "INSERT INTO agent_creations VALUES (?, ?, ?, ?, ?, NULL)",

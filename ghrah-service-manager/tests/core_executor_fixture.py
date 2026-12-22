@@ -4,9 +4,9 @@ import asyncio
 import os
 from dataclasses import asdict
 
-from ghrah.ability.records import ToolRef
-from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah_core.executor_registry import ACTION
+from ghrah.executor_registry import ACTION
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.agents.entity.managed_effects import ManagedCallAddress
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject

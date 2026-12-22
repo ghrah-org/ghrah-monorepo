@@ -448,6 +448,7 @@ export const AgentPanel = defineComponent({
         host: props.host, busy: command.busy.value,
         create: (input) => command.run("project-agent-create", { project_id: props.projectId, ...input },
           (result) => select((result as ProjectAgent).agent_id), true),
+        cancel: () => { creating.value = false; },
       }),
       h("div", { class: ["project-agent-layout", { "is-detail-open": selected.value !== null }] }, [
         h("div", { class: "project-agent-directory" }, [

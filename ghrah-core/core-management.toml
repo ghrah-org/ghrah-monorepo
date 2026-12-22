@@ -9,16 +9,16 @@ depends_on = ["ghrah-kernel"]
 outputs = ["dist/*.whl", "web/dist/ability.js"]
 
 [providers.core-abilities]
-module = "ghrah_core.project_runtime.core_management"
+module = "ghrah.project_runtime.core_management"
 provider = "core"
 kind = "core"
 
 [providers.core-abilities.schemes.ability]
 contract = "ghrah.abilities/v1"
 actions = [
-    "catalog_list", "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload", "agent_list", "ability_inspect",
-    "ability_grant", "ability_revoke", "ability_bind", "ability_unbind",
-    "ability_bindings", "ability_bindings_replace", "catalog_import_status", "import_begin", "import_append", "import_finish", "import_abort",
+    "catalog_list", "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload",
+    "agent_ability_update_members",
+    "catalog_import_status", "import_begin", "import_append", "import_finish", "import_abort",
     "register_executor", "admit_executor", "withdraw_executor",
 ]
 
@@ -51,8 +51,7 @@ actions = [
     "project_agent_branch_transcript",
     "project_agent_chain_branches", "project_agent_chain_history", "project_agent_chain_node",
     "project_agent_chain_topology", "project_agent_chain_turn",
-    "project_agent_ability_list", "project_agent_ability_grant", "project_agent_ability_revoke",
-    "project_agent_ability_bind", "project_agent_ability_unbind",
+    "project_agent_ability_list", "agent_ability_update_members",
     "project_agent_chain_fork",
     "project_agent_branch_configuration", "project_agent_branch_configure",
     "project_agent_branch_update",

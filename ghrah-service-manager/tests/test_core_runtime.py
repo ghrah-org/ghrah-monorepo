@@ -1,5 +1,4 @@
 import asyncio
-import base64
 import hashlib
 import json
 import os
@@ -10,13 +9,11 @@ from contextlib import asynccontextmanager, closing
 from dataclasses import asdict
 from multiprocessing import Pipe
 from pathlib import Path
-from zipfile import ZipFile
 
 import pytest
 from aiohttp import web
 from core_executor_fixture import CONTRACT, REF
 from fixture_manifest import load_manifest
-from ghrah.agents.ask import ASK
 from ghrah_kernel.client import RemoteError, RpcClient
 from ghrah_kernel.endpoint import AsyncEndpoint
 from ghrah_kernel.integration.assembly import host_configuration
@@ -132,8 +129,8 @@ actions = ["execute"]
 subject = "operator"
 resource = "core-runtime"
 actions = [
-  "agent_list", "ability_revoke", "open_branch", "grant_tool", "bind_tool", "run_turn", "read_turn",
-  "tool_configuration", "register_executor", "read_human_input",
+  "open_branch", "run_turn", "read_turn",
+  "register_executor", "read_human_input",
   # 即使误配了控制权限，命名入口也不能发放 Init 专用动作。
   "admit_executor", "withdraw_executor",
   "catalog_list", "catalog_member", "catalog_reload", "catalog_import_status",
@@ -232,53 +229,6 @@ async def _core_host(distribution):
         await kernel.aclose()
         await asyncio.gather(*(client.aclose() for client in clients))
     assert kernel.report()["stats"]["domains_live"] == 0
-
-
-async def test_core_publishes_headless_ability_management_and_installs_skill(tmp_path):
-    distribution = load_manifest(_manifest(tmp_path, "http://127.0.0.1:1/unused"))
-    archive = tmp_path / "sample.zip"
-    with ZipFile(archive, "w") as bundle:
-        bundle.writestr(
-            "SKILL.md", "---\nname: sample\ndescription: Sample content\n---\n# Sample\n"
-        )
-    ref = {"package": "sample", "version": "0.1.0", "member": "sample"}
-    async with _core_host(distribution) as (manager, connect):
-        assert {
-            name for name, item in manager.runtime_status().items() if item["phase"] == "ready"
-        } == {
-            "names",
-            "core-runtime",
-        }
-        responder = await connect("responder", "peer")
-        with pytest.raises(RemoteError):
-            await responder.open("/scheme/ability/default", actions=["import_begin"])
-
-        operator = await connect("operator", "peer")
-        handle = await operator.open("/scheme/ability/default")
-        assert (await operator.call(handle, "catalog_import_status", {}))["enabled"]
-        token = (await operator.call(handle, "import_begin", {"filename": archive.name}))[
-            "upload_id"
-        ]
-        await operator.call(
-            handle,
-            "import_append",
-            {
-                "upload_id": token,
-                "data": base64.b64encode(archive.read_bytes()).decode(),
-            },
-        )
-        receipt = await operator.call(handle, "import_finish", {"upload_id": token})
-        assert receipt["full_name"] == ref["package"] and receipt["version"] == ref["version"]
-        member = await operator.call(handle, "catalog_member", {"ref": ref})
-        assert member["ref"] == ref and member["type"] == "skill"
-        reloaded = await operator.call(
-            handle, "catalog_reload", {"package": "sample", "version": "0.1.0"}
-        )
-        assert reloaded["package_digest"] == receipt["package_digest"]
-        await manager.disable("core-runtime")
-        await manager.enable("core-runtime")
-        reopened = await operator.open("/scheme/ability/default")
-        assert await operator.call(reopened, "catalog_member", {"ref": ref}) == member
 
 
 async def _operator_calls(manager, operator):
@@ -405,152 +355,3 @@ async def _exercise(distribution, tmp_path, requests, replies):
             ).fetchall()
         assert [json.loads(row[0]) for row in rows] == [replies["重连后"]]
         assert set(manager._running["core-runtime"].handles) == {"agent", "ability", "message"}
-        (agent,) = (await call("agent_list"))["items"]
-        assert await call("ability_revoke", agent_id=agent["agent_id"], ref=asdict(REF)) == {
-            "allowed": False
-        }
-        await turn(tools, "revoked", "文本撤权后")
-        assert [tool["function"]["name"] for tool in requests["文本撤权后"]] == ["branch_info"]
-
-
-@pytest.mark.parametrize("answer_channel", [True, False], ids=["independent-reply", "no-channel"])
-async def test_core_ask_waits_and_resumes_through_independent_input(
-    tmp_path, monkeypatch, answer_channel
-):
-    paths = [str(Path(__file__).parent), *[str(path) for path in ROOT.glob("ghrah-*/src")]]
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(paths))
-    questions = [{"id": "destination", "kind": "text", "prompt": "去哪里？"}]
-    answers = [{"id": "destination", "text": "上海"}]
-    received = []
-    functions = []
-
-    async def model(request):
-        body = await request.json()
-        last = body["messages"][-1]
-        if last["role"] == "tool":
-            received.append((last["tool_call_id"], json.loads(last["content"])))
-            message = {"content": "查询完成"}
-        elif last["content"] == "询问目的地":
-            functions.append([item["function"]["name"] for item in body["tools"]])
-            message = {
-                "tool_calls": [
-                    {
-                        "id": "original-ask",
-                        "type": "function",
-                        "function": {
-                            "name": "ask",
-                            "arguments": json.dumps({"questions": questions}),
-                        },
-                    }
-                ]
-            }
-        else:
-            message = {"content": "文本照常完成"}
-        return web.json_response({"choices": [{"message": message}]})
-
-    app = web.Application()
-    app.router.add_post("/v1/chat/completions", model)
-    server = web.AppRunner(app)
-    await server.setup()
-    try:
-        await web.TCPSite(server, "127.0.0.1", 0).start()
-        manifest = _manifest(
-            tmp_path, f"http://127.0.0.1:{server.addresses[0][1]}/v1/chat/completions"
-        )
-        if answer_channel:
-            with manifest.open("a") as file:
-                file.write("""
-[[access]]
-subject = "responder"
-resource = "core-runtime"
-actions = ["read_human_input", "respond_human_input"]
-""")
-        async with _core_host(load_manifest(manifest)) as (manager, connect):
-            assert {
-                name
-                for name, state in manager.runtime_status().items()
-                if state["phase"] == "ready"
-            } == {"names", "core-runtime"}
-            operator = await connect("operator", "peer")
-            path = "/scheme/message/default"
-            call = await _operator_calls(manager, operator)
-            await call("grant_tool", ref=asdict(ASK))
-            await call("bind_tool", ref=asdict(ASK), name="ask")
-            branch = (await call("open_branch", name="ask", request_id="ask"))["branch_id"]
-            other = (await call("open_branch", name="other", request_id="other"))["branch_id"]
-            turn = await call(
-                "run_turn", branch_id=branch, request_id="question", text="询问目的地"
-            )
-            assert turn["message"]["room"] is None
-            assert functions == [["ask"]]
-            turn_id = turn["turn_id"]
-            target = {"branch_id": branch, "turn_id": turn_id}
-            if not answer_channel:
-                assert turn["delivery"]["state"] == "completed"
-                assert received == [("original-ask", {"error": "HUMAN_INPUT_UNAVAILABLE"})]
-                with pytest.raises(RemoteError) as missing:
-                    await call("read_human_input", **target)
-                assert missing.value.code == "NOT_FOUND"
-                return
-
-            assert turn["delivery"]["state"] == "paused"
-            assert turn["delivery"]["error"] == "WAITING_HUMAN_INPUT"
-            request = await call("read_human_input", **target)
-            assert request["status"] == "pending"
-            assert request["call_id"] == "original-ask" and request["turn_id"] == turn_id
-            assert request["prompt"] == {"questions": questions}
-            assert not received
-            plain = await call("run_turn", branch_id=other, request_id="plain", text="纯文本")
-            assert plain["reply"]["text"] == "文本照常完成"
-            with pytest.raises(RemoteError) as denied:
-                await operator.open(path, actions=["respond_human_input"])
-            assert denied.value.code == "ACCESS_DENIED"
-
-            await manager.stop("core-runtime")
-            await manager.start("core-runtime")
-            call = await _operator_calls(manager, operator)
-            assert await call("read_human_input", **target) == request
-            responder = await connect("responder", "peer")
-            answer_handle = await responder.open(path, actions=["respond_human_input"])
-            payload = {**target, "request_id": request["request_id"], "answers": answers}
-            for change, expected in (
-                ({"branch_id": other}, "NOT_FOUND"),
-                ({"turn_id": plain["turn_id"]}, "NOT_FOUND"),
-                ({"answers": []}, "INVALID_ARGUMENT"),
-            ):
-                with pytest.raises(RemoteError) as rejected:
-                    await responder.call(
-                        answer_handle, "respond_human_input", {**payload, **change}
-                    )
-                assert rejected.value.code == expected
-            assert (await call("read_human_input", **target))["status"] == "pending"
-            receipts = await asyncio.gather(
-                *(responder.call(answer_handle, "respond_human_input", payload) for _ in range(2))
-            )
-            assert receipts == [dict(request_id=request["request_id"], status="responded")] * 2
-
-            async with asyncio.timeout(5):
-                while (resumed := await call("read_turn", turn_id=turn_id))["reply"] is None:
-                    await asyncio.sleep(0.02)
-            assert resumed["reply"]["text"] == "查询完成"
-            assert resumed["delivery"]["execution_generation"] == 2
-            assert (await call("read_human_input", **target))["status"] == "responded"
-            with pytest.raises(RemoteError) as conflict:
-                await responder.call(
-                    answer_handle, "respond_human_input", {**payload, "answers": None}
-                )
-            assert conflict.value.code == "IDEMPOTENCY_CONFLICT"
-            assert functions == [["ask"]]
-            assert received == [("original-ask", {**receipts[0], "answers": answers})]
-            with closing(sqlite3.connect(tmp_path / "core/core.sqlite3")) as db:
-                ((call_id, state, result),) = db.execute(
-                    "SELECT call_id, state, result FROM managed_tool_calls WHERE turn_id = ?",
-                    (turn_id,),
-                ).fetchall()
-                assert (call_id, state, json.loads(result)) == (
-                    "original-ask",
-                    "returned",
-                    received[0][1],
-                )
-    finally:
-        await server.cleanup()

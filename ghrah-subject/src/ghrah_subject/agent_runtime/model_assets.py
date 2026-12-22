@@ -4,7 +4,10 @@ import base64
 import binascii
 from collections.abc import Awaitable, Callable
 
-from ghrah.chat.actor import Message, ModelError
+from ghrah.legacy.chat.actor import (
+    Message,
+    ModelError,
+)
 
 MAX_MODEL_ASSET_BYTES = 12 << 20
 MAX_TEXT_FILE_BYTES = 64 << 10

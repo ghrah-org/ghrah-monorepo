@@ -5,18 +5,29 @@ from runpy import run_path
 
 import pytest
 import yaml
-from ghrah.ability.execution.trust import ExecutablePin
-from ghrah.ability.package.sources import capture_packages
-from ghrah.ability.records import AbilityPackage, ToolSpec
-from ghrah.agents.managed_effects import DIRECTED_SEND
-from ghrah_core import open_core
-from ghrah_core.ability.builtin.core_tools import core_tools
-from ghrah_core.ability.package.digest import collect_files, tree_digest
-from ghrah_core.ability.package.library import AbilityLibrary
-from ghrah_core.ability.package.lock import InstallSource, McpLock, read_lock, write_lock
-from ghrah_core.ability_records import ToolRef
-from ghrah_core.agent_directory import AgentTemplate
-from ghrah_core.errors import CoreError
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.execution.trust import ExecutablePin
+from ghrah.legacy.ability.package.digest import (
+    collect_files,
+    tree_digest,
+)
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.package.lock import (
+    InstallSource,
+    McpLock,
+    read_lock,
+    write_lock,
+)
+from ghrah.legacy.ability.package.sources import capture_packages
+from ghrah.legacy.ability.records import (
+    AbilityPackage,
+    ToolRef,
+    ToolSpec,
+)
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.managed_effects import DIRECTED_SEND
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 
 
 @pytest.fixture
@@ -83,7 +94,7 @@ async def test_installed_versions_load_verified_python_and_skill(tmp_path, insta
 
             older = next(tool for tool in core.abilities.tools(run) if tool.name == "render_0")
             helper = older_path / "operations/_helper.py"
-            helper.write_text("PREFIX = 'changed'\n")
+            helper.write_text("PREFIX = 'changed'\n", encoding="utf-8", newline="\n")
             with pytest.raises(CoreError, match="摘要已改变"):
                 await core.abilities.execute(run, older, {"text": "a"})
             library.reload()
@@ -91,7 +102,10 @@ async def test_installed_versions_load_verified_python_and_skill(tmp_path, insta
             assert library.member_status(older.ref, agent.agent_id) is None
             assert library.member(older.ref)["problem"] == "lock_digest_mismatch"
             assert core.abilities.explain(agent.agent_id, older.ref).allowed
-            assert [tool.name for tool in core.abilities.tools(run)] == ["render_1"]
+            with pytest.raises(CoreError) as missing:
+                core.abilities.tools(run)
+            assert missing.value.code == "BOUND_MEMBER_MISSING"
+            assert "example.report@0.2.0/example.report.render" in str(missing.value)
             lock_path = older_path.parent / "0.2.0.lock.yaml"
             files = collect_files(older_path)
             write_lock(
@@ -113,10 +127,10 @@ async def test_installed_versions_load_verified_python_and_skill(tmp_path, insta
         library = AbilityLibrary(core, root, core_tools, python_readonly=pins)
         try:
             assert library.groups()["groups"][0]["versions"][0]["problem"] == "definition_changed"
-            assert all(
-                row.name != "render_0"
-                for row in core.abilities.tools(core.agents.attach_run(agent.agent_id, "run-2"))
-            )
+            with pytest.raises(CoreError) as missing:
+                core.abilities.tools(core.agents.attach_run(agent.agent_id, "run-2"))
+            assert missing.value.code == "BOUND_MEMBER_MISSING"
+            assert "example.report@0.2.0/example.report.render" in str(missing.value)
         finally:
             library.close()
 
@@ -154,7 +168,7 @@ def test_v1_installed_definitions_and_mcp_snapshots_share_operation_type(tmp_pat
             }
         },
     }
-    definition.write_text(yaml.safe_dump(raw))
+    definition.write_text(yaml.safe_dump(raw), encoding="utf-8", newline="\n")
     lock_file = path.parent / "1.0.0.lock.yaml"
     original = read_lock(lock_file)
     files = collect_files(path)
@@ -168,7 +182,7 @@ def test_v1_installed_definitions_and_mcp_snapshots_share_operation_type(tmp_pat
     operation = raw["members"]["operations"]["render"]
     del operation["entry"]
     operation["mcp"] = {"server": "demo", "tool": "remote_render", "read_only": True}
-    (mcp / "ability.yaml").write_text(yaml.safe_dump(raw))
+    (mcp / "ability.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8", newline="\n")
     files = collect_files(mcp)
     write_lock(
         mcp.parent / "1.0.0.lock.yaml",
@@ -266,7 +280,7 @@ def test_installed_identity_cannot_replace_builtin_on_first_load(tmp_path, insta
         member.update(namespace="ghrah", name="core")
         member["member"] = member["member"].replace("example.report.", "ghrah.core.")
         member["data"]["path"] = member["data"]["path"].replace("example/report/", "ghrah/core/")
-    index.write_text(yaml.safe_dump(raw))
+    index.write_text(yaml.safe_dump(raw), encoding="utf-8", newline="\n")
     files = collect_files(source)
     lock = read_lock(source.parent / "0.1.0.lock.yaml")
     target = root / "ghrah/core/0.1.0"

@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from time import time
 
-from ghrah.errors import CoreError
+from ghrah.legacy.errors import CoreError
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from . import fs_paths
