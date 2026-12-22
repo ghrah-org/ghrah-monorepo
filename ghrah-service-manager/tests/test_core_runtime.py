@@ -16,9 +16,9 @@ import pytest
 from aiohttp import web
 from core_executor_fixture import CONTRACT, REF
 from fixture_manifest import load_manifest
-from ghrah_core.agent_management import ACTIONS as AGENT_ACTIONS
-from ghrah_core.message_management import ACTIONS as MESSAGE_ACTIONS
-from ghrah_core.minimal_agent import ensure_agent
+from ghrah.agent_management import ACTIONS as AGENT_ACTIONS
+from ghrah.message_management import ACTIONS as MESSAGE_ACTIONS
+from ghrah.minimal_agent import ensure_agent
 from ghrah_kernel.client import RemoteError, RpcClient
 from ghrah_kernel.endpoint import AsyncEndpoint
 from ghrah_kernel.integration.assembly import host_configuration

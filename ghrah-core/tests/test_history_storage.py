@@ -6,12 +6,12 @@ from contextlib import closing
 from dataclasses import asdict
 
 import pytest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.agents.management import AgentManagement
-from ghrah.core import open_core
-from ghrah.errors import CoreError
-from ghrah_core.agent_management import AgentProvider
+from ghrah.agent_management import AgentProvider
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.agents.service.management import AgentManagement
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 from test_iteration_inputs import _session
 
 

@@ -2,16 +2,16 @@ import json
 import sqlite3
 
 import pytest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import ToolRef
-from ghrah.agents.management import AgentManagement
-from ghrah.communication.records import BranchTarget, RoomAddress
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
-from ghrah_core.project_runtime.contracts import SUBJECT_PRINCIPAL
-from ghrah_core.project_runtime.project_agents import ProjectAgents
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.agents.service.management import AgentManagement
+from ghrah.legacy.communication.records import BranchTarget, RoomAddress
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.project_runtime.contracts import SUBJECT_PRINCIPAL
+from ghrah.project_runtime.project_agents import ProjectAgents
 from ghrah_subject.agent_store import AgentStore
 from ghrah_subject.projects import Projects
 from ghrah_subject.storage import SubjectError, open_database

@@ -6,19 +6,19 @@ from contextlib import closing
 from dataclasses import replace
 
 import pytest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.component_tools import ComponentAbility, ExecutorInstance
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.model_usage import MeteredReply
-from ghrah.agents.turn_executor import TurnSignal
-from ghrah.agents.turn_state import ToolCall, ToolResult
-from ghrah.chat.actor import Message
-from ghrah.communication.records import BranchTarget
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.component_tools import ComponentAbility, ExecutorInstance
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.records import AbilityPackage, ToolRef, ToolSpec
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.model_usage import MeteredReply
+from ghrah.legacy.agents.entity.turn_state import ToolCall, ToolResult
+from ghrah.legacy.agents.service.turn_signal import TurnSignal
+from ghrah.legacy.chat.actor import Message
+from ghrah.legacy.communication.records import BranchTarget
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 
 DEFINITION = b"""
 format: ghrah.ability-definition

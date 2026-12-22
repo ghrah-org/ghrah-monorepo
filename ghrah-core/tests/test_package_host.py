@@ -10,22 +10,22 @@ from pathlib import Path
 from runpy import run_path
 
 import pytest
-from ghrah.ability.builtin.core_host import BRANCH_INFO
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.execution.trust import ExecutablePin, ScriptPin
-from ghrah.ability.package.host import PackageHost
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.package.lock import read_lock
-from ghrah.ability.records import ToolRef
-from ghrah.ability.system_entries import EXECUTE_TOOL, SKILL_LOAD, SKILL_RUN, SKILL_SEARCH
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.turn_executor import TurnSignal
-from ghrah.agents.turn_state import ToolCall
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
-from ghrah.mcp.runtime import Endpoint, McpTools
+from ghrah.builtin_abilities import core_tools
+from ghrah.builtin_abilities.core_host import BRANCH_INFO
+from ghrah.legacy.ability.execution.trust import ExecutablePin, ScriptPin
+from ghrah.legacy.ability.package.host import PackageHost
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.package.lock import read_lock
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.ability.system_entries import EXECUTE_TOOL, SKILL_LOAD, SKILL_RUN, SKILL_SEARCH
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.managed_effects import ManagedCallAddress
+from ghrah.legacy.agents.entity.turn_state import ToolCall
+from ghrah.legacy.agents.service.turn_signal import TurnSignal
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.legacy.mcp.runtime import Endpoint, McpTools
 from test_execution_sources import CONVERSATION, LOCAL, SKILL, Model, _claim
 
 
@@ -39,8 +39,13 @@ def _install(root, ref):
 @pytest.mark.parametrize("forwarded", [False, True], ids=["bound", "on-demand"])
 async def test_package_routes_original_model_call(tmp_path, forwarded):
     root = tmp_path / "installed"
-    db = tmp_path / "core.db"
     pin = _install(root, LOCAL)
+    await _check_model_call(tmp_path, forwarded, pin)
+
+
+async def _check_model_call(tmp_path, forwarded, pin):
+    root = tmp_path / "installed"
+    db = tmp_path / "core.db"
     with (
         open_core(db, templates=(AgentTemplate("worker"),)) as core,
         closing(
@@ -89,6 +94,7 @@ async def test_package_routes_original_model_call(tmp_path, forwarded):
             assert values == {call.call_id: expected, "probe": identity}
 
         result = await core.run_claim(claim, Model((call, probe), check), TurnSignal())
+        assert result.reply is not None, result.delivery.error
         assert result.reply.text == "完成"
         with closing(sqlite3.connect(db)) as con:
             rows = con.execute(

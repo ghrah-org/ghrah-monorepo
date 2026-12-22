@@ -5,10 +5,14 @@ from dataclasses import dataclass
 from inspect import Parameter, signature
 from typing import Annotated, Literal, NotRequired, TypedDict, get_type_hints
 
-from ghrah.ability.records import JsonValue
-from ghrah.agents.agent_state import AgentState
-from ghrah.agents.chain_records import ActionNode, AgentEvent
-from ghrah.agents.history.records import (
+from ghrah.agent_management import HISTORY_FRAGMENT_SIZE, HISTORY_HANDLERS
+from ghrah.legacy.ability.records import JsonValue
+from ghrah.legacy.agents.entity.model_usage import TokenUsage
+from ghrah.legacy.agents.entity.turn_contracts import TurnToolPolicy
+from ghrah.legacy.agents.entity.turn_state import ToolCall
+from ghrah.legacy.agents.service.agent_state import AgentState
+from ghrah.legacy.agents.service.chain_records import ActionNode, AgentEvent
+from ghrah.legacy.agents.service.history.records import (
     Attempt,
     Consumption,
     InputWait,
@@ -16,10 +20,6 @@ from ghrah.agents.history.records import (
     Progress,
     ToolCallFact,
 )
-from ghrah.agents.model_usage import TokenUsage
-from ghrah.agents.turn_contracts import TurnToolPolicy
-from ghrah.agents.turn_state import ToolCall
-from ghrah_core.agent_management import HISTORY_FRAGMENT_SIZE, HISTORY_HANDLERS
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
 Position = Annotated[int, Field(ge=0, lt=2**63)]

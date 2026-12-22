@@ -8,12 +8,12 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.tool_approval import ApprovedPlan, DirectPlan
-from ghrah.core import open_core
-from ghrah.errors import CoreError
-from ghrah_core.executor_registry import ExecutorRegistry
-from ghrah_core.project_runtime.workspace_publication import workspace_definitions
+from ghrah.executor_registry import ExecutorRegistry
+from ghrah.legacy.agents.entity.managed_effects import ManagedCallAddress
+from ghrah.legacy.agents.entity.tool_approval import ApprovedPlan, DirectPlan
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.project_runtime.workspace_publication import workspace_definitions
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import Subject
 from ghrah_kernel.provider import ProviderFault

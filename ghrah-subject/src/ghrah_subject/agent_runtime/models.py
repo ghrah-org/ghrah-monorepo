@@ -13,20 +13,17 @@ from urllib.parse import urlsplit
 
 from agentconf.models.resolved import ResolvedModelEndpoint
 from aiohttp import ClientConnectionError, ClientError, ClientSession, ClientTimeout
-from ghrah.agents.model_options import ModelOptions
-from ghrah.agents.model_tool_wire import (
-    ToolDefinition,
+from ghrah.legacy.agents.entity.model_options import ModelOptions
+from ghrah.legacy.agents.entity.model_tool_wire import ToolDefinition
+from ghrah.legacy.agents.entity.turn_state import ModelInput
+from ghrah.legacy.agents.service.model_tool_wire import (
     input_wire,
     read_chat_calls,
     read_responses_calls,
     tool_body,
 )
-from ghrah.agents.turn_state import ModelInput
-from ghrah.chat.actor import Message, ModelError, TextModel
-from ghrah_core.project_runtime.endpoint_token_budget import (
-    FALLBACK_OUTPUT_TOKENS,
-    EndpointTokenLimits,
-)
+from ghrah.legacy.chat.actor import Message, ModelError, TextModel
+from ghrah.project_runtime.endpoint_token_budget import FALLBACK_OUTPUT_TOKENS, EndpointTokenLimits
 
 from .endpoint_options import CHAT, MESSAGES, RESPONSES, model_parameters
 from .model_assets import MAX_MODEL_ASSET_BYTES, ReadBlock, model_content

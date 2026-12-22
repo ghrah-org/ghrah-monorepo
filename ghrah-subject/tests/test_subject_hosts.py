@@ -5,13 +5,13 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
-from ghrah.ability.host import HostOffer
-from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.core import open_core
-from ghrah.errors import CoreError
-from ghrah_core.executor_registry import ACTION, EXECUTE, PLAN, ExecutorRegistry
-from ghrah_core.host_artifacts import executor_publishers
-from ghrah_core.project_runtime.workspace_publication import TARGET, workspace_definitions
+from ghrah.executor_registry import ACTION, EXECUTE, PLAN, ExecutorRegistry
+from ghrah.host_artifacts import executor_publishers
+from ghrah.legacy.ability.host import HostOffer
+from ghrah.legacy.agents.entity.managed_effects import ManagedCallAddress
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.project_runtime.workspace_publication import TARGET, workspace_definitions
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import Subject
 from ghrah_subject import __file__ as subject_file

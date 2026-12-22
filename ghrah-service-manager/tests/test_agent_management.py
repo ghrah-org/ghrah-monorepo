@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 from aiohttp import web
 from fixture_manifest import load_manifest
-from ghrah.core import open_core
-from ghrah_core.agent_management import ACTIONS
+from ghrah.agent_management import ACTIONS
+from ghrah.legacy.core import open_core
 from ghrah_kernel.client import RemoteError
 from test_core_runtime import ROOT, _core_host
 

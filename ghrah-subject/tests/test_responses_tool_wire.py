@@ -3,12 +3,19 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from ghrah.agents.model_tool_wire import (
+from ghrah.legacy.agents.entity.turn_state import (
+    ToolCall,
+    ToolResult,
+)
+from ghrah.legacy.agents.service.model_tool_wire import (
     read_responses_calls,
     responses_dialogue,
 )
-from ghrah.agents.turn_state import ToolCall, ToolResult
-from ghrah.chat.actor import Message, ModelError
+from ghrah.legacy.chat.actor import (
+    Message,
+    ModelError,
+)
+from ghrah.legacy.chat.content import ContentBlock
 from ghrah_subject.agent_runtime.endpoint_options import RESPONSES
 from ghrah_subject.agent_runtime.models import EndpointModel
 
@@ -177,3 +184,70 @@ def test_responses_large_arguments_and_results_round_trip():
     dialogue, _ = responses_dialogue((*calls, ToolResult("large", payload)))
     assert json.loads(dialogue[0]["arguments"]) == payload
     assert json.loads(dialogue[1]["output"]) == payload
+
+
+async def test_responses_tool_step_aligns_assets_with_source_messages():
+    seen = []
+
+    @asynccontextmanager
+    async def post(url, *, json, **_kwargs):
+        seen.append((url, json))
+        result = {
+            "status": "completed",
+            "output": [{"type": "message", "content": [{"type": "output_text", "text": "已读取"}]}],
+            "usage": {"input_tokens": 12, "output_tokens": 4},
+        }
+        yield SimpleNamespace(status=200, json=AsyncMock(return_value=result))
+
+    model = object.__new__(EndpointModel)
+    model.session = SimpleNamespace(post=post)
+    model.model = "test-model"
+    model.url = "https://example.test/v1/responses"
+    model.headers = model.query = model.timeout = model.token_limits = None
+    model.parameters = {}
+    model.format = RESPONSES
+    model.supports_tool_calls = True
+    model.supports_vision = None
+    inputs = (
+        Message("system", "系统"),
+        Message("user", "请看附件", (ContentBlock("text", "请看附件"),)),
+        ToolCall("call_a", "read_file", {"file_path": "README.md"}, "我先读取文件"),
+        ToolCall("call_b", "search_files", {"path": ".", "pattern": "TODO"}),
+        ToolResult("call_a", {"error": "TOOL_UNAVAILABLE"}),
+        ToolResult("call_b", {"error": "TOOL_UNAVAILABLE"}),
+    )
+    reply = await model.generate_tool_step(
+        inputs,
+        ({"name": "read_file", "description": "读取文件", "parameters": {"type": "object"}},),
+        "token",
+        AsyncMock(),
+    )
+    assert reply.error is None
+    assert reply.text == "已读取"
+    _, body = seen[0]
+    assert body["input"] == [
+        {"role": "user", "content": [{"type": "input_text", "text": "请看附件"}]},
+        {"role": "assistant", "content": "我先读取文件"},
+        {
+            "type": "function_call",
+            "call_id": "call_a",
+            "name": "read_file",
+            "arguments": '{"file_path":"README.md"}',
+        },
+        {
+            "type": "function_call",
+            "call_id": "call_b",
+            "name": "search_files",
+            "arguments": '{"path":".","pattern":"TODO"}',
+        },
+        {
+            "type": "function_call_output",
+            "call_id": "call_a",
+            "output": '{"error":"TOOL_UNAVAILABLE"}',
+        },
+        {
+            "type": "function_call_output",
+            "call_id": "call_b",
+            "output": '{"error":"TOOL_UNAVAILABLE"}',
+        },
+    ]

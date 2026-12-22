@@ -5,11 +5,16 @@ from contextlib import closing, contextmanager
 from dataclasses import asdict, replace
 
 import pytest
-from ghrah.agents.agent_state import Context, ContextEntry
-from ghrah.agents.branch_configuration import BranchConfiguration, ConfigurationSnapshot
-from ghrah.agents.chain_records import ActionNode, AgentEvent
-from ghrah.agents.history import HistoryQueries
-from ghrah.agents.history.records import (
+from ghrah.legacy.agents.entity.branch_configuration import (
+    BranchConfiguration,
+    ConfigurationSnapshot,
+)
+from ghrah.legacy.agents.entity.turn_contracts import TurnToolPolicy
+from ghrah.legacy.agents.entity.turn_state import ExecutionCheckpoint
+from ghrah.legacy.agents.service.agent_state import Context, ContextEntry
+from ghrah.legacy.agents.service.chain_records import ActionNode, AgentEvent
+from ghrah.legacy.agents.service.history import HistoryQueries
+from ghrah.legacy.agents.service.history.records import (
     Attempt,
     Consumption,
     IterationIndex,
@@ -17,19 +22,17 @@ from ghrah.agents.history.records import (
     Progress,
     ToolCallFact,
 )
-from ghrah.agents.turn_contracts import TurnToolPolicy
-from ghrah.agents.turn_state import ExecutionCheckpoint
-from ghrah.chat.actor import Message
-from ghrah.communication.records import (
+from ghrah.legacy.chat.actor import Message
+from ghrah.legacy.communication.records import (
     DeliveryRecord,
     DeliveryState,
     MessageKind,
     MessageRecord,
     TurnRecord,
 )
-from ghrah.errors import CoreError
-from ghrah.persistence.action_chain_nodes import ActionNodes
-from ghrah.persistence.history import SQLiteHistory
+from ghrah.legacy.errors import CoreError
+from ghrah.legacy.persistence.action_chain_nodes import ActionNodes
+from ghrah.legacy.persistence.history import SQLiteHistory
 from test_history_storage import _Model
 from test_iteration_inputs import _session
 

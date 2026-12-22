@@ -9,14 +9,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import yaml
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import ToolRef
-from ghrah.agents.management import AgentManagement
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
-from ghrah_core.agent_management import HISTORY, AgentProvider
+from ghrah.agent_management import HISTORY, AgentProvider
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.agents.service.management import AgentManagement
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parents[1]

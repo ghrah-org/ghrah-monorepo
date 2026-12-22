@@ -3,10 +3,10 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-from ghrah_core.actor import ActorAgent, ModelError
-from ghrah_core.chat import open_chat
-from ghrah_core.messages import InputError, Submission
-from ghrah_core.store import open_store
+from ghrah.legacy.chat import open_chat
+from ghrah.legacy.chat.actor import ActorAgent, ModelError
+from ghrah.legacy.chat.store import open_store
+from ghrah.legacy.communication.submission import InputError, Submission
 
 
 async def state(chat, index, expected):

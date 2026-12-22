@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from time import time
 
-from ghrah.agents.tool_approval import DirectPlan
+from ghrah.legacy.agents.entity.tool_approval import DirectPlan
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .fs_tools import WorkspaceFileScope, read

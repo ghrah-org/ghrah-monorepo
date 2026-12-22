@@ -4,15 +4,15 @@ import sys
 from pathlib import Path
 
 import yaml
-from ghrah.ability.package.digest import DIGEST_ALGORITHM, collect_files, tree_digest
-from ghrah.ability.package.lock import (
+from ghrah.legacy.ability.package.digest import DIGEST_ALGORITHM, collect_files, tree_digest
+from ghrah.legacy.ability.package.lock import (
     InstallLock,
     InstallSource,
     McpLock,
     lock_filename,
     write_lock,
 )
-from ghrah.ability.package.schema_fields import DEFAULT_EXECUTION
+from ghrah.legacy.ability.package.schema_fields import DEFAULT_EXECUTION
 
 SCHEMA = {
     "type": "object",
@@ -21,7 +21,7 @@ SCHEMA = {
     "additionalProperties": False,
 }
 PYTHON = """from pydantic import BaseModel
-from ghrah.types.results import ActionOutcome, ActionResult
+from ghrah.legacy.types.results import ActionOutcome, ActionResult
 from ._helper import PREFIX
 
 class Input(BaseModel, extra="forbid"):
@@ -40,13 +40,15 @@ async def execute(call, services):
 """
 
 
-def install_fixture(root: Path, version: str, *, with_scripts: bool = False) -> Path:
+def install_fixture(
+    root: Path, version: str, *, with_scripts: bool = False, python_source: str = PYTHON
+) -> Path:
     """创建一个 Operation 和两个 Skill 的旧版安装。"""
     package = "example/report"
     target = root / package / version
     operations = target / "operations"
     operations.mkdir(parents=True)
-    (operations / "render.py").write_text(PYTHON, encoding="utf-8", newline="\n")
+    (operations / "render.py").write_text(python_source, encoding="utf-8", newline="\n")
     (operations / "_helper.py").write_text(
         f"PREFIX = {version!r}\n", encoding="utf-8", newline="\n"
     )

@@ -5,18 +5,17 @@ from runpy import run_path
 
 import pytest
 import yaml
-from ghrah.ability.execution.trust import ExecutablePin
-from ghrah.ability.package.sources import capture_packages
-from ghrah.ability.records import AbilityPackage, ToolSpec
-from ghrah.agents.managed_effects import DIRECTED_SEND
-from ghrah_core import open_core
-from ghrah_core.ability.builtin.core_tools import core_tools
-from ghrah_core.ability.package.digest import collect_files, tree_digest
-from ghrah_core.ability.package.library import AbilityLibrary
-from ghrah_core.ability.package.lock import InstallSource, McpLock, read_lock, write_lock
-from ghrah_core.ability_records import ToolRef
-from ghrah_core.agent_directory import AgentTemplate
-from ghrah_core.errors import CoreError
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.execution.trust import ExecutablePin
+from ghrah.legacy.ability.package.digest import collect_files, tree_digest
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.package.lock import InstallSource, McpLock, read_lock, write_lock
+from ghrah.legacy.ability.package.sources import capture_packages
+from ghrah.legacy.ability.records import AbilityPackage, ToolRef, ToolSpec
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.managed_effects import DIRECTED_SEND
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 
 
 @pytest.fixture

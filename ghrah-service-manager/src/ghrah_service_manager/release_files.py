@@ -142,6 +142,28 @@ class ReleaseFiles:
         top = parts[0]
         package_paths = entries.intersection({f"{top}.py", f"{top}/__init__.py"})
         spec = importlib.util.find_spec(top)
-        locations = {(installed_root / member).resolve() for member in package_paths}
-        if spec is None or not spec.origin or Path(spec.origin).resolve() not in locations:
+        if spec is None:
             raise ValueError(f"当前 Python 加载的入口包与本代不一致：{top}")
+        if spec.origin:
+            locations = {(installed_root / member).resolve() for member in package_paths}
+            if Path(spec.origin).resolve() not in locations:
+                raise ValueError(f"当前 Python 加载的入口包与本代不一致：{top}")
+            return
+        # PEP 420 命名空间包没有 __init__.py，origin 为 None。此时必须确认
+        # 导入搜索路径确实包含本代安装的目录，并确认目标模块解析到本代文件。
+        namespace_paths = {
+            Path(location).resolve() for location in spec.submodule_search_locations or ()
+        }
+        if (installed_root / top).resolve() not in namespace_paths:
+            raise ValueError(f"当前 Python 加载的入口包与本代不一致：{top}")
+        module_spec = importlib.util.find_spec(module)
+        expected = {
+            (installed_root / f"{prefix}.py").resolve(),
+            (installed_root / prefix / "__init__.py").resolve(),
+        }
+        if (
+            module_spec is None
+            or not module_spec.origin
+            or Path(module_spec.origin).resolve() not in expected
+        ):
+            raise ValueError(f"当前 Python 加载的启动模块与本代不一致：{module}")

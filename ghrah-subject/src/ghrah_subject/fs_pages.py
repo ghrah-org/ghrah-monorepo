@@ -12,8 +12,8 @@ from threading import Lock
 from typing import Any, TextIO
 from uuid import uuid4
 
-from ghrah.ability.records import encode_tool_json
-from ghrah.errors import CoreError
+from ghrah.legacy.ability.records import encode_tool_json
+from ghrah.legacy.errors import CoreError
 
 CHUNK = 4096
 SCAN_BYTES = 8 << 20

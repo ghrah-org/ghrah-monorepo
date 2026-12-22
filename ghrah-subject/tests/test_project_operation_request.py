@@ -7,7 +7,7 @@ from contextlib import closing
 from dataclasses import asdict
 
 from aiohttp import web
-from ghrah.ability.system_entries import EXECUTE_TOOL
+from ghrah.legacy.ability.system_entries import EXECUTE_TOOL
 from ghrah_kernel.integration.identity import Subject
 from project_execution_fixture import ROOT, model_edition
 from test_project_execution import _create_agent, _edition, _wait_delivery, _wait_state

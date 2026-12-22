@@ -1,5 +1,5 @@
 import pytest
-from ghrah.errors import CoreError
+from ghrah.legacy.errors import CoreError
 from ghrah_subject.fs_tools import OPERATIONS, WorkspaceFileScope, read
 
 

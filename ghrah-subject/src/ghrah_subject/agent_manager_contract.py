@@ -1,6 +1,6 @@
 """Subject 根据可用路由生成 Project Agent 浏览器入口许可。"""
 
-from ghrah_core.project_runtime.manager_contract import (
+from ghrah.project_runtime.manager_contract import (
     ABILITY_ACTIONS,
     ABILITY_LIST,
     ABILITY_WRITES,

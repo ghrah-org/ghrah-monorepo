@@ -8,9 +8,19 @@ from contextlib import AsyncExitStack
 from dataclasses import asdict
 from pathlib import Path
 
-from ghrah.chat.actor import ActorAgent, Message, ModelError
-from ghrah.chat.session import Chat, open_chat
-from ghrah.communication.submission import InputError, Submission
+from ghrah.legacy.chat.actor import (
+    ActorAgent,
+    Message,
+    ModelError,
+)
+from ghrah.legacy.chat.session import (
+    Chat,
+    open_chat,
+)
+from ghrah.legacy.communication.submission import (
+    InputError,
+    Submission,
+)
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult

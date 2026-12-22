@@ -1,17 +1,19 @@
 import asyncio
 import json
 from contextlib import closing
+from unittest.mock import patch
 
 import pytest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import ToolRef
-from ghrah.agents.management import AgentManagement
-from ghrah.core import open_core
-from ghrah.errors import CoreError
-from ghrah.persistence.database import transaction
-from ghrah_core.ability_management.ability_api import AbilityApi
-from ghrah_core.project_runtime.agent_manager import AgentManager
+from ghrah.ability_management.ability_api import AbilityApi
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.agents.service.instance_store import write_instance_members
+from ghrah.legacy.agents.service.management import AgentManagement
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.legacy.persistence.database import transaction
+from ghrah.project_runtime.agent_manager import AgentManager
 
 
 def test_instance_member_pool_uses_catalog_names_and_runtime_refs(tmp_path):
@@ -100,7 +102,7 @@ def test_missing_bound_implementation_is_reported_everywhere(tmp_path):
         receipt, _ = AgentManagement(core, library).create("host", **request)
         agent_id = receipt["agent_id"]
         api = AbilityApi(core, library)
-        from ghrah.ability.builtin.core_host import CORE_PRINCIPAL
+        from ghrah.builtin_abilities.core_host import CORE_PRINCIPAL
 
         registry = core.abilities.registry
         assert registry.withdraw(registry.admitted(CORE_PRINCIPAL))
@@ -145,3 +147,84 @@ def test_pool_edits_preserve_branch_only_aliases_and_revocation_invalidates_iden
         (rebound,) = core.abilities.authorized_tools(agent)
         assert rebound.name == "branch_info"
         assert rebound.binding_id != current["branch_info"].binding_id
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_project_list_uses_saved_aliases_when_implementation_is_absent(tmp_path, enabled):
+    path = tmp_path / "core.db"
+    refs = [
+        ToolRef("ghrah.core", "0.1.0", name)
+        for name in ("search_tools", "describe_tool", "load_skill")
+    ]
+    with open_core(path) as core, closing(AbilityLibrary(core, None, core_tools)) as library:
+        result, _ = AgentManagement(core, library).create("host", request_id="a" * 32, name="成员")
+        agent = result["agent_id"]
+        for ref in refs:
+            core.abilities.grant(agent, ref)
+            core.abilities.bind(agent, "custom_" + ref.member, ref)
+    with (
+        open_core(path) as core,
+        closing(
+            AbilityLibrary(
+                core, None, core_tools, builtin_packages=None if enabled else frozenset()
+            )
+        ) as library,
+    ):
+        api = AbilityApi(core, library)
+        query = AgentManager(core, api, None).handlers()["project_agent_ability_list"]
+        with patch.object(
+            core.abilities, "_raw_members", wraps=core.abilities._raw_members
+        ) as reads:
+            items = query(agent_id=agent).value["items"]
+        assert {row["ref"]["member"]: row["bindings"] for row in items} == {
+            "ghrah.core." + ref.member: ["custom_" + ref.member] for ref in refs
+        }
+        reads.assert_called_once_with(agent)
+        if not enabled:
+            assert not any(row["available"] for row in items)
+            assert not any(core.abilities.executable(ref) for ref in refs)
+
+
+@pytest.mark.parametrize("size", [0, 300])
+def test_member_pool_size_does_not_multiply_snapshot_reads(tmp_path, size):
+    with (
+        open_core(tmp_path / "core.db") as core,
+        closing(AbilityLibrary(core, None, core_tools)) as library,
+    ):
+        result, _ = AgentManagement(core, library).create("host", request_id="b" * 32, name="目录")
+        agent = result["agent_id"]
+        members = [
+            {
+                "namespace": "demo",
+                "name": "tools",
+                "type": "operation",
+                "ability_type": "external",
+                "member": f"demo.tools.tool_{i}",
+                "version": "0.1.0",
+                "data": {},
+                "axes": {
+                    "visible": True,
+                    "bind": True,
+                    "tools": {f"alias_{i}": {"id": f"{i:032x}", "default": True}},
+                },
+            }
+            for i in range(size)
+        ]
+        with transaction(core.agents._db) as db:
+            write_instance_members(db, agent, members)
+        state = library.state(ToolRef("ghrah.core", "0.1.0", "branch_info"))
+        assert state is not None
+        with (
+            patch.object(
+                library,
+                "state",
+                side_effect=lambda ref: state if int(ref.member.split("_")[-1]) % 2 == 0 else None,
+            ),
+            patch.object(
+                core.abilities, "_raw_members", wraps=core.abilities._raw_members
+            ) as reads,
+        ):
+            items = AbilityApi(core, library).list_instance_members(agent_id=agent).value["items"]
+        reads.assert_called_once_with(agent)
+        assert [row["bindings"] for row in items] == [[f"alias_{i}"] for i in range(size)]
+        assert core.abilities.instance_member_snapshot(agent) == members

@@ -5,11 +5,11 @@ import hashlib
 from dataclasses import replace
 
 import pytest
-from ghrah.ability.host import HostOffer
-from ghrah.ability.registry import AbilityRegistry, ExecutorInstance, Publication
-from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.core import open_core
-from ghrah.errors import CoreError
+from ghrah.legacy.ability.host import HostOffer
+from ghrah.legacy.ability.registry import AbilityRegistry, ExecutorInstance, Publication
+from ghrah.legacy.agents.entity.managed_effects import ManagedCallAddress
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 from test_component_tools import DEFINITION, FIRST, REF, SOURCE, assert_error
 
 ADDRESS = ManagedCallAddress(

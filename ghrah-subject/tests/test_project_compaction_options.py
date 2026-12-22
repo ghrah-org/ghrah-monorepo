@@ -6,7 +6,7 @@ import sys
 
 import pytest
 from aiohttp import web
-from ghrah.validation import encoded_size
+from ghrah.legacy.validation import encoded_size
 from project_execution_fixture import model_edition
 from test_large_context_backpressure import _register_model
 from test_managed_tool_compaction import _READ

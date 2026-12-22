@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 from aiohttp import ClientSession, web
-from ghrah.communication.records import BranchTarget, DeliveryState, RoomAddress
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
+from ghrah.legacy.communication.records import BranchTarget, DeliveryState, RoomAddress
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
 from project_execution_fixture import ROOT, model_edition
 
 CONVERSATION = {

@@ -3,14 +3,14 @@
 from dataclasses import asdict
 
 import pytest
-from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
-from ghrah.agents.model_tool_wire import input_wire
-from ghrah.agents.model_usage import MeteredReply
-from ghrah.agents.turn_state import ToolCall
-from ghrah.chat.actor import ModelError
-from ghrah.communication.records import BranchTarget
-from ghrah.core import open_core
-from ghrah.errors import CoreError
+from ghrah.legacy.ability.records import AbilityPackage, ToolRef, ToolSpec
+from ghrah.legacy.agents.entity.model_usage import MeteredReply
+from ghrah.legacy.agents.entity.turn_state import ToolCall
+from ghrah.legacy.agents.service.model_tool_wire import input_wire
+from ghrah.legacy.chat.actor import ModelError
+from ghrah.legacy.communication.records import BranchTarget
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 from history_protocol_case import validator
 from test_iteration_inputs import CONVERSATION, _extra, _queue, _session
 

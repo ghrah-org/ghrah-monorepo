@@ -7,20 +7,20 @@ from contextlib import closing, contextmanager
 from dataclasses import asdict
 
 import pytest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.model_tool_wire import call_wire, input_wire
-from ghrah.agents.turn_contracts import ModelInputBudget
-from ghrah.agents.turn_executor import TurnSignal
-from ghrah.agents.turn_state import ExecutionCheckpoint, ToolCall
-from ghrah.chat.actor import ModelError
-from ghrah.communication.records import TurnControlCommand
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
-from ghrah_core.project_runtime.project_model import ProjectTextModel
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.records import AbilityPackage, ToolRef, ToolSpec
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.turn_contracts import ModelInputBudget
+from ghrah.legacy.agents.entity.turn_state import ExecutionCheckpoint, ToolCall
+from ghrah.legacy.agents.service.model_tool_wire import call_wire, input_wire
+from ghrah.legacy.agents.service.turn_signal import TurnSignal
+from ghrah.legacy.chat.actor import ModelError
+from ghrah.legacy.communication.records import TurnControlCommand
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.project_runtime.project_model import ProjectTextModel
 
 CONVERSATION = ToolRef("ghrah.core", "0.1.0", "conversation")
 ECHO = ToolRef("example", "1.0", "echo")

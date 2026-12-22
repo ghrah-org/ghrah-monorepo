@@ -3,15 +3,15 @@
 from contextlib import closing
 
 import pytest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.turn_executor import ToolCall, ToolResult
-from ghrah.communication.records import BranchTarget, RoomAddress
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.records import AbilityPackage, ToolRef, ToolSpec
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.turn_state import ToolCall, ToolResult
+from ghrah.legacy.communication.records import BranchTarget, RoomAddress
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 
 
 async def test_tool_iteration_consumes_once_and_keeps_one_reply_after_restart(tmp_path):
@@ -150,7 +150,7 @@ def test_branch_room_order_stale_generation_and_late_material(tmp_path):
 
 
 def test_provider_delivery_lookup_before_start_and_after_reopen(tmp_path):
-    from ghrah_core.message_management import GET, SEND, MessageProvider
+    from ghrah.message_management import GET, SEND, MessageProvider
 
     database = tmp_path / "core.db"
     with open_core(database, templates=(AgentTemplate("test"),)) as core:
@@ -227,7 +227,7 @@ def test_turn_receipt_only_returns_trigger_for_its_original_sender(tmp_path):
 
 
 async def test_rejected_model_budget_does_not_consume_extra(tmp_path):
-    from ghrah.agents.turn_contracts import ModelInputBudget
+    from ghrah.legacy.agents.entity.turn_contracts import ModelInputBudget
 
     class Model:
         supports_conversation = True

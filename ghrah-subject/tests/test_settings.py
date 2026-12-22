@@ -4,12 +4,11 @@ import pytest
 from agentconf import AgentsConfig
 from agentconf.models.capability_profile import CapabilityProfile
 from aiohttp import web
-from ghrah.agents.model_tool_wire import input_wire
-from ghrah.chat.actor import ModelError
-from ghrah.chat.store import open_store
-from ghrah.communication.submission import Submission
-from ghrah_core.actor import Message
-from ghrah_core.project_runtime.endpoint_token_budget import EndpointTokenLimits
+from ghrah.legacy.agents.service.model_tool_wire import input_wire
+from ghrah.legacy.chat.actor import Message, ModelError
+from ghrah.legacy.chat.store import open_store
+from ghrah.legacy.communication.submission import Submission
+from ghrah.project_runtime.endpoint_token_budget import EndpointTokenLimits
 from ghrah_subject.agent_runtime.models import open_model
 from ghrah_subject.agent_runtime.settings import ConfigurationError, load_settings, resolve_endpoint
 

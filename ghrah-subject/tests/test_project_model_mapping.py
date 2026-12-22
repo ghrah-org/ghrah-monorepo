@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from aiohttp import web
-from ghrah.core import open_core
+from ghrah.legacy.core import open_core
 from ghrah_kernel.payloads import encode_payload
 from project_execution_fixture import model_edition
 from test_project_execution import _create_agent, _edition, _wait_delivery, _wait_state

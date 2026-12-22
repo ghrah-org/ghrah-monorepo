@@ -1,6 +1,6 @@
 import pytest
-from ghrah.agents.creation_policy import CreationPolicy
-from ghrah.errors import CoreError
+from ghrah.legacy.agents.entity.creation_policy import CreationPolicy
+from ghrah.legacy.errors import CoreError
 
 
 def test_creation_policy_only_normalizes_exact_grants():

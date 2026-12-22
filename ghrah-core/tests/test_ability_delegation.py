@@ -4,13 +4,13 @@ from dataclasses import asdict, replace
 from hashlib import sha256
 
 import pytest
-from ghrah.ability.package.definition import parse_definition
-from ghrah.ability.records import ToolRef
-from ghrah.agents.directory import AgentTemplate
-from ghrah.core import open_core
-from ghrah.errors import CoreError
-from ghrah_core.executor_registry import ExecutorRegistry
-from ghrah_core.host_artifacts import executor_publishers
+from ghrah.executor_registry import ExecutorRegistry
+from ghrah.host_artifacts import executor_publishers
+from ghrah.legacy.ability.package.definition import parse_definition
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import Subject
 from test_component_tools import DEFINITION, REF, SOURCE, assert_error

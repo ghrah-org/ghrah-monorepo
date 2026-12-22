@@ -2,11 +2,11 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-from ghrah_core import open_core
-from ghrah_core.agent_directory import AgentTemplate
-from ghrah_core.errors import CoreError
-from ghrah_core.message_records import BranchTarget, DeliveryState, MessageKind
-from ghrah_core.messages import Submission
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.communication.records import BranchTarget, DeliveryState, MessageKind
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 
 
 def test_directed_messages_keep_per_agent_fifo_and_correlate_offline_replies(tmp_path):

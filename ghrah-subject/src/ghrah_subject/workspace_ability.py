@@ -1,6 +1,6 @@
 """Subject 持有的 Workspace 能力与执行契约。"""
 
-from ghrah.ability.records import ToolRef
+from ghrah.legacy.ability.records import ToolRef
 
 from .ability_hosts import CONTRACT as CONTRACT
 

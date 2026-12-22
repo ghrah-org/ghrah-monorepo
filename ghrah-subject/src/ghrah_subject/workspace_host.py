@@ -2,10 +2,10 @@
 
 from dataclasses import asdict, dataclass
 
-from ghrah.ability.host import HostCall, HostOffer
-from ghrah.ability.records import JsonValue
-from ghrah.agents.tool_approval import DirectPlan
-from ghrah.errors import CoreError
+from ghrah.legacy.ability.host import HostCall, HostOffer
+from ghrah.legacy.ability.records import JsonValue
+from ghrah.legacy.agents.entity.tool_approval import DirectPlan
+from ghrah.legacy.errors import CoreError
 from ghrah_kernel.provider import ProviderFault
 
 from .agent_access import ProjectAgentAccess

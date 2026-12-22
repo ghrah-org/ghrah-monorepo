@@ -4,17 +4,18 @@ import inspect
 import json
 import runpy
 import tomllib
+from unittest.mock import patch
 
 import pytest
 import yaml
-from ghrah.errors import CoreError
-from ghrah_core.agent_management import (
+from ghrah.agent_management import (
     HISTORY,
     HISTORY_FRAGMENT_SIZE,
     HISTORY_HANDLERS,
     HISTORY_INLINE_LIMIT,
 )
-from ghrah_core.project_runtime.core_management import SCHEMES
+from ghrah.legacy.errors import CoreError
+from ghrah.project_runtime.core_management import SCHEMES
 from history_protocol_case import DOCS, ROOT, protocol, sample, validator
 from jsonschema import Draft202012Validator
 from pydantic import TypeAdapter
@@ -143,12 +144,16 @@ async def test_yaml_client_reads_real_provider(tmp_path):
         for action in HISTORY:
             doc = protocol(action)
             method = HISTORY_HANDLERS[action]
-            assert provider._handlers[action].__func__ is method
             for index, ids in enumerate(agents):
                 query = {k: ids.get(k, v) for k, v in doc["example"].items()}
                 if "limit" in query:
                     query["limit"] = 100
-                actual, parts = await _read(provider, doc, query)
+                with patch.object(
+                    type(core.history), method.__name__, autospec=True, side_effect=method
+                ) as read:
+                    actual, parts = await _read(provider, doc, query)
+                    assert read.call_count == max(1, parts)
+                    assert all(call.args[0] is core.history for call in read.call_args_list)
                 assert actual == method(core.history, **query)
                 if index == 0 or action == "agent_history_turn":
                     assert not parts

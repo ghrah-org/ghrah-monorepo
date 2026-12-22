@@ -9,21 +9,21 @@ from dataclasses import asdict
 from pathlib import Path
 
 import pytest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.component_tools import ComponentAbility, ExecutorInstance
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import ToolRef
-from ghrah.ability.system_entries import EXECUTE_TOOL
-from ghrah.agents.management import AgentManagement
-from ghrah.agents.model_usage import MeteredReply
-from ghrah.agents.turn_executor import TurnSignal
-from ghrah.agents.turn_state import ToolCall, ToolResult
-from ghrah.communication.records import MessageKind
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
-from ghrah_core.agent_management import AgentProvider
-from ghrah_core.project_runtime.core_management import SCHEMES
+from ghrah.agent_management import AgentProvider
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.component_tools import ComponentAbility, ExecutorInstance
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.ability.system_entries import EXECUTE_TOOL
+from ghrah.legacy.agents.entity.model_usage import MeteredReply
+from ghrah.legacy.agents.entity.turn_state import ToolCall, ToolResult
+from ghrah.legacy.agents.service.management import AgentManagement
+from ghrah.legacy.agents.service.turn_signal import TurnSignal
+from ghrah.legacy.communication.records import MessageKind
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.project_runtime.core_management import SCHEMES
 from ghrah_kernel.integration.identity import Subject
 from test_turn_actions import CONVERSATION
 from test_turn_control import command

@@ -3,13 +3,14 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from ghrah.agents.model_options import ModelOptions
-from ghrah.agents.model_tool_wire import input_wire
-from ghrah.agents.turn_budget import TurnBudget
-from ghrah.agents.turn_signal import TurnSignal
-from ghrah.agents.turn_state import ExecutionCheckpoint, ToolCall, ToolResult
-from ghrah.chat.actor import Message, ModelError
-from ghrah_core.project_runtime.endpoint_token_budget import EndpointTokenLimits
+from ghrah.legacy.agents.entity.model_options import ModelOptions
+from ghrah.legacy.agents.entity.turn_state import ExecutionCheckpoint, ToolCall, ToolResult
+from ghrah.legacy.agents.service.managed_compaction import summarizable
+from ghrah.legacy.agents.service.model_tool_wire import input_wire
+from ghrah.legacy.agents.service.turn_budget import TurnBudget
+from ghrah.legacy.agents.service.turn_signal import TurnSignal
+from ghrah.legacy.chat.actor import Message, ModelError
+from ghrah.project_runtime.endpoint_token_budget import EndpointTokenLimits
 
 
 async def test_remaining_history_can_be_compacted_again_after_a_large_tool_result():
@@ -69,7 +70,7 @@ async def test_remaining_history_can_be_compacted_again_after_a_large_tool_resul
 
 
 def test_history_selection_keeps_supplements_with_their_trigger():
-    from ghrah.agents.managed_compaction import HistoryPrefix
+    from ghrah.legacy.agents.entity.managed_compaction import HistoryPrefix
 
     inputs = [
         Message("user", "已有摘要"),
@@ -79,7 +80,9 @@ def test_history_selection_keeps_supplements_with_their_trigger():
     ]
     for index in range(4):
         inputs.extend([Message("user", str(index)), Message("assistant", "近期")])
-    assert HistoryPrefix(1, len(inputs)).summarizable(inputs) == [(4, "原始输入\n补充", "共同回复")]
+    assert summarizable(HistoryPrefix(1, len(inputs)), inputs) == [
+        (4, "原始输入\n补充", "共同回复")
+    ]
 
 
 async def test_auto_summary_includes_old_tool_pairs_and_keeps_recent_tools_out_of_active_turn():

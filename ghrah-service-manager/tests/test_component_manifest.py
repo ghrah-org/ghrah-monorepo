@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 from fixture_manifest import load_manifest
-from ghrah_core.project_runtime import core_management
+from ghrah.project_runtime import core_management
 from ghrah_kernel.integration.assembly import host_configuration
 from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.worker import CALLER_IPC_ENV
@@ -231,7 +231,7 @@ def test_core_release_matches_registered_schemes_and_bindings():
     definition = load("ghrah-core/core-abilities.toml")
     assert definition["id"] == key
     assert definition["entry"]["module"] == provider["module"] == core_management.__name__
-    assert find_spec("ghrah_core.runtime") is None
+    assert find_spec("ghrah.runtime") is None
     schemes = provider["schemes"]
     assert schemes == {
         spec["name"]: {"contract": spec["contract"], "actions": spec["actions"]}

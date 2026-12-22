@@ -9,7 +9,7 @@ depends_on = ["ghrah-kernel"]
 outputs = ["dist/*.whl", "web/dist/ability.js"]
 
 [providers.core-abilities]
-module = "ghrah_core.project_runtime.core_management"
+module = "ghrah.project_runtime.core_management"
 provider = "core"
 kind = "core"
 

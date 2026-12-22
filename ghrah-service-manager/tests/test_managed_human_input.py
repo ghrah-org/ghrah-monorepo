@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 from aiohttp import web
-from ghrah.agents.ask import ASK
+from ghrah.legacy.agents.service.ask import ASK
 from ghrah_kernel.client import RemoteError
 from test_agent_management import CREATE, MESSAGES, PATH, _distribution, _reject
 from test_core_runtime import _core_host

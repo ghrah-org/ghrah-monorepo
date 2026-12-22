@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
-from ghrah.persistence.file_lock import file_lock
+from ghrah.legacy.persistence.file_lock import file_lock
 
 from .results import SubjectError, Write
 

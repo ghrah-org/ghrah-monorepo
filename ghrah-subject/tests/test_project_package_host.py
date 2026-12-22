@@ -8,8 +8,8 @@ from runpy import run_path
 
 import yaml
 from aiohttp import web
-from ghrah.ability.package.lock import read_lock
-from ghrah.ability.system_entries import SKILL_LOAD, SKILL_RUN, SKILL_SEARCH
+from ghrah.legacy.ability.package.lock import read_lock
+from ghrah.legacy.ability.system_entries import SKILL_LOAD, SKILL_RUN, SKILL_SEARCH
 from project_execution_fixture import ROOT, model_edition
 from test_project_execution import _create_agent, _edition, _wait_delivery
 from test_project_managed_tools import _function, _reply

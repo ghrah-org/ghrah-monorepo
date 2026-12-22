@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from uuid import uuid4
 
-from ghrah_core.project_runtime.model_contract import RESULT_LEASE_SECONDS
+from ghrah.project_runtime.model_contract import RESULT_LEASE_SECONDS
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.mapping import MappingWindow
 from ghrah_kernel.provider import ProviderFault

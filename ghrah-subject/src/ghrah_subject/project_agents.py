@@ -7,7 +7,7 @@ import sqlite3
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 
-from ghrah_core.project_runtime.manager_contract import (
+from ghrah.project_runtime.manager_contract import (
     BRANCH_DEFAULT,
     BRANCH_DIRECTORY,
     BRANCH_TRANSCRIPT,

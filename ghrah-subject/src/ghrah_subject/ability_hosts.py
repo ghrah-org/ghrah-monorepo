@@ -5,12 +5,12 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import asdict, dataclass
 
-from ghrah.ability.host import AbilityHost, HostCall, HostOffer
-from ghrah.ability.records import ToolRef
-from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.tool_approval import ApprovedPlan, DirectPlan
-from ghrah.errors import CoreError
-from ghrah_core.executor_registry import ACTION, EXECUTE, PLAN, fields, tool_ref
+from ghrah.executor_registry import ACTION, EXECUTE, PLAN, fields, tool_ref
+from ghrah.legacy.ability.host import AbilityHost, HostCall, HostOffer
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.agents.entity.managed_effects import ManagedCallAddress
+from ghrah.legacy.agents.entity.tool_approval import ApprovedPlan, DirectPlan
+from ghrah.legacy.errors import CoreError
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import Subject

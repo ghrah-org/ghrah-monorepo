@@ -3,15 +3,15 @@ from dataclasses import asdict
 from pathlib import Path
 
 import pytest
-from ghrah_core import open_core
-from ghrah_core.ability.builtin.core_tools import core_tools
-from ghrah_core.ability.package.library import AbilityLibrary
-from ghrah_core.ability_management.ability_api import AbilityApi
-from ghrah_core.ability_records import ToolRef
-from ghrah_core.agent_directory import AgentTemplate
-from ghrah_core.errors import CoreError
-from ghrah_core.executor_registry import ExecutorRegistry
-from ghrah_core.project_runtime.workspace_publication import workspace_definitions
+from ghrah.ability_management.ability_api import AbilityApi
+from ghrah.builtin_abilities import core_tools
+from ghrah.executor_registry import ExecutorRegistry
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.project_runtime.workspace_publication import workspace_definitions
 from ghrah_subject import __file__ as subject_file
 
 

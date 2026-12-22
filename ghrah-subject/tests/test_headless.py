@@ -23,9 +23,9 @@ WORKSPACE = Path(__file__).resolve().parents[2]
 
 @pytest.mark.parametrize("disabled", [True, False], ids=["archive-disabled", "archive-default"])
 async def test_core_ability_distribution_starts_without_observer_or_subject(tmp_path, disabled):
-    from ghrah.agents.directory import AgentTemplate
-    from ghrah.communication.submission import Submission
-    from ghrah.core import open_core
+    from ghrah.legacy.agents.entity.directory import AgentTemplate
+    from ghrah.legacy.communication.submission import Submission
+    from ghrah.legacy.core import open_core
 
     database = tmp_path / "core.sqlite3"
     with open_core(database, templates=(AgentTemplate("worker"),)) as core:

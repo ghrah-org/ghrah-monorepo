@@ -3,10 +3,10 @@
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 
-from ghrah.ability.host import HostCall, HostOffer
-from ghrah.ability.records import JsonValue
-from ghrah.agents.tool_approval import ApprovedPlan
-from ghrah.errors import CoreError
+from ghrah.legacy.ability.host import HostCall, HostOffer
+from ghrah.legacy.ability.records import JsonValue
+from ghrah.legacy.agents.entity.tool_approval import ApprovedPlan
+from ghrah.legacy.errors import CoreError
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault
 

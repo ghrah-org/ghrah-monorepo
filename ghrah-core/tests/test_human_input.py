@@ -3,17 +3,17 @@ from contextlib import closing
 from dataclasses import asdict
 
 import pytest
-from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
-from ghrah.agents.ask import ASK, ASK_KIND, ask_answers
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.model_usage import MeteredReply
-from ghrah.agents.turn_executor import TurnSignal
-from ghrah.agents.turn_state import ToolCall, ToolResult
-from ghrah.communication import human_input
-from ghrah.communication.records import BranchTarget, RoomAddress, TurnControlCommand
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
+from ghrah.legacy.ability.records import AbilityPackage, ToolRef, ToolSpec
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.model_usage import MeteredReply
+from ghrah.legacy.agents.entity.turn_state import ToolCall, ToolResult
+from ghrah.legacy.agents.service.ask import ASK, ASK_KIND, ask_answers
+from ghrah.legacy.agents.service.turn_signal import TurnSignal
+from ghrah.legacy.communication import human_input
+from ghrah.legacy.communication.records import BranchTarget, RoomAddress, TurnControlCommand
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 
 _DIALOGUE = ToolRef("ghrah.core", "0.1.0", "conversation")
 _QUESTIONS = [

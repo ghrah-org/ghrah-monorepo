@@ -7,15 +7,15 @@ import sqlite3
 from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
 
-from ghrah.errors import CoreError
-from ghrah_core.project_runtime.manager_contract import (
+from ghrah.legacy.errors import CoreError
+from ghrah.project_runtime.manager_contract import (
     ABILITY_BIND,
     ABILITY_LIST,
     ABILITY_UPDATE_MEMBERS,
     BRANCH_CONFIGURATION,
     BRANCH_CONFIGURE,
 )
-from ghrah_core.project_runtime.provider_calls import call_provider
+from ghrah.project_runtime.provider_calls import call_provider
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult

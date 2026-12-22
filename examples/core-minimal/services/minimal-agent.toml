@@ -7,7 +7,7 @@ service_kind = "bootstrap"
 [entry]
 type = "python-module"
 artifact = "wheel"
-module = "ghrah_core.minimal_agent"
+module = "ghrah.minimal_agent"
 
 [schemes.lifecycle]
 contract = "ghrah.service-lifecycle/v1"

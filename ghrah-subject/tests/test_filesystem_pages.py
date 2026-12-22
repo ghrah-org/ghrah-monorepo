@@ -1,8 +1,8 @@
 from dataclasses import replace
 
 import pytest
-from ghrah.ability.records import MAX_TOOL_BYTES, encode_tool_json
-from ghrah.errors import CoreError
+from ghrah.legacy.ability.records import MAX_TOOL_BYTES, encode_tool_json
+from ghrah.legacy.errors import CoreError
 from ghrah_subject import fs_read_page, fs_search_page
 from ghrah_subject.fs_tools import WorkspaceFileScope, read
 

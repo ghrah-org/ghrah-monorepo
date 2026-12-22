@@ -4,11 +4,11 @@ import sys
 from contextlib import closing
 
 import pytest
-from ghrah.persistence.schema import SCHEMA_VERSION
-from ghrah_core import open_core
-from ghrah_core.agent_directory import AgentTemplate
-from ghrah_core.message_records import DeliveryState
-from ghrah_core.messages import Submission
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.communication.records import DeliveryState
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.persistence.schema import SCHEMA_VERSION
 
 
 def test_reject_unknown_database_without_changing_its_ownership(tmp_path):
@@ -82,7 +82,7 @@ def test_open_core_recovers_a_previous_owner_that_exited_without_cleanup(tmp_pat
 import os
 import sys
 from pathlib import Path
-from ghrah_core import open_core
+from ghrah.legacy.core import open_core
 
 with open_core(Path(sys.argv[1])) as core:
     run = core.agents.attach_run(sys.argv[2], "crashed-run")

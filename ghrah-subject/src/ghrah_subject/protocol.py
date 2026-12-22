@@ -8,8 +8,8 @@ from dataclasses import is_dataclass
 from inspect import Signature, isawaitable, signature
 from pathlib import Path
 
-from ghrah_core.project_runtime.contracts import PROJECT_MOUNT
-from ghrah_core.project_runtime.manager_contract import (
+from ghrah.project_runtime.contracts import PROJECT_MOUNT
+from ghrah.project_runtime.manager_contract import (
     ABILITY_WRITES,
     BRANCH_COMPACT,
     BRANCH_CONFIGURE,

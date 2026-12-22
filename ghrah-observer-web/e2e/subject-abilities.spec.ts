@@ -33,8 +33,8 @@ test("实例设置在 Core Ability 和 Subject Agent 模板之间切换", async 
     await promisify(execFile)(join(root, ".venv/bin/python"), ["-c", `
 import sys
 from pathlib import Path
-from ghrah.agents.directory import AgentTemplate
-from ghrah.core import open_core
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.core import open_core
 
 with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("test"),)) as core:
     core.agents.create("示例 Agent", "test")

@@ -4,10 +4,10 @@ import tomllib
 
 import pytest
 from fixture_manifest import _providers
-from ghrah.ability.records import ToolRef
-from ghrah.agents.directory import AgentTemplate
-from ghrah.core import open_core
-from ghrah_core.minimal_agent import SCHEMES
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.core import open_core
+from ghrah.minimal_agent import SCHEMES
 from ghrah_kernel.client import RemoteError
 from ghrah_service_manager.manifest import _assemble_manifest, _python_caller_modes
 from test_core_runtime import ROOT, _core_host

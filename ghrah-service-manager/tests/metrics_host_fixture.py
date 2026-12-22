@@ -11,11 +11,11 @@ from hashlib import sha256
 from time import time
 from uuid import uuid4
 
-from ghrah.ability.host import HostCall, HostOffer
-from ghrah.ability.records import ToolRef
-from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.tool_approval import ApprovedPlan, DirectPlan
-from ghrah_core.executor_registry import ACTION, DECLARE, EXECUTE, PLAN
+from ghrah.executor_registry import ACTION, DECLARE, EXECUTE, PLAN
+from ghrah.legacy.ability.host import HostCall, HostOffer
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.agents.entity.managed_effects import ManagedCallAddress
+from ghrah.legacy.agents.entity.tool_approval import ApprovedPlan, DirectPlan
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject

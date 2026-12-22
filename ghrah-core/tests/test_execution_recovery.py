@@ -4,20 +4,21 @@ from contextlib import closing
 from dataclasses import replace
 
 import pytest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.agents import iteration, turn_executor
-from ghrah.agents.managed_tools import ManagedToolLedger
-from ghrah.agents.model_decision import adopt_decision
-from ghrah.agents.model_receipts import receive
-from ghrah.agents.model_usage import MeteredReply, TokenUsage
-from ghrah.agents.termination import TurnCompletion
-from ghrah.agents.turn_executor import TurnSignal
-from ghrah.agents.turn_state import ToolCall, ToolResult
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
-from ghrah.persistence.database import transaction
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.agents.entity.model_usage import MeteredReply, TokenUsage
+from ghrah.legacy.agents.entity.termination import TurnCompletion
+from ghrah.legacy.agents.entity.turn_state import ToolCall, ToolResult
+from ghrah.legacy.agents.service import iteration
+from ghrah.legacy.agents.service import turn_service as turn_executor
+from ghrah.legacy.agents.service.managed_tools import ManagedToolLedger
+from ghrah.legacy.agents.service.model_decision import adopt_decision
+from ghrah.legacy.agents.service.model_receipts import receive
+from ghrah.legacy.agents.service.turn_signal import TurnSignal
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.legacy.persistence.database import transaction
 from test_iteration_inputs import CONVERSATION, ECHO, _session, _tools
 
 

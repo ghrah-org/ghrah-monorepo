@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
-from ghrah.agents.model_options import ModelOptions
-from ghrah_core.project_runtime.endpoint_token_budget import EndpointTokenLimits
+from ghrah.legacy.agents.entity.model_options import ModelOptions
+from ghrah.project_runtime.endpoint_token_budget import EndpointTokenLimits
 
 from .settings import AgentSettings, ConfigurationError, resolve_endpoint
 

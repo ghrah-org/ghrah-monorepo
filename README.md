@@ -245,7 +245,7 @@ ghrah distro status minimal --json
 ghrah distro logs minimal
 ```
 
-后台启动后，等待实例进入 `running`，在日志的 `ready` 事件中查看 `services.minimal-agent.details`。首次启动时，[引导服务](ghrah-core/src/ghrah_core/minimal_agent.py)创建默认 Agent 并授予对话能力。重启后 `agent_id` 和默认 `branch_id` 保持不变。单独重启引导服务会复用运行中的 `agent_instance_id`，重启整个发行版后则产生新实例。用 `ghrah distro stop minimal` 停机。
+后台启动后，等待实例进入 `running`，在日志的 `ready` 事件中查看 `services.minimal-agent.details`。首次启动时，[引导服务](ghrah-core/src/ghrah/minimal_agent.py)创建默认 Agent 并授予对话能力。重启后 `agent_id` 和默认 `branch_id` 保持不变。单独重启引导服务会复用运行中的 `agent_instance_id`，重启整个发行版后则产生新实例。用 `ghrah distro stop minimal` 停机。
 
 新版使用实例数据根下的 `managed-core/` 和 `managed-abilities/`。旧单 Agent 入口的创建归属和外部发送者标识不同，请保留原有 `core/` 和 `abilities/`，不要直接把原数据库复制进新目录。
 
@@ -270,4 +270,4 @@ reason = "为 operator 创建的 Agent 处理独立问答"
 
 创建服务可从 `message_get` 的暂停回执中取得轮次地址，交给答复服务。管理宿主在已授权范围内同时具备读取和答复渠道时才会等待，否则工具返回 `HUMAN_INPUT_UNAVAILABLE`。服务重启后由创建方重新 `agent_start`，答复仍对应原请求。Room 问答和工具审批沿用各自的处理流程。
 
-Python 使用 `from ghrah.core import open_core`，领域模块位于 `ghrah.agents`、`ghrah.communication`、`ghrah.ability`、`ghrah.mcp`、`ghrah.chat` 和 `ghrah.persistence`。此前 v0.3.0 使用的 `ghrah_core` 导入仍兼容。
+Python 使用 `from ghrah.legacy.core import open_core`，旧领域实现位于 `ghrah.legacy.agents`、`ghrah.legacy.communication`、`ghrah.legacy.ability`、`ghrah.legacy.mcp`、`ghrah.legacy.chat` 和 `ghrah.legacy.persistence`。`ghrah-core/src/ghrah/` 承载 `entity`、`ports`、`service`、`adapters`、`routing`、`bootstrap` 分层、兼容根模块与 `legacy/`；Core 不再提供顶层（非 `ghrah` 命名空间）导入路径。

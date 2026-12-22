@@ -7,19 +7,19 @@ from dataclasses import asdict
 from unittest.mock import AsyncMock
 
 import pytest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.execution_policy import SlotLimits
-from ghrah.agents.model_usage import MeteredReply
-from ghrah.agents.turn_signal import TurnSignal
-from ghrah.agents.turn_state import ToolCall, ToolResult
-from ghrah.chat.content import ContentBlock
-from ghrah.communication.records import BranchTarget, RoomAddress
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
-from ghrah_core.project_runtime.room_model_assets import RoomModelAssets
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.execution_policy import SlotLimits
+from ghrah.legacy.agents.entity.model_usage import MeteredReply
+from ghrah.legacy.agents.entity.turn_state import ToolCall, ToolResult
+from ghrah.legacy.agents.service.turn_signal import TurnSignal
+from ghrah.legacy.chat.content import ContentBlock
+from ghrah.legacy.communication.records import BranchTarget, RoomAddress
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.project_runtime.room_model_assets import RoomModelAssets
 from test_component_tools import DEFINITION, DIALOGUE, FIRST, REF, SOURCE, EchoHost
 
 
@@ -313,8 +313,8 @@ def test_fork_keeps_attachment_origin_and_requires_fresh_lease(tmp_path):
 
 @pytest.mark.parametrize("structured", [True, False])
 async def test_completed_tool_history_is_reconstructed_after_restart(tmp_path, structured):
-    from ghrah.agents.model_tool_wire import chat_dialogue, responses_dialogue
-    from ghrah.chat.actor import Message
+    from ghrah.legacy.agents.service.model_tool_wire import chat_dialogue, responses_dialogue
+    from ghrah.legacy.chat.actor import Message
 
     path = tmp_path / "state.db"
     model = _TwoTools()

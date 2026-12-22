@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 from aiohttp import web
-from ghrah.ability.records import encode_payload_json
-from ghrah.persistence.payload_files import saved_limit
+from ghrah.legacy.ability.records import encode_payload_json
+from ghrah.legacy.persistence.payload_files import saved_limit
 from ghrah_kernel.provider import ProviderFault
 from ghrah_kernel.rpc_requests import RequestError
 from ghrah_subject.project_agents import ProjectAgents

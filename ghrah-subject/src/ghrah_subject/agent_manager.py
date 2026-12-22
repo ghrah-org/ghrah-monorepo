@@ -3,7 +3,7 @@
 from collections.abc import Awaitable, Callable
 from functools import partial
 
-from ghrah_core.project_runtime.manager_contract import (
+from ghrah.project_runtime.manager_contract import (
     ABILITY_LIST,
     ABILITY_WRITES,
     BRANCH_COMPACT,

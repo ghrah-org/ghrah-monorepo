@@ -4,15 +4,21 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pytest
-from ghrah.core import open_core
-from ghrah.persistence.action_chain_archive_disk import (
+from ghrah.legacy.core import open_core
+from ghrah.legacy.persistence.action_chain_archive_disk import (
     compact_archive_disk,
     verify_archive_backup,
 )
-from ghrah.persistence.action_chain_archive_file import PACK_FILE, AgentArchive
-from ghrah.persistence.action_chain_archive_maintenance import ArchiveMaintenance, ArchivePolicy
-from ghrah.persistence.action_chain_archive_wire import ArchiveError
-from ghrah.persistence.action_chain_archives import ActionArchives
+from ghrah.legacy.persistence.action_chain_archive_file import (
+    PACK_FILE,
+    AgentArchive,
+)
+from ghrah.legacy.persistence.action_chain_archive_maintenance import (
+    ArchiveMaintenance,
+    ArchivePolicy,
+)
+from ghrah.legacy.persistence.action_chain_archive_wire import ArchiveError
+from ghrah.legacy.persistence.action_chain_archives import ActionArchives
 from test_action_chain_archive import hot_history as hot_history
 
 

@@ -6,16 +6,16 @@ from contextlib import closing
 from threading import Barrier
 
 import pytest
-from ghrah.agents.action_chain import ActionChains
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.managed_tools import ManagedToolLedger
-from ghrah.agents.model_usage import ModelUsage
-from ghrah.agents.turn_state import ToolCall
-from ghrah.communication.records import BranchTarget
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
-from ghrah.persistence.schema import initialize_database
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.turn_state import ToolCall
+from ghrah.legacy.agents.service.action_chain import ActionChains
+from ghrah.legacy.agents.service.managed_tools import ManagedToolLedger
+from ghrah.legacy.agents.service.model_usage import ModelUsage
+from ghrah.legacy.communication.records import BranchTarget
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.legacy.persistence.schema import initialize_database
 
 
 def _claim(core):

@@ -5,13 +5,13 @@ from contextlib import closing
 from dataclasses import asdict
 
 import pytest
-from ghrah.ability.builtin.core_host import BRANCH_INFO, CORE_PRINCIPAL, CoreHost
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.execution.trust import ExecutablePin, ScriptPin
-from ghrah.ability.package.definition import parse_definition
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.package.sources import BUILTIN_ROOT
-from ghrah.ability.system_entries import (
+from ghrah.builtin_abilities import core_tools
+from ghrah.builtin_abilities.core_host import BRANCH_INFO, CORE_PRINCIPAL, CoreHost
+from ghrah.legacy.ability.execution.trust import ExecutablePin, ScriptPin
+from ghrah.legacy.ability.package.definition import parse_definition
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.package.sources import BUILTIN_ROOT
+from ghrah.legacy.ability.system_entries import (
     EXECUTE_TOOL,
     LOAD_SKILL,
     SKILL_ENTRIES,
@@ -20,13 +20,13 @@ from ghrah.ability.system_entries import (
     SKILL_SEARCH,
     generic_target,
 )
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.managed_tools import ManagedToolLedger
-from ghrah.agents.model_usage import MeteredReply
-from ghrah.agents.turn_executor import TurnSignal
-from ghrah.agents.turn_state import ToolCall, ToolResult
-from ghrah.core import open_core
-from ghrah.errors import CoreError
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.model_usage import MeteredReply
+from ghrah.legacy.agents.entity.turn_state import ToolCall, ToolResult
+from ghrah.legacy.agents.service.managed_tools import ManagedToolLedger
+from ghrah.legacy.agents.service.turn_signal import TurnSignal
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 from test_execution_recovery import PowerLossError, _stop
 from test_execution_sources import SKILL, Model, _claim
 from test_execution_sources import installed as installed

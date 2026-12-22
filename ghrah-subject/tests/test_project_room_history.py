@@ -4,11 +4,11 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from ghrah.agents.directory import AgentTemplate
-from ghrah.communication.records import RoomAddress
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah_core.project_runtime.room_messages import RoomMessages
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.communication.records import RoomAddress
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.project_runtime.room_messages import RoomMessages
 
 
 def test_history_archives_complete_batches_and_reads_them_on_demand(tmp_path: Path) -> None:

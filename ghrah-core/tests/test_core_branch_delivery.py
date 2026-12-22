@@ -2,25 +2,25 @@ from contextlib import closing
 from dataclasses import asdict, replace
 
 import pytest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import ToolRef
-from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.execution_policy import SlotLimits
-from ghrah.agents.turn_contracts import TextOnlyModel
-from ghrah.agents.turn_executor import TurnSignal
-from ghrah.agents.turn_state import ExecutionCheckpoint
-from ghrah.chat.actor import Message
-from ghrah.chat.content import ContentBlock
-from ghrah.communication.records import (
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.records import ToolRef
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.execution_policy import SlotLimits
+from ghrah.legacy.agents.entity.turn_contracts import TextOnlyModel
+from ghrah.legacy.agents.entity.turn_state import ExecutionCheckpoint
+from ghrah.legacy.agents.service.turn_signal import TurnSignal
+from ghrah.legacy.chat.actor import Message
+from ghrah.legacy.chat.content import ContentBlock
+from ghrah.legacy.communication.records import (
     BranchTarget,
     DeliveryState,
     RoomAddress,
     TurnControlCommand,
 )
-from ghrah.communication.submission import Submission
-from ghrah.core import open_core
-from ghrah.errors import CoreError
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
 
 
 def test_branch_addresses_are_frozen_and_claimed_serially(tmp_path):

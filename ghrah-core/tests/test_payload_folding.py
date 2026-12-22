@@ -7,17 +7,18 @@ from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
-from ghrah.ability.records import encode_payload_json, encode_tool_json
-from ghrah.agents.action_chain import ActionChains
-from ghrah.agents.history import AgentHistory
-from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.model_options import ModelOptions
-from ghrah.agents.model_tool_wire import read_chat_calls
-from ghrah.agents.turn_budget import fold_budget
-from ghrah.agents.turn_contracts import ModelInputBudget
-from ghrah.errors import CoreError
-from ghrah.persistence.payload_files import PayloadFiles
-from ghrah_core.executor_registry import ExecutorRegistry
+from ghrah.bootstrap.executor import build_executor_service
+from ghrah.entity import ExecutionRequest, ManagedAddress, ToolReference
+from ghrah.legacy.ability.records import encode_payload_json, encode_tool_json
+from ghrah.legacy.agents.entity.managed_effects import ManagedCallAddress
+from ghrah.legacy.agents.entity.model_options import ModelOptions
+from ghrah.legacy.agents.entity.turn_contracts import ModelInputBudget
+from ghrah.legacy.agents.service.action_chain import ActionChains
+from ghrah.legacy.agents.service.history import AgentHistory
+from ghrah.legacy.agents.service.model_tool_wire import read_chat_calls
+from ghrah.legacy.agents.service.turn_budget import fold_budget
+from ghrah.legacy.errors import CoreError
+from ghrah.legacy.persistence.payload_files import PayloadFiles
 from ghrah_kernel.rpc_requests import RequestError
 
 
@@ -140,9 +141,16 @@ def test_unicode_projection_survives_restart_and_is_scoped(tmp_path):
 async def test_executor_request_failure_evidence(invocation):
     caller = AsyncMock()
     caller.invoke.side_effect = RequestError("MAPPING_LIMIT", invocation)
-    executor = ExecutorRegistry(caller, AsyncMock(), {})
+    executor = build_executor_service(caller, AsyncMock(), {})
+    call = ExecutionRequest(
+        ToolReference("demo.tools", "0.1.0", "echo"),
+        ManagedAddress("agent", "instance", None, "branch", "delivery", "turn", 1, 1, 0, "binding"),
+        {},
+        None,
+        lambda: None,
+    )
     with pytest.raises(CoreError) as caught:
-        await executor._invoke("handle", "execute", {}, effectful=True)
+        await executor._invoke("handle", "execute", call, effectful=True)
     if invocation:
         assert caught.value.code == "TOOL_EFFECT_UNKNOWN" and caught.value.effect_unknown
         caller.close.assert_awaited_once_with(invocation)

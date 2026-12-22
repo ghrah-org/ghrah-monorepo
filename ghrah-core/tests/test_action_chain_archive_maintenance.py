@@ -4,17 +4,23 @@ import threading
 from contextlib import closing
 
 import pytest
-from ghrah.core import open_core
-from ghrah.errors import CoreError
-from ghrah.persistence import action_chain_archive_maintenance as maintenance
-from ghrah.persistence.action_chain_archive_capacity import HotNodeBytes, hot_node_bytes
-from ghrah.persistence.action_chain_archive_file import PACK_FILE, AgentArchive
-from ghrah.persistence.action_chain_archive_maintenance import (
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.legacy.persistence import action_chain_archive_maintenance as maintenance
+from ghrah.legacy.persistence.action_chain_archive_capacity import (
+    HotNodeBytes,
+    hot_node_bytes,
+)
+from ghrah.legacy.persistence.action_chain_archive_file import (
+    PACK_FILE,
+    AgentArchive,
+)
+from ghrah.legacy.persistence.action_chain_archive_maintenance import (
     ArchiveMaintenance,
     ArchivePolicy,
     archive_maintenance,
 )
-from ghrah.persistence.action_chain_archives import ActionArchives
+from ghrah.legacy.persistence.action_chain_archives import ActionArchives
 from test_action_chain_archive import hot_history as hot_history
 
 NOW = 1_700_002_000

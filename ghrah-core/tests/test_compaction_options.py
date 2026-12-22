@@ -2,13 +2,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from ghrah.agents.model_options import ModelOptions
-from ghrah.agents.turn_budget import TurnBudget
-from ghrah.agents.turn_contracts import ModelInputBudget
-from ghrah.agents.turn_signal import TurnSignal
-from ghrah.agents.turn_state import ExecutionCheckpoint
-from ghrah.chat.actor import Message, ModelError
-from ghrah.errors import CoreError
+from ghrah.legacy.agents.entity.model_options import ModelOptions
+from ghrah.legacy.agents.entity.turn_contracts import ModelInputBudget
+from ghrah.legacy.agents.entity.turn_state import ExecutionCheckpoint
+from ghrah.legacy.agents.service.turn_budget import TurnBudget
+from ghrah.legacy.agents.service.turn_signal import TurnSignal
+from ghrah.legacy.chat.actor import Message, ModelError
+from ghrah.legacy.errors import CoreError
 
 
 def test_summary_capacity_follows_only_the_selected_endpoint():

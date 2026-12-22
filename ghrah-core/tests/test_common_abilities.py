@@ -7,25 +7,24 @@ from runpy import run_path
 import pytest
 import yaml
 from aiohttp import web
-from ghrah.ability.package.host import PackageHost
-from ghrah.ability.package.import_mcp import read_mcp_declaration
-from ghrah.ability.package.installer import install_package, prepare_mcp
-from ghrah.ability.package.lock import read_lock
-from ghrah.ability.system_entries import EXECUTE_TOOL
-from ghrah.agents.model_usage import MeteredReply
-from ghrah.agents.turn_executor import TurnSignal
-from ghrah.agents.turn_state import ToolResult
-from ghrah_core import open_core
-from ghrah_core.ability.builtin.core_tools import core_tools
-from ghrah_core.ability.package.library import AbilityLibrary
-from ghrah_core.ability.records import AbilityPackage, ToolRef, ToolSpec
-from ghrah_core.agents.directory import AgentTemplate
-from ghrah_core.agents.termination import TurnCompletion
-from ghrah_core.agents.turn_executor import ToolCall
-from ghrah_core.communication.records import DeliveryState
-from ghrah_core.communication.submission import Submission
-from ghrah_core.errors import CoreError
-from ghrah_core.mcp.runtime import Endpoint, McpTools
+from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.package.host import PackageHost
+from ghrah.legacy.ability.package.import_mcp import read_mcp_declaration
+from ghrah.legacy.ability.package.installer import install_package, prepare_mcp
+from ghrah.legacy.ability.package.library import AbilityLibrary
+from ghrah.legacy.ability.package.lock import read_lock
+from ghrah.legacy.ability.records import AbilityPackage, ToolRef, ToolSpec
+from ghrah.legacy.ability.system_entries import EXECUTE_TOOL
+from ghrah.legacy.agents.entity.directory import AgentTemplate
+from ghrah.legacy.agents.entity.model_usage import MeteredReply
+from ghrah.legacy.agents.entity.termination import TurnCompletion
+from ghrah.legacy.agents.entity.turn_state import ToolCall, ToolResult
+from ghrah.legacy.agents.service.turn_signal import TurnSignal
+from ghrah.legacy.communication.records import DeliveryState
+from ghrah.legacy.communication.submission import Submission
+from ghrah.legacy.core import open_core
+from ghrah.legacy.errors import CoreError
+from ghrah.legacy.mcp.runtime import Endpoint, McpTools
 
 
 async def test_plain_conversation_requires_model_support_and_explicit_grant(tmp_path):

@@ -1,8 +1,8 @@
 import json
 import sqlite3
 
-from ghrah.persistence.database import APPLICATION_ID
-from ghrah.persistence.member_authority_migration import migrate_member_authority
+from ghrah.legacy.persistence.database import APPLICATION_ID
+from ghrah.legacy.persistence.member_authority_migration import migrate_member_authority
 
 
 def _legacy_database(path):
