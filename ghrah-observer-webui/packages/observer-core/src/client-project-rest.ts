@@ -56,6 +56,10 @@ export class RestProjectObserverClient extends ObserverClientBase {
     });
   }
 
+  override async focusProject(projectId: string): Promise<CommandResultPayload> {
+    return this.run(() => this.projectApi.focus(projectId));
+  }
+
   override async getProject(projectId: string): Promise<CommandResultPayload> {
     return this.run(async () => {
       const project = await this.projectApi.get(projectId);

@@ -11,7 +11,11 @@ import {
   useRoomsStore,
   useSessionsStore,
 } from "@ghrah/observer-core";
-import type { ProjectInfoPayload, RoomInfoPayload } from "@ghrah/protocol";
+import {
+  ProjectInfoPayloadSchema,
+  type ProjectInfoPayload,
+  type RoomInfoPayload,
+} from "@ghrah/protocol";
 import { enableAutoUnmount, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -228,6 +232,39 @@ describe("Dashboard workspace tabs", () => {
       return { success: true };
     });
     selectAgentMock.mockImplementation((target: never) => useAgentsStore().selectAgent(target));
+  });
+
+  it("shows project recovery progress and offers a scoped retry on failure", async () => {
+    const projects = useProjectsStore();
+    const p = ProjectInfoPayloadSchema.parse({
+      project_id: "p1",
+      name: "Project One",
+      agents: [
+        { name: "A", agent_id: "a1" },
+        { name: "B", agent_id: "a2" },
+        { name: "C", agent_id: "a3", desired_state: "stopped" },
+      ],
+    });
+    projects.onProjectEvent({ project: p });
+    const wrapper = mountDashboard();
+    const progress = (ids: string[]) =>
+      useAgentsStore().onRecoveryProgress({ project_id: "p1", pending_agent_ids: ids }, p);
+    progress(["a1", "a2"]);
+    await nextTick();
+    expect(wrapper.text()).toContain("Starting (2/2)");
+    progress(["a2"]);
+    await nextTick();
+    expect(wrapper.text()).toContain("Starting (1/2)");
+    progress([]);
+    projects.recoveryError = "snapshot missing";
+    await nextTick();
+    expect(wrapper.text()).not.toContain("Starting");
+    expect(wrapper.get('[role="alert"]').text()).toContain("snapshot missing");
+    await wrapper.get('[role="alert"] button').trigger("click");
+    expect(switchProjectMock).toHaveBeenCalledWith("p1");
+    projects.setActiveProject("p2");
+    await nextTick();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
   });
 
   it("switches project before opening a room from another project", async () => {

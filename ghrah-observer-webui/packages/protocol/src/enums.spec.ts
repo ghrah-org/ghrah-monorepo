@@ -143,6 +143,7 @@ describe("CommandType", () => {
     "get_chain_history",
     "reconcile_now",
     "reconcile_status",
+    "reconcile_project",
   ]);
 
   it("matches Python CommandType values exactly", () => {
@@ -227,6 +228,7 @@ describe("EventType", () => {
     "branch_list_result",
     "subject_reconciled",
     "reconcile_failed",
+    "recovery_progress",
     "plugin_enabled",
     "plugin_disabled",
     "plugin_negotiated",

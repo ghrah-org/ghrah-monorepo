@@ -6,6 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 
 <script setup lang="ts">
 import {
+  agentControlClient,
   useAbilityAdminStore,
   useAbilityPackagesStore,
   useAgentsStore,
@@ -29,7 +30,10 @@ const agents = useAgentsStore();
 const projects = useProjectsStore();
 const { t } = useI18n();
 const selectedId = ref("");
+const availabilityById = ref<Record<string, string>>({});
 let shown = false;
+let availabilityRequest = 0;
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
 const project = computed(() => projects.projects.get(props.projectId) ?? null);
 const rows = computed(() => {
@@ -38,6 +42,7 @@ const rows = computed(() => {
       agentId: spec.agent_id ?? "",
       name: spec.name,
       runtime: spec.runtime_status ?? "",
+      desired: spec.desired_state ?? "",
     }))
     .filter((row) => row.agentId);
   const source = fromProject.length
@@ -46,20 +51,31 @@ const rows = computed(() => {
         agentId: agent.agentId,
         name: agent.agentName,
         runtime: agent.runtimeStatus,
+        desired: "",
       }));
   return source.map((row) => {
     const live = agents.getAgent({ projectId: props.projectId, agentId: row.agentId });
-    const runtime = live?.runtimeStatus || row.runtime;
+    const availability = availabilityById.value[row.agentId];
+    let runtime = live?.runtimeStatus || row.runtime;
+    if (live?.status !== "active" && runtime !== "starting") {
+      if (availability === "online") runtime = "running";
+      if (availability === "offline" && (runtime === "running" || runtime === "pending"))
+        runtime = "stopped";
+    }
     const record = admin.record(props.projectId, row.agentId);
     const loaded = (record?.loadedAt ?? null) !== null;
     const view = record?.admin ?? null;
+    const starting =
+      runtime === "starting" || (availability === "starting" && live?.status !== "active");
     // 未加载且未失败（含「预取还没落」与「从未请求过」）一律按读取中展示，不当作 0。
     const failed = !loaded && record?.failed === true;
     return {
       agentId: row.agentId,
       name: live?.agentName || row.name,
       runtime,
-      running: runtime === "running" || runtime === "active",
+      starting,
+      desiredRunning: row.desired === "running",
+      running: !starting && (runtime === "running" || runtime === "active"),
       loaded,
       loading: !loaded && !failed,
       unavailable: failed,
@@ -72,6 +88,14 @@ const rows = computed(() => {
   });
 });
 const runningCount = computed(() => rows.value.filter((row) => row.running).length);
+const startingCount = computed(() => rows.value.filter((row) => row.starting).length);
+const liveStarting = computed(() =>
+  agents.agentsForProject(props.projectId).some((agent) => agent.runtimeStatus === "starting"),
+);
+const recoveryTotal = computed(() => {
+  const desired = rows.value.filter((row) => row.desiredRunning || row.starting).length;
+  return desired || rows.value.length;
+});
 const rowAgentIds = computed(() => rows.value.map((row) => row.agentId));
 const prefetchSignature = computed(() => rowAgentIds.value.join("\u0000"));
 const treeEnabled = computed(() => packages.status?.features.tree === true);
@@ -93,6 +117,27 @@ function prefetchRows() {
   void admin.prefetch(props.projectId, rowAgentIds.value);
 }
 
+/** 读取列表运行态；恢复中的 Agent 由 Subject 标记为 starting。 */
+function loadAvailability(projectId = props.projectId) {
+  clearTimeout(refreshTimer);
+  const request = ++availabilityRequest;
+  void agentControlClient(projectId)
+    .list()
+    .then((list) => {
+      if (!shown || props.projectId !== projectId || request !== availabilityRequest) return;
+      availabilityById.value = Object.fromEntries(
+        list.agents.map((item) => [item.specification.agent_id, item.runtime.availability]),
+      );
+      // 页面在恢复中途打开、错过进度事件时，补读直到没有启动中的实例。
+      if (list.agents.some((item) => item.runtime.availability === "starting")) {
+        refreshTimer = setTimeout(() => loadAvailability(projectId), 2000);
+      }
+    })
+    .catch(() => {
+      if (request === availabilityRequest) availabilityById.value = {};
+    });
+}
+
 function retry(agentId: string) {
   void admin.load(props.projectId, agentId);
 }
@@ -106,17 +151,26 @@ function show() {
   if (shown) return;
   shown = true;
   packages.setAssemblyVisible(true);
+  loadAvailability();
   prefetchRows();
 }
 
 function hide() {
   if (!shown) return;
   shown = false;
+  availabilityRequest++;
+  clearTimeout(refreshTimer);
   packages.setAssemblyVisible(false);
 }
 
 watch(prefetchSignature, prefetchRows);
 watch(treeEnabled, prefetchRows);
+watch([() => props.projectId, () => project.value?.version, liveStarting], () => {
+  clearTimeout(refreshTimer);
+  availabilityRequest++;
+  availabilityById.value = {};
+  if (shown && !liveStarting.value) loadAvailability();
+});
 
 watch(
   () => admin.focus,
@@ -148,6 +202,9 @@ onUnmounted(hide);
         <p>{{ t(statusKey) }}</p>
         <p>{{ t("assembly.headerAgents", { count: rows.length }) }}</p>
         <p>{{ t("assembly.headerRunning", { count: runningCount }) }}</p>
+        <p v-if="startingCount > 0">
+          {{ t("assembly.headerStarting", { count: startingCount, total: recoveryTotal }) }}
+        </p>
       </div>
       <p v-if="packages.status?.reason" class="assembly-note">
         {{ t("assembly.reason", { reason: packages.status.reason }) }}
@@ -187,7 +244,13 @@ onUnmounted(hide);
                 @click="selectedId = row.agentId"
               >
                 <strong>{{ row.name }}</strong>
-                <span>{{ t(`assembly.agent.status.${runtimeStatusKey(row.runtime)}`) }}</span>
+                <span>
+                  {{
+                    row.starting
+                      ? t("assembly.agent.availability.starting")
+                      : t(`assembly.agent.status.${runtimeStatusKey(row.runtime)}`)
+                  }}
+                </span>
                 <span v-if="row.loading">{{ t("assembly.list.loading") }}</span>
                 <span v-else-if="row.unavailable">{{ t("assembly.list.unavailable") }}</span>
                 <template v-else>

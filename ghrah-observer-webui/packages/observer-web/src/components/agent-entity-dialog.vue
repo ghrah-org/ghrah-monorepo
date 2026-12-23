@@ -5,13 +5,18 @@ SPDX-License-Identifier: Apache-2.0
 -->
 
 <script setup lang="ts">
-import { HttpClient, useConnectionStore, useProjectsStore } from "@ghrah/observer-core";
+import {
+  HttpClient,
+  useAgentsStore,
+  useConnectionStore,
+  useProjectsStore,
+} from "@ghrah/observer-core";
 import {
   AgentconfEndpointListViewSchema,
   type AgentSnapshot,
   AgentSnapshotSchema,
 } from "@ghrah/protocol";
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { z } from "zod";
 import BaseModal from "./ui/base-modal.vue";
@@ -23,6 +28,15 @@ const props = defineProps<{ projectId: string; agentId?: string }>();
 const emit = defineEmits<{ close: []; changed: []; created: [agentId: string] }>();
 const { t } = useI18n();
 const projects = useProjectsStore();
+const agents = useAgentsStore();
+const starting = computed(
+  () =>
+    !!props.agentId &&
+    agents.getAgent({
+      projectId: props.projectId,
+      agentId: props.agentId,
+    })?.runtimeStatus === "starting",
+);
 const { client, connected, busy, error, uncertain, run, stopWaiting } = useAgentEntityRequest();
 const snapshot = ref<AgentSnapshot | null>(null);
 const tab = ref<"overview" | "context" | "mailbox" | "abilities">("overview");
@@ -363,6 +377,9 @@ async function createSession() {
     sessionPrompt.value = "";
   }
 }
+watch(starting, (pending, previous) => {
+  if (previous && !pending && !uncertain.value) void refresh();
+});
 onMounted(() => {
   void refresh();
 });
@@ -387,7 +404,9 @@ onMounted(() => {
           <UiButton v-if="busy" variant="secondary" @click="stopWaiting">
             {{ t("communication.stopWaiting") }}
           </UiButton>
-          <span v-if="busy" role="status">{{ t("common.loading") }}</span>
+          <span v-if="busy" role="status">{{
+            t(starting ? "agentEntity.runtime.starting" : "common.loading")
+          }}</span>
         </div>
         <p v-if="!connected" role="status">{{ t("agents.notConnected") }}</p>
         <p v-if="error" class="entity-error" role="alert">{{ error }}</p>
@@ -482,7 +501,9 @@ onMounted(() => {
               <dd>{{ t(`agentEntity.desiredStates.${snapshot.specification.desired_state}`) }}</dd>
               <dt>{{ t("agentEntity.actual") }}</dt>
               <dd>
-                {{ t(`agentEntity.runtime.${snapshot.runtime.availability}`) }}
+                {{
+                  t(`agentEntity.runtime.${starting ? "starting" : snapshot.runtime.availability}`)
+                }}
                 <span v-if="snapshot.runtime.busy">{{ t("agentEntity.busy") }}</span>
               </dd>
               <dt>{{ t("agentEntity.incarnation") }}</dt>
@@ -506,7 +527,9 @@ onMounted(() => {
                 :disabled="
                   !writable ||
                   !active ||
+                  starting ||
                   snapshot.runtime.availability === 'unknown' ||
+                  snapshot.runtime.availability === 'starting' ||
                   (snapshot.specification.desired_state === 'running' &&
                     snapshot.runtime.availability === 'online')
                 "

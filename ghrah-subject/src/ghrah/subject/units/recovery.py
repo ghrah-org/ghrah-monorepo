@@ -4,7 +4,7 @@
 
 """Recovery built-in Subject unit.
 
-持有 :class:`ReconciliationService` 并提供 ``reconcile_now`` / ``reconcile_status``
+持有 :class:`ReconciliationService` 并提供全量对账、按项目恢复和对账状态查询
 命令。reconcile 实际触发在装配层末尾（assemble_subject 显式调用），不在
 unit.start；本 unit 仅装配服务 + 透传 reconcile 命令。
 """
@@ -149,7 +149,10 @@ class RecoveryUnit(SubjectUnit):
 
     async def _reconcile_on_start(self) -> None:
         try:
-            await self.service.reconcile()
+            if self._config.recovery.lazy_recovery:
+                await self.service.reconcile_light()
+            else:
+                await self.service.reconcile()
         except Exception:
             logger.exception("reconcile on start failed (non-fatal)")
 
@@ -174,6 +177,26 @@ class RecoveryUnit(SubjectUnit):
             if status is None:
                 return {"success": True, "data": None, "error": None}
             return {"success": True, "data": status.to_payload(), "error": None}
+        if command == "reconcile_project":
+            project_id = str(payload.get("project_id") or "")
+            if not project_id:
+                return {"success": False, "data": None, "error": "project_id required"}
+            report = await self.service.reconcile_project(project_id)
+            if report.success:
+                return {"success": True, "data": report.to_payload(), "error": None}
+            failures = [
+                f"{row['agent_name']}: {row['error']}"
+                for row in report.agent_results
+                if row["outcome"] == "failed"
+            ]
+            reasons = failures if len(failures) == len(report.errors) else report.errors
+            detail = "\n".join(reasons) or "Project recovery failed"
+            return {
+                "success": False,
+                "data": report.to_payload(),
+                "error": detail if detail.startswith("project not found") else "recovery_failed",
+                "error_detail": detail,
+            }
         return {"success": False, "data": None, "error": f"unknown command: {command}"}
 
     async def _emit_event(self, event_type: str, payload: dict[str, Any]) -> None:

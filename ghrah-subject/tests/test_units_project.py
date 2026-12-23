@@ -181,6 +181,29 @@ class TestUnitsAssembly:
             assert result["success"]
             assert "projects_reconciled" in result["data"]
 
+    async def test_reconcile_project_command(self, tmp_path: Path) -> None:
+        async with _boot(tmp_path) as (ctx, _, _):
+            (tmp_path / "p4").mkdir()
+            created = await bridge_command(
+                ctx,
+                "project_create",
+                {
+                    "name": "P4",
+                    "writable_workspaces": [
+                        {
+                            "locator": path_to_locator(str(tmp_path / "p4")),
+                            "name": "default",
+                            "default_for_agents": True,
+                        }
+                    ],
+                },
+            )
+            assert created["success"], created.get("error")
+            project_id = created["data"]["project"]["project_id"]
+            result = await bridge_command(ctx, "reconcile_project", {"project_id": project_id})
+            assert result["success"], result.get("error")
+            assert result["data"]["projects_reconciled"] == 1
+
     async def test_reconcile_status_command(self, tmp_path: Path) -> None:
         async with _boot(tmp_path) as (ctx, _, _):
             # 先触发一次 reconcile

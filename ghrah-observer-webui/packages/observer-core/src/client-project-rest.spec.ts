@@ -39,6 +39,7 @@ function fakeApi(overrides: Partial<ProjectControlClient> = {}): ProjectControlC
     pause: vi.fn(async (projectId: string) => project(projectId, { status: "paused" })),
     resume: vi.fn(async (projectId: string) => project(projectId)),
     stop: vi.fn(async (projectId: string) => project(projectId, { status: "stopped" })),
+    focus: vi.fn(async () => ({})),
     delete: vi.fn(async (projectId: string) =>
       ProjectDeletedViewSchema.parse({
         project_id: projectId,
@@ -60,6 +61,19 @@ beforeEach(() => {
 });
 
 describe("RestProjectObserverClient", () => {
+  it("preserves the recovery failure reason for the project retry prompt", async () => {
+    const api = fakeApi({
+      focus: vi.fn(async () => {
+        throw new HttpError({ code: "recovery_failed", status: 503, message: "snapshot missing" });
+      }),
+    });
+    expect(await clientWith(api).focusProject("p1")).toMatchObject({
+      success: false,
+      error: "recovery_failed",
+      error_detail: "snapshot missing",
+    });
+  });
+
   it("keeps CommandResultPayload shape and projects the REST list into the store", async () => {
     const store = useProjectsStore();
     store.setProjectsFromList([project("stale")]);

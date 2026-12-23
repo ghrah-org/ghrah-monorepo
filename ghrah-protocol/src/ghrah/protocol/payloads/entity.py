@@ -31,7 +31,7 @@ class AgentIdentity(EntityModel):
 class AgentRuntimeSnapshot(EntityModel):
     """当前执行实例的观测状态，不从持久诊断推断在线。"""
 
-    availability: Literal["online", "offline", "unknown"]
+    availability: Literal["online", "offline", "starting", "unknown"]
     incarnation_id: str | None = None
     busy: bool | None = None
     error: str | None = None

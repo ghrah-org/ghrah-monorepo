@@ -11,7 +11,7 @@ export const AgentIdentitySchema = z
   .strict();
 export const AgentRuntimeSnapshotSchema = z
   .object({
-    availability: z.enum(["online", "offline", "unknown"]),
+    availability: z.enum(["online", "offline", "starting", "unknown"]),
     incarnation_id: z.string().nullable().optional().default(null),
     busy: z.boolean().nullable().optional().default(null),
     error: z.string().nullable().optional().default(null),

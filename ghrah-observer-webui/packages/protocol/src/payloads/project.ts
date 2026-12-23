@@ -229,6 +229,11 @@ export const ProjectDeletedViewSchema = z
 
 // ─── Project Event Payloads ───
 
+export const RecoveryProgressPayloadSchema = ProjectIdPayloadSchema.extend({
+  pending_agent_ids: z.array(z.string()),
+});
+export type RecoveryProgressPayload = z.infer<typeof RecoveryProgressPayloadSchema>;
+
 export const ProjectEventPayloadSchema = z.object({
   project: ProjectInfoPayloadSchema,
 });

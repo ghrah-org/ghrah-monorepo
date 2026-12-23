@@ -159,6 +159,18 @@ class ProjectManagerService(Protocol):
     ) -> tuple[str | None, str | None]:
         """锁内重读持久意图并恢复实例，避免启动显式停止的实体。"""
 
+    def mark_recovery_pending(self, project_id: str, agent_keys: list[str]) -> None:
+        """登记该项目等待恢复的 Agent（进程内恢复进度）。"""
+
+    def clear_recovery_pending(self, project_id: str, agent_key: str | None = None) -> None:
+        """清除一个或整个项目的恢复中标记。"""
+
+    def is_recovery_pending(self, project_id: str, agent_key: str) -> bool:
+        """该 Agent 是否正在等待或执行恢复。"""
+
+    async def wait_for_recovery(self, project_id: str, agent_key: str) -> None:
+        """等待指定 Agent 本轮恢复结束，不保证恢复成功。"""
+
 
 class RoomManagerService(Protocol):
     """Room command orchestration contract exposed to runtime dispatch.

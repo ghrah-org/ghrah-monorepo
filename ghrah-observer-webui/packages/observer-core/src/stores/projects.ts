@@ -13,6 +13,7 @@ import { computed, ref } from "vue";
 export const useProjectsStore = defineStore("ghrah-projects", () => {
   const projects = ref<Map<string, ProjectInfoPayload>>(new Map());
   const activeProjectId = ref<string | null>(null);
+  const recoveryError = ref<string | null>(null);
 
   const projectList = computed(() =>
     [...projects.value.values()].filter((project) => project.archived_at == null),
@@ -86,17 +87,20 @@ export const useProjectsStore = defineStore("ghrah-projects", () => {
   }
 
   function setActiveProject(projectId: string | null) {
+    if (activeProjectId.value !== projectId) recoveryError.value = null;
     activeProjectId.value = projectId;
   }
 
   function clearAll() {
     projects.value = new Map();
+    recoveryError.value = null;
     activeProjectId.value = null;
   }
 
   return {
     projects,
     activeProjectId,
+    recoveryError,
     projectList,
     archivedProjectList,
     activeProject,

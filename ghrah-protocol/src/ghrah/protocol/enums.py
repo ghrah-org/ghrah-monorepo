@@ -194,9 +194,10 @@ class CommandType(StrEnum):
     MATERIAL_STATE_GET = "material_state_get"
     MATERIAL_STATE_SYNC = "material_state_sync"
 
-    # ─── 恢复类（Observer → Subject，2 个）───
+    # ─── 恢复类（Observer → Subject）───
     RECONCILE_NOW = "reconcile_now"
     RECONCILE_STATUS = "reconcile_status"
+    RECONCILE_PROJECT = "reconcile_project"
 
 
 class EventType(StrEnum):
@@ -289,9 +290,10 @@ class EventType(StrEnum):
     ROOM_MEMBER_LEFT = "room_member_left"
     ROOM_LOG_APPENDED = "room_log_appended"
 
-    # ─── 恢复事件（Subject → Observer，2 个）───
+    # ─── 恢复事件（Subject → Observer，3 个）───
     SUBJECT_RECONCILED = "subject_reconciled"
     RECONCILE_FAILED = "reconcile_failed"
+    RECOVERY_PROGRESS = "recovery_progress"
 
     # ─── Plugin 事件（Subject → Observer；协商与崩溃可见性）───
     PLUGIN_ENABLED = "plugin_enabled"

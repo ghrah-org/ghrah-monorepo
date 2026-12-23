@@ -56,7 +56,15 @@ const { t } = useI18n();
 const panelRoot = ref<HTMLElement | null>(null);
 const { onScroll: onPanelScroll } = useTabScrollRestore(panelRoot);
 
-const displayRuntimeStatuses = new Set(["active", "running", "stopped", "pending", "error"]);
+const displayRuntimeStatuses = new Set([
+  "active",
+  "running",
+  "starting",
+  "stopped",
+  "pending",
+  "failed",
+  "error",
+]);
 
 function displayRuntimeStatus(status: string): string {
   return displayRuntimeStatuses.has(status) ? status : "unknown";

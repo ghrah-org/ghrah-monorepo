@@ -7,6 +7,7 @@ import type {
   AgentSpawnedPayload,
   AgentTerminatedPayload,
   ProjectInfoPayload,
+  RecoveryProgressPayload,
 } from "@ghrah/protocol";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
@@ -83,6 +84,42 @@ export const useAgentsStore = defineStore("ghrah-agents", () => {
 
   function selectAgent(target: AgentTarget | null) {
     selectedAgentTarget.value = target;
+  }
+
+  /** 进度只改变未就绪实例。已到达的 spawn 事件优先，列表重读可完整恢复。 */
+  function onRecoveryProgress(progress: RecoveryProgressPayload, project?: ProjectInfoPayload) {
+    if (!project || !projectIsOperable(project)) return;
+    const pending = new Set(progress.pending_agent_ids);
+    for (const spec of project.agents) {
+      const target = { projectId: project.project_id, agentId: spec.agent_id };
+      const live = getAgent(target);
+      if (live?.status === "active") continue;
+      if (pending.has(spec.agent_id) && spec.desired_state !== "stopped") {
+        if (live) {
+          live.runtimeStatus = "starting";
+          live.runtimeError = "";
+        } else {
+          agents.value.set(agentKey(target), {
+            ...target,
+            agentName: spec.name,
+            runtimeStatus: "starting",
+            status: "terminated",
+            incarnationId: "",
+            recoveryMode: "",
+            runtimeError: "",
+          });
+        }
+      } else if (live?.runtimeStatus === "starting") {
+        live.runtimeStatus = spec.runtime_status === "failed" ? "failed" : "stopped";
+        live.runtimeError = spec.last_error;
+      }
+    }
+  }
+
+  function clearRecoveryProgress() {
+    for (const agent of agents.value.values()) {
+      if (agent.runtimeStatus === "starting") agent.runtimeStatus = "unknown";
+    }
   }
 
   function onAgentSpawned(
@@ -213,6 +250,8 @@ export const useAgentsStore = defineStore("ghrah-agents", () => {
     getAgent,
     selectAgent,
     onAgentSpawned,
+    onRecoveryProgress,
+    clearRecoveryProgress,
     onAgentTerminated,
     replaceProjectAgents,
     removeAgent,

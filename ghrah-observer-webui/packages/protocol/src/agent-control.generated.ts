@@ -6,7 +6,7 @@
 import { z } from "zod";
 export const AgentPromptSummarySchema = z.object({"digest":z.string(),"size_bytes":z.number().int().min(0)}).strict();
 export type AgentPromptSummary = z.infer<typeof AgentPromptSummarySchema>;
-export const AgentRuntimeViewSchema = z.object({"availability":z.enum(["online", "offline", "unknown"]),"incarnation_id":z.union([z.string(),z.null()]).default(null),"busy":z.union([z.boolean(),z.null()]).default(null),"error":z.union([z.string(),z.null()]).default(null)}).strict();
+export const AgentRuntimeViewSchema = z.object({"availability":z.enum(["online", "offline", "starting", "unknown"]),"incarnation_id":z.union([z.string(),z.null()]).default(null),"busy":z.union([z.boolean(),z.null()]).default(null),"error":z.union([z.string(),z.null()]).default(null)}).strict();
 export type AgentRuntimeView = z.infer<typeof AgentRuntimeViewSchema>;
 export const AgentAbilitySummarySchema = z.object({"revision":z.number().int().min(0),"state":z.enum(["running", "stopped", "unassembled"]),"requires_respawn":z.boolean().default(false),"pending_reasons":z.array(z.string()).default([])}).strict();
 export type AgentAbilitySummary = z.infer<typeof AgentAbilitySummarySchema>;

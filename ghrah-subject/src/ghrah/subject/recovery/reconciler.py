@@ -16,14 +16,17 @@ sentinel task + 归入现有 agent）→ 发送 ``subject_reconciled``/``reconci
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from ghrah.protocol.types import ProjectStatus, RecoveryAction
+from ghrah.protocol.payloads.project import RecoveryProgressPayload
+from ghrah.protocol.types import EventType, ProjectStatus, RecoveryAction
 
 from ghrah.subject.config import RecoveryConfig
 from ghrah.subject.recovery.desired_state import (
@@ -124,6 +127,7 @@ class ReconciliationService:
         self._on_event = on_event
         self._config = config
         self._last_report: ReconcileReport | None = None
+        self._recovery_locks: dict[str, asyncio.Lock] = {}
 
     async def reconcile(self) -> ReconcileReport:
         """执行全栈 reconcile。幂等可重复。不 raise。"""
@@ -139,8 +143,7 @@ class ReconciliationService:
             await self._desired_store.save(
                 DesiredStateRecord(subject_id=self._subject_id, projects=projects)
             )
-            for project in projects:
-                await self._reconcile_project(project, report)
+            await self._reconcile_projects(projects, report)
         except Exception as exc:  # noqa: BLE001 — 不阻断启动
             logger.exception("reconcile failed")
             report.success = False
@@ -149,6 +152,118 @@ class ReconciliationService:
         await self._emit(report)
         self._last_report = report
         return report
+
+    async def reconcile_light(self) -> ReconcileReport:
+        """启动轻量对账：只刷新 desired-state / 首启 bootstrap，不拉起任何 Agent。
+
+        历史项目里的 desired-running Agent 留待打开或切换项目时经
+        :meth:`reconcile_project` 按需恢复。
+        """
+        report = ReconcileReport(subject_id=self._subject_id)
+        try:
+            await self._desired_store.start()
+            projects = await self._load_projects()
+            needs_bootstrap = not projects and self._config.bootstrap_default_project
+            if needs_bootstrap:
+                await self._bootstrap(report)
+                projects = await self._load_projects()
+            await self._desired_store.save(
+                DesiredStateRecord(subject_id=self._subject_id, projects=projects)
+            )
+            report.projects_reconciled = len(projects)
+        except Exception as exc:  # noqa: BLE001 — 不阻断启动
+            logger.exception("light reconcile failed")
+            report.success = False
+            report.errors.append(f"reconcile error: {exc}")
+        report.success = report.success and not report.errors
+        await self._emit(report)
+        self._last_report = report
+        return report
+
+    async def reconcile_project(self, project_id: str) -> ReconcileReport:
+        """只恢复一个项目的 desired-running Agent（打开 / 切换项目时调用）。"""
+        report = ReconcileReport(subject_id=self._subject_id)
+        if not self._config.enabled:
+            return report
+        try:
+            result = await self._project_mgr.handle_command(
+                "project_get", {"project_id": project_id}
+            )
+            if not result.get("success"):
+                report.success = False
+                report.errors.append(result.get("error") or "project_get failed")
+                return report
+            raw = (result.get("data") or {}).get("project")
+            from ghrah.subject.project.models import ProjectRecord
+
+            project = ProjectRecord.model_validate(raw)
+            if project.archived_at is not None:
+                return report
+            await self._reconcile_project(project, report)
+        except Exception as exc:  # noqa: BLE001 — 按需恢复失败不推翻记录
+            logger.exception("reconcile project %s failed", project_id)
+            report.success = False
+            report.errors.append(f"project {project_id}: {exc}")
+        report.success = report.success and not report.errors
+        return report
+
+    async def _reconcile_projects(
+        self, projects: list[ProjectRecord], report: ReconcileReport
+    ) -> None:
+        """按最近活跃优先、有限并发地对账各项目，结果确定性地合并回主报告。"""
+        concurrency = max(1, self._config.reconcile_concurrency)
+        semaphore = asyncio.Semaphore(concurrency)
+        ordered = sorted(projects, key=_activity_key, reverse=True)
+
+        async def one(project: ProjectRecord) -> ReconcileReport:
+            async with semaphore:
+                local = ReconcileReport(subject_id=self._subject_id)
+                try:
+                    await self._reconcile_project(project, local)
+                except Exception as exc:  # noqa: BLE001 — 单个项目失败不阻断其他项目
+                    logger.exception("reconcile project %s failed", project.project_id)
+                    local.success = False
+                    local.errors.append(f"project {project.project_id}: {exc}")
+                return local
+
+        results = await asyncio.gather(*(one(project) for project in ordered))
+        for local in results:
+            _merge_report(report, local)
+
+    def _agent_key(self, agent: AgentRecord) -> str:
+        return agent.agent_id or agent.name
+
+    def _mark_pending(self, project: ProjectRecord) -> bool:
+        """把该项目中将被恢复的 Agent 标成「恢复中」（供前端显示启动中）。"""
+        if (
+            project.status != ProjectStatus.ACTIVE
+            or project.recovery.on_restart != RecoveryAction.RESUME
+        ):
+            return False
+        keys = [
+            self._agent_key(agent) for agent in project.agents if agent.desired_state == "running"
+        ]
+        if keys:
+            self._project_mgr.mark_recovery_pending(project.project_id, keys)
+        return bool(keys)
+
+    async def _publish_progress(self, project: ProjectRecord) -> None:
+        """从项目管理器的当前标记重建进度，观察端丢失事件时可通过列表重读。"""
+        if self._on_event is None:
+            return
+        payload = RecoveryProgressPayload(
+            project_id=project.project_id,
+            pending_agent_ids=[
+                agent.agent_id
+                for agent in project.agents
+                if agent.agent_id
+                and self._project_mgr.is_recovery_pending(project.project_id, agent.agent_id)
+            ],
+        )
+        try:
+            await self._on_event(EventType.RECOVERY_PROGRESS.value, payload.model_dump(mode="json"))
+        except Exception:
+            logger.exception("reconcile: progress notification failed")
 
     async def reconcile_status(self) -> ReconcileReport | None:
         """返回最近一次 reconcile 报告（供 reconcile_status 命令）。"""
@@ -210,6 +325,19 @@ class ReconciliationService:
         if project.status != ProjectStatus.ACTIVE:
             report.paused += len(project.agents)
             return
+        # 多个观察端同时打开同一项目时，不能清掉另一轮尚未完成的进度。
+        async with self._recovery_locks.setdefault(project.project_id, asyncio.Lock()):
+            pending = self._mark_pending(project)
+            try:
+                if pending:
+                    await self._publish_progress(project)
+                await self._restore_project(project, report)
+            finally:
+                if pending:
+                    self._project_mgr.clear_recovery_pending(project.project_id)
+                    await self._publish_progress(project)
+
+    async def _restore_project(self, project: ProjectRecord, report: ReconcileReport) -> None:
         # workspace：经 WorkspaceManager 已登记记录比对（不重复扫描，复用 orphan adopt）
         registered_ids = {r.workspace_id for r in self._workspace_mgr.list_records()}
         for mount in project.workspaces:
@@ -276,101 +404,124 @@ class ReconciliationService:
     async def _reconcile_agents(self, project: ProjectRecord, report: ReconcileReport) -> None:
         """对账 agent：校验实例 manifest（os.path.exists）+ spawn 缺失 agent。"""
         names = Counter(agent.name for agent in project.agents)
-        for cluster_id in (project.project_id,):
+        cluster_id = project.project_id
+        try:
+            handle = self._cluster_transport.get_handle(cluster_id)
+        except KeyError:
             try:
-                handle = self._cluster_transport.get_handle(cluster_id)
-            except KeyError:
-                try:
-                    handle = await self._cluster_transport.ensure_cluster(
-                        cluster_id,
-                        project_id=project.project_id,
-                        project_root_locator=project.project_root_locator,
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    report.errors.append(
-                        f"project {project.project_id}: ensure_cluster({cluster_id}) "
-                        f"for agents failed: {exc}"
-                    )
-                    continue
-            try:
-                existing_agents = await handle.list_agents(project.project_id)
-                existing_ids = {
-                    str(a.get("agent_id")) for a in existing_agents if a.get("agent_id")
-                }
-                existing_names = {a.get("name") for a in existing_agents}
+                handle = await self._cluster_transport.ensure_cluster(
+                    cluster_id,
+                    project_id=project.project_id,
+                    project_root_locator=project.project_root_locator,
+                )
             except Exception as exc:  # noqa: BLE001
                 report.errors.append(
-                    f"project {project.project_id}: list_agents({cluster_id}) failed: {exc}"
+                    f"project {project.project_id}: ensure_cluster({cluster_id}) "
+                    f"for agents failed: {exc}"
                 )
-                continue
-            for agent in project.agents:
-                if agent.desired_state == "stopped":
-                    continue
-                if names[agent.name] > 1:
-                    report.agents_failed += 1
-                    error = "duplicate Agent name after cluster retirement"
-                    report.errors.append(
-                        f"project {project.project_id} agent {agent.name} "
-                        f"({agent.agent_id or 'missing id'}): {error}"
-                    )
-                    report.agent_results.append(
-                        {
-                            "project_id": project.project_id,
-                            "agent_id": agent.agent_id,
-                            "agent_name": agent.name,
-                            "outcome": "failed",
-                            "error": error,
-                        }
-                    )
-                    continue
-                # 实例 manifest 校验（当前仅 os.path.exists，缺失 warning 不渲染）。
-                # 记录模型已不再携带该字段：有值才校验，别把恢复循环打成异常。
-                manifest_path = getattr(agent, "instance_manifest_path", "") or ""
-                if manifest_path and not os.path.exists(manifest_path):
-                    logger.warning(
-                        "reconcile: instance manifest missing for agent %s "
-                        "(project %s): %s — TODO manifest-instance render",
-                        agent.name,
-                        project.project_id,
-                        manifest_path,
-                    )
-                if (agent.agent_id and agent.agent_id in existing_ids) or (
-                    not agent.agent_id and agent.name in existing_names
-                ):
-                    continue
-                recovery_mode, spawn_error = await self._spawn_agent(project.project_id, agent)
-                if recovery_mode == "skipped":
-                    continue
-                if recovery_mode is not None:
-                    report.agents_spawned += 1
-                    if recovery_mode == "restored":
-                        report.agents_restored += 1
-                    elif recovery_mode == "initialized":
-                        report.agents_initialized += 1
-                    report.agent_results.append(
-                        {
-                            "project_id": project.project_id,
-                            "agent_id": agent.agent_id,
-                            "agent_name": agent.name,
-                            "outcome": recovery_mode,
-                        }
-                    )
-                else:
-                    report.agents_failed += 1
-                    message = (
-                        f"project {project.project_id} cluster {cluster_id} agent "
-                        f"{agent.agent_id or agent.name}: {spawn_error or 'spawn failed'}"
-                    )
-                    report.errors.append(message)
-                    report.agent_results.append(
-                        {
-                            "project_id": project.project_id,
-                            "agent_id": agent.agent_id,
-                            "agent_name": agent.name,
-                            "outcome": "failed",
-                            "error": spawn_error or "spawn failed",
-                        }
-                    )
+                return
+        try:
+            existing_agents = await handle.list_agents(project.project_id)
+            existing_ids = {str(a.get("agent_id")) for a in existing_agents if a.get("agent_id")}
+            existing_names = {a.get("name") for a in existing_agents}
+        except Exception as exc:  # noqa: BLE001
+            report.errors.append(
+                f"project {project.project_id}: list_agents({cluster_id}) failed: {exc}"
+            )
+            return
+        desired = [agent for agent in project.agents if agent.desired_state == "running"]
+        for index, agent in enumerate(desired):
+            try:
+                await self._reconcile_agent(
+                    project,
+                    agent,
+                    names[agent.name],
+                    handle,
+                    existing_ids,
+                    existing_names,
+                    report,
+                )
+            finally:
+                self._project_mgr.clear_recovery_pending(project.project_id, self._agent_key(agent))
+                if index + 1 < len(desired):
+                    await self._publish_progress(project)
+
+    async def _reconcile_agent(
+        self,
+        project: ProjectRecord,
+        agent: AgentRecord,
+        name_count: int,
+        handle: Any,
+        existing_ids: set[str],
+        existing_names: set[Any],
+        report: ReconcileReport,
+    ) -> None:
+        """对账并恢复单个 agent；调用方负责清除其恢复中标记。"""
+        if name_count > 1:
+            report.agents_failed += 1
+            error = "duplicate Agent name after cluster retirement"
+            report.errors.append(
+                f"project {project.project_id} agent {agent.name} "
+                f"({agent.agent_id or 'missing id'}): {error}"
+            )
+            report.agent_results.append(
+                {
+                    "project_id": project.project_id,
+                    "agent_id": agent.agent_id,
+                    "agent_name": agent.name,
+                    "outcome": "failed",
+                    "error": error,
+                }
+            )
+            return
+        # 实例 manifest 校验（当前仅 os.path.exists，缺失 warning 不渲染）。
+        # 记录模型已不再携带该字段：有值才校验，别把恢复循环打成异常。
+        manifest_path = getattr(agent, "instance_manifest_path", "") or ""
+        if manifest_path and not os.path.exists(manifest_path):
+            logger.warning(
+                "reconcile: instance manifest missing for agent %s "
+                "(project %s): %s — TODO manifest-instance render",
+                agent.name,
+                project.project_id,
+                manifest_path,
+            )
+        if (agent.agent_id and agent.agent_id in existing_ids) or (
+            not agent.agent_id and agent.name in existing_names
+        ):
+            return
+        recovery_mode, spawn_error = await self._spawn_agent(project.project_id, agent)
+        if recovery_mode == "skipped":
+            return
+        if recovery_mode is not None:
+            report.agents_spawned += 1
+            if recovery_mode in {"resumed", "restored"}:
+                report.agents_restored += 1
+            elif recovery_mode in {"created", "initialized"}:
+                report.agents_initialized += 1
+            report.agent_results.append(
+                {
+                    "project_id": project.project_id,
+                    "agent_id": agent.agent_id,
+                    "agent_name": agent.name,
+                    "outcome": recovery_mode,
+                }
+            )
+            return
+        report.agents_failed += 1
+        message = (
+            f"project {project.project_id} cluster {project.project_id} agent "
+            f"{agent.agent_id or agent.name}: {spawn_error or 'spawn failed'}"
+        )
+        report.errors.append(message)
+        report.agent_results.append(
+            {
+                "project_id": project.project_id,
+                "agent_id": agent.agent_id,
+                "agent_name": agent.name,
+                "outcome": "failed",
+                "error": spawn_error or "spawn failed",
+            }
+        )
 
     async def _spawn_agent(
         self, project_id: str, agent: AgentRecord
@@ -394,3 +545,30 @@ class ReconciliationService:
             await self._on_event(event_type, report.to_payload())
         except Exception:  # noqa: BLE001
             logger.exception("reconcile: emit event failed")
+
+
+def _activity_key(project: ProjectRecord) -> datetime:
+    """最近活跃优先：项目记录最后更新时间越新越靠前。"""
+    updated = getattr(project, "updated_at", None)
+    if not isinstance(updated, datetime):
+        return datetime.min.replace(tzinfo=UTC)
+    if updated.tzinfo is None:
+        return updated.replace(tzinfo=UTC)
+    return updated
+
+
+def _merge_report(target: ReconcileReport, source: ReconcileReport) -> None:
+    """把单项目对账结果合并回总报告。"""
+    target.success = target.success and source.success
+    target.bootstrap = target.bootstrap or source.bootstrap
+    target.projects_reconciled += source.projects_reconciled
+    target.agents_spawned += source.agents_spawned
+    target.agents_restored += source.agents_restored
+    target.agents_initialized += source.agents_initialized
+    target.agents_failed += source.agents_failed
+    target.agent_results.extend(source.agent_results)
+    target.workspaces_adopted += source.workspaces_adopted
+    target.tasks_migrated += source.tasks_migrated
+    target.paused += source.paused
+    target.dropped += source.dropped
+    target.errors.extend(source.errors)

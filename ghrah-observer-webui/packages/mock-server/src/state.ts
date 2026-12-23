@@ -401,6 +401,12 @@ export class MockState {
           list = list.filter((project) => (project.archived_at != null) === p.archived);
           return ok({ projects: list, count: list.length });
         });
+      case CommandType.RECONCILE_PROJECT:
+        return this._parse(ProjectIdPayloadSchema, rawPayload, (p) =>
+          this.projects.has(p.project_id)
+            ? ok({ success: true, projects_reconciled: 1, agents_spawned: 0 })
+            : fail(`project not found: ${p.project_id}`),
+        );
       case CommandType.PROJECT_GET:
         return this._parse(ProjectIdPayloadSchema, rawPayload, (p) => {
           const project = this.projects.get(p.project_id);

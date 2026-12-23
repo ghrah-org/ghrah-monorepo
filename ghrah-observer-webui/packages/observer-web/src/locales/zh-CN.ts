@@ -129,6 +129,7 @@ export default {
     runtime: {
       online: "在线",
       offline: "离线",
+      starting: "启动中",
       unknown: "未知",
     },
     deliveryStates: {
@@ -252,6 +253,8 @@ export default {
     system: "系统设置",
   },
   dashboard: {
+    recoveryFailed: "“{project}”有智能体未能恢复。{reason}",
+    retryRecovery: "重试恢复",
     projects: "项目",
     rooms: "Room",
     workspaceTabs: "工作区标签",
@@ -928,6 +931,8 @@ export default {
     status: {
       active: "已启动",
       running: "已启动",
+      starting: "启动中",
+      failed: "启动失败",
       stopped: "已停止",
       pending: "等待中",
       error: "错误",
@@ -1652,6 +1657,7 @@ export default {
     reason: "服务端状态：{reason}",
     headerAgents: "{count} 个 Agent",
     headerRunning: "{count} 个运行中",
+    headerStarting: "启动中（{count}/{total}）",
     agents: "Agent",
     emptyAgents: "这个项目还没有 Agent。",
     grantCount: "{count} 项授权",
@@ -1661,7 +1667,12 @@ export default {
     selectAgent: "选择一个 Agent 查看它的装配。",
     agent: {
       desired: { running: "期望运行", stopped: "期望停止", unknown: "期望态未知" },
-      availability: { online: "在线", offline: "离线", unknown: "运行态不可读" },
+      availability: {
+        online: "在线",
+        offline: "离线",
+        starting: "启动中",
+        unknown: "运行态不可读",
+      },
       status: {
         pending: "启动中",
         running: "运行中",

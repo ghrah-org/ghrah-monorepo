@@ -131,6 +131,7 @@ export enum CommandType {
 
   RECONCILE_NOW = "reconcile_now",
   RECONCILE_STATUS = "reconcile_status",
+  RECONCILE_PROJECT = "reconcile_project",
 }
 
 export enum EventType {
@@ -211,6 +212,7 @@ export enum EventType {
 
   SUBJECT_RECONCILED = "subject_reconciled",
   RECONCILE_FAILED = "reconcile_failed",
+  RECOVERY_PROGRESS = "recovery_progress",
 
   // Plugin 事件（协商与崩溃可见性）
   PLUGIN_ENABLED = "plugin_enabled",

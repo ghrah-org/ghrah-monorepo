@@ -273,6 +273,8 @@ class ProjectManager:
         self._lifecycle_locks: dict[str, ProjectLock] = {}
         self._scoped_resources: list[Any] = []
         self._room_store: Any | None = None
+        # 进程内恢复进度：desired-running 但尚未拉起完成的 Agent 键（agent_id 或 name）。
+        self._recovery_pending: dict[tuple[str, str], asyncio.Event] = {}
         self.agents = AgentEntityManager(self)
 
     def _mounted_workspace_paths(self, record: ProjectRecord) -> list[str]:
@@ -973,6 +975,8 @@ class ProjectManager:
             if spec.desired_state == "stopped":
                 await handle.stop_assembly(created.agent_id)
                 await self.mark_agent_runtime(project_id, created.agent_id, None, status="stopped")
+                # 后续事件和命令回执不能用旧版本覆盖刚发布的运行诊断。
+                updated = await self._store.get(project_id) or updated
             await self._emit_agent("project_agent_added", updated, record)
             return _ok(
                 {
@@ -1033,9 +1037,14 @@ class ProjectManager:
             record = await self._store.get(project_id)
             if record is None:
                 return
-            try:
-                await self._store.update(project_id, record.version, mutator)
+            agent = next((a for a in record.agents if a.agent_id == agent_id), None)
+            if agent is None or (
+                agent.runtime_status == resolved_status
+                and agent.last_error == (runtime_error or "")
+            ):
                 return
+            try:
+                updated = await self._store.update(project_id, record.version, mutator)
             except ConcurrentModificationError:
                 if attempt:
                     logger.warning(
@@ -1045,7 +1054,36 @@ class ProjectManager:
                         agent_id,
                         resolved_status,
                     )
-        return
+            else:
+                await self._emit("project_updated", updated)
+                return
+
+    def mark_recovery_pending(self, project_id: str, agent_keys: list[str]) -> None:
+        """登记该项目等待恢复的 Agent（进程内诊断态，不落库）。"""
+        for key in agent_keys:
+            if key:
+                self._recovery_pending.setdefault((project_id, key), asyncio.Event())
+
+    def clear_recovery_pending(self, project_id: str, agent_key: str | None = None) -> None:
+        """清除一个 Agent 的恢复中标记；不传 agent_key 时清空整个项目。"""
+        if agent_key is not None:
+            event = self._recovery_pending.pop((project_id, agent_key), None)
+            if event is not None:
+                event.set()
+            return
+        for key in list(self._recovery_pending):
+            if key[0] == project_id:
+                self._recovery_pending.pop(key).set()
+
+    async def wait_for_recovery(self, project_id: str, agent_key: str) -> None:
+        """等待目标本轮恢复结束。清除标记也可能是失败或取消，调用方须重读运行态。"""
+        event = self._recovery_pending.get((project_id, agent_key))
+        if event is not None:
+            await event.wait()
+
+    def is_recovery_pending(self, project_id: str, agent_key: str) -> bool:
+        """该 Agent 是否正在等待或执行恢复。"""
+        return (project_id, agent_key) in self._recovery_pending
 
     async def restore_agent_if_desired(
         self, project_id: str, agent_id: str, agent_name: str

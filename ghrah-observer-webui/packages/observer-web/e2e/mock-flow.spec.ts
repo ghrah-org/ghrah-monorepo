@@ -11,6 +11,29 @@ import {
 const MOCK_TEMPLATE_ID = "mock.template";
 const MOCK_TEMPLATE_REVISION = "1";
 
+test("Project recovery shows the failed agent and retries without switching projects", async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem("ghrah-locale", "en"));
+  const requests: string[] = [];
+  await page.route("**/api/v1/projects/*/focus", async (route) => {
+    requests.push(route.request().url());
+    if (requests.length > 1) return route.continue();
+    await route.fulfill({
+      status: 503,
+      json: { error: { code: "recovery_failed", message: "Cutter: snapshot missing" } },
+    });
+  });
+  await page.goto("/");
+  await page.locator(".project-item", { hasText: "demo-project" }).click();
+  const alert = page.getByRole("alert").filter({ hasText: "Cutter: snapshot missing" });
+  await expect(alert).toContainText("demo-project");
+  await alert.getByRole("button", { name: "Retry recovery" }).click();
+  await expect.poll(() => requests.length).toBe(2);
+  expect(requests[1]).toBe(requests[0]);
+  await expect(alert).toHaveCount(0);
+});
+
 test("Room aborts the selected turn and opens its persisted recovery branch", async ({ page }) => {
   let turnId: string | null = null;
   let droppedClosure = false;

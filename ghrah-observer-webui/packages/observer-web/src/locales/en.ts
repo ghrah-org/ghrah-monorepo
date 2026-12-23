@@ -141,6 +141,7 @@ export default {
     runtime: {
       online: "Online",
       offline: "Offline",
+      starting: "Starting",
       unknown: "Unknown",
     },
     deliveryStates: {
@@ -271,6 +272,8 @@ export default {
     system: "System settings",
   },
   dashboard: {
+    recoveryFailed: "Could not restore all agents in {project}. {reason}",
+    retryRecovery: "Retry recovery",
     projects: "Projects",
     rooms: "Rooms",
     workspaceTabs: "Workspace tabs",
@@ -966,6 +969,8 @@ export default {
     status: {
       active: "Started",
       running: "Started",
+      starting: "Starting",
+      failed: "Failed to start",
       stopped: "Stopped",
       pending: "Pending",
       error: "Error",
@@ -1715,6 +1720,7 @@ export default {
     reason: "Reported status: {reason}",
     headerAgents: "{count} agents",
     headerRunning: "{count} running",
+    headerStarting: "Starting ({count}/{total})",
     agents: "Agents",
     emptyAgents: "This project has no agents.",
     grantCount: "{count} grants",
@@ -1728,7 +1734,12 @@ export default {
         stopped: "Stopped requested",
         unknown: "Desired state unknown",
       },
-      availability: { online: "Online", offline: "Offline", unknown: "Runtime unavailable" },
+      availability: {
+        online: "Online",
+        offline: "Offline",
+        starting: "Starting",
+        unknown: "Runtime unavailable",
+      },
       status: {
         pending: "Starting",
         running: "Running",

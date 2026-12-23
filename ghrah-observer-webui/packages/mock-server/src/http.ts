@@ -521,7 +521,7 @@ function applyUnbind(record: AgentRecord, toolName: string): void {
 }
 
 const PROJECT_RESOURCE =
-  /^\/api\/v1\/projects(?:\/([^/]+))?(?:\/(archive|restore|pause|resume|stop))?$/;
+  /^\/api\/v1\/projects(?:\/([^/]+))?(?:\/(archive|restore|pause|resume|stop|focus))?$/;
 const PROJECT_AGENT = /^\/api\/v1\/projects\/([^/]+)\/agents\/([^/]+)(\/.*)?$/;
 const AGENT_RESOURCE = /^\/api\/v1\/projects\/([^/]+)\/agents(?:\/([^/]+))?(\/desired-state)?$/;
 const ROOM_TRANSCRIPT = /^\/api\/v1\/projects\/([^/]+)\/rooms\/([^/]+)\/transcript$/;
@@ -851,6 +851,12 @@ export function createMockHttpServer(options: MockHttpServerOptions): MockHttpSe
           return;
         }
         json(response, 200, ProjectDeletedViewSchema.parse(outcome.data));
+        return;
+      }
+      if (method === "POST" && action === "focus") {
+        const outcome = state.handleCommand(CommandType.RECONCILE_PROJECT, { project_id: pid });
+        if (!outcome.success) writeProjectError(response, outcome);
+        else json(response, 200, outcome.data);
         return;
       }
       if (method === "POST" && pid && action) {

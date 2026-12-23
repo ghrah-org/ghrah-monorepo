@@ -199,16 +199,21 @@ class AgentEntityManager:
         return handle if handle.is_connected else None
 
     async def _runtime(self, project: ProjectRecord, agent: AgentRecord) -> dict[str, Any]:
+        key = agent.agent_id or agent.name
+        pending = bool(key) and self._projects.is_recovery_pending(project.project_id, key)
         handle = self._handle(project, agent)
         if handle is None:
             return {
-                "availability": "offline",
+                "availability": "starting" if pending else "offline",
                 "incarnation_id": None,
                 "busy": None,
                 "loaded_abilities": None,
             }
         try:
-            return await handle.get_entity_runtime(agent.agent_id)
+            runtime = await handle.get_entity_runtime(agent.agent_id)
+            if pending and runtime.get("availability") == "offline":
+                runtime = {**runtime, "availability": "starting"}
+            return runtime
         except Exception as exc:
             return {
                 "availability": "unknown",

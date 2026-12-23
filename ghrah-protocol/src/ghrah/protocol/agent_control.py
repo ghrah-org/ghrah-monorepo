@@ -73,7 +73,7 @@ class AgentPromptSummary(TreeModel):
 class AgentRuntimeView(TreeModel):
     """进程是否在线。不含会话和邮箱。"""
 
-    availability: Literal["online", "offline", "unknown"]
+    availability: Literal["online", "offline", "starting", "unknown"]
     incarnation_id: str | None = None
     busy: bool | None = None
     error: str | None = None

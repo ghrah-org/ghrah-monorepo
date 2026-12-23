@@ -11,7 +11,7 @@
  */
 
 export type DesiredStateKey = "running" | "stopped" | "unknown";
-export type AvailabilityKey = "online" | "offline" | "unknown";
+export type AvailabilityKey = "online" | "offline" | "starting" | "unknown";
 export type RuntimeStatusKey = "pending" | "running" | "stopped" | "failed" | "lost" | "unknown";
 
 export function desiredStateKey(state: string | null | undefined): DesiredStateKey {
@@ -20,7 +20,9 @@ export function desiredStateKey(state: string | null | undefined): DesiredStateK
 }
 
 export function availabilityKey(availability: string | null | undefined): AvailabilityKey {
-  if (availability === "online" || availability === "offline") return availability;
+  if (availability === "online" || availability === "offline" || availability === "starting") {
+    return availability;
+  }
   return "unknown";
 }
 

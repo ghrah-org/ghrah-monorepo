@@ -60,6 +60,7 @@ let observer: {
   unbind: () => void;
 } | null = null;
 let connectionAttempt = 0;
+let focusAttempt = 0;
 
 // ── 导航状态持久化（active project/room → localStorage） ──
 
@@ -165,6 +166,9 @@ export function useObserver() {
         transcriptReader: reader,
       });
       observer = { client: obsClient, reader, turnApi, unbind };
+      obsClient.onReconnected(() => {
+        if (projects.activeProjectId) void focusProject(projects.activeProjectId);
+      });
 
       await obsClient.connect();
       if (attempt !== connectionAttempt) return;
@@ -175,6 +179,7 @@ export function useObserver() {
       if (saved?.projectId && projects.projects.has(saved.projectId)) {
         projects.setActiveProject(saved.projectId);
       }
+      if (projects.activeProjectId) void focusProject(projects.activeProjectId);
       if (saved?.roomId && rooms.rooms.has(saved.roomId)) {
         await switchRoom(saved.roomId);
       }
@@ -603,8 +608,35 @@ export function useObserver() {
     }
   }
 
+  /** 只在当前连接、当前项目显示本次恢复的结果，切换和浏览不等待启动。 */
+  async function focusProject(projectId: string) {
+    const current = client.value;
+    if (!current || connection.state !== "connected") return;
+    const attempt = ++focusAttempt;
+    projects.recoveryError = null;
+    const isCurrent = () =>
+      current === client.value &&
+      attempt === focusAttempt &&
+      projects.activeProjectId === projectId;
+    try {
+      const result = await current.focusProject(projectId);
+      if (!result.success && isCurrent()) {
+        projects.recoveryError =
+          result.error_detail || result.error || i18n.global.t("agentEntity.failed");
+      }
+    } catch (err) {
+      if (isCurrent()) projects.recoveryError = err instanceof Error ? err.message : String(err);
+    } finally {
+      // 补读可能错过的实例事件，部分失败也要展示已成功拉起的 Agent。
+      if (isCurrent() && connection.state === "connected") {
+        void current.listAgents(projectId).catch(() => undefined);
+      }
+    }
+  }
+
   function switchProject(projectId: string | null) {
     projects.setActiveProject(projectId);
+    if (projectId) void focusProject(projectId);
   }
 
   function selectAgent(target: AgentTarget | null) {

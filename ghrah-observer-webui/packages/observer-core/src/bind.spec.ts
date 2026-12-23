@@ -6,6 +6,7 @@ import type { CommandResultPayload, RoomTranscriptView, ServerMessage } from "@g
 import {
   CommandType,
   EventType,
+  ProjectInfoPayloadSchema,
   RoomInfoPayloadSchema,
   SystemType,
   type WebSocketLike,
@@ -321,6 +322,44 @@ describe("connectStores", () => {
   });
 
   describe("agent events", () => {
+    it("tracks recovery per agent without overwriting an already live incarnation", async () => {
+      await connectClient();
+      const store = useAgentsStore();
+      useProjectsStore().setProjectsFromList([
+        ProjectInfoPayloadSchema.parse({
+          project_id: "p1",
+          name: "kit",
+          agents: [
+            { name: "A", agent_id: "a1" },
+            { name: "B", agent_id: "a2", runtime_status: "failed", last_error: "missing" },
+          ],
+        }),
+      ]);
+      const progress = (ids: string[]) =>
+        internals(client)._dispatch(
+          EventType.RECOVERY_PROGRESS,
+          makeMsg(EventType.RECOVERY_PROGRESS, { project_id: "p1", pending_agent_ids: ids }),
+        );
+      const agent = (agentId: string) => store.getAgent({ projectId: "p1", agentId });
+      progress(["a1", "a2"]);
+      expect(agent("a2")?.runtimeStatus).toBe("starting");
+      store.onAgentSpawned({
+        name: "A",
+        agent_id: "a1",
+        project_id: "p1",
+        incarnation_id: "i1",
+        recovery_mode: "resumed",
+        config: { ...DEFAULT_CONFIG, name: "A" },
+      });
+      progress([]);
+      expect(agent("a2")).toMatchObject({ runtimeStatus: "failed", runtimeError: "missing" });
+      progress(["a1", "a2"]);
+      expect(agent("a1")?.runtimeStatus).toBe("running");
+      expect(agent("a2")).toMatchObject({ runtimeStatus: "starting", runtimeError: "" });
+      internals(client)._notifyDisconnected();
+      expect(agent("a2")?.runtimeStatus).not.toBe("starting");
+    });
+
     it("adds agent on agent_spawned", async () => {
       await connectClient();
       const store = useAgentsStore();

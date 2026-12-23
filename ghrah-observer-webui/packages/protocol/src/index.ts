@@ -203,6 +203,8 @@ export {
   ProjectDeletedViewSchema,
   type ProjectEventPayload,
   ProjectEventPayloadSchema,
+  type RecoveryProgressPayload,
+  RecoveryProgressPayloadSchema,
   type ProjectIdPayload,
   ProjectIdPayloadSchema,
   type ProjectInfoPayload,

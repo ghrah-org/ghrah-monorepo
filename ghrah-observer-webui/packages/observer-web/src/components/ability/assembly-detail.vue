@@ -223,8 +223,12 @@ const agentTarget = computed<AgentTarget>(() => ({
 const desired = computed(
   () => control.value?.specification.desired_state ?? recordRow.value?.desired_state ?? "",
 );
-const availability = computed(() => control.value?.runtime.availability ?? "unknown");
 const liveRuntime = computed(() => live.value?.runtimeStatus ?? "");
+const availability = computed(() =>
+  liveRuntime.value === "starting"
+    ? "starting"
+    : (control.value?.runtime.availability ?? "unknown"),
+);
 const busy = computed(() => control.value?.runtime.busy === true);
 const online = computed(() => isAgentOnline(availability.value, liveRuntime.value));
 const connected = computed(() => connection.state === "connected");
@@ -233,7 +237,11 @@ const projectVersion = computed(
 );
 const canStop = computed(() => online.value && pendingAction.value === null);
 const canStart = computed(
-  () => !online.value && availability.value !== "unknown" && pendingAction.value === null,
+  () =>
+    !online.value &&
+    availability.value !== "unknown" &&
+    availability.value !== "starting" &&
+    pendingAction.value === null,
 );
 const canAbort = computed(() => online.value && connected.value && pendingAction.value === null);
 const canDelete = computed(() => !busy.value && pendingAction.value === null);
@@ -246,9 +254,10 @@ const runtimeStatus = computed(() =>
 );
 const showRuntimeStatus = computed(
   () =>
-    runtimeStatus.value === "pending" ||
-    runtimeStatus.value === "failed" ||
-    runtimeStatus.value === "lost",
+    availability.value !== "starting" &&
+    (runtimeStatus.value === "pending" ||
+      runtimeStatus.value === "failed" ||
+      runtimeStatus.value === "lost"),
 );
 const runtimeStatusText = computed(() => t(`assembly.agent.status.${runtimeStatus.value}`));
 

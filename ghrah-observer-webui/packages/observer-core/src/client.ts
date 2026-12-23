@@ -975,6 +975,14 @@ export class ObserverClient extends ServerClient {
     return this.request(msg, 30_000);
   }
 
+  async focusProject(projectId: string): Promise<CommandResultPayload> {
+    return this.request({
+      type: CommandType.RECONCILE_PROJECT,
+      client_type: ClientType.OBSERVER,
+      payload: { project_id: projectId },
+    });
+  }
+
   async getProject(projectId: string): Promise<CommandResultPayload> {
     const msg: ServerMessage = {
       type: CommandType.PROJECT_GET,

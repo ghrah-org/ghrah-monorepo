@@ -68,6 +68,8 @@ def _command_error(result: dict[str, Any]) -> AbilityApiError:
     message = str(result.get("error") or "")
     detail_text = str(result.get("error_detail") or "")
 
+    if message == "recovery_failed":
+        return AbilityApiError(message, detail_text, detail=result.get("data"), status=503)
     known = _COMMAND_STATUS.get(message)
     if known is not None:
         wire, status = known
@@ -248,6 +250,15 @@ def build_project_control_router(*, config: SubjectConfig, ctx: Any) -> APIRoute
         _ensure_authorized(request)
         return await _lifecycle(project_id, "project_stop", body.expected_version)
 
+    async def _focus(
+        project_id: str,
+        request: Request,
+        _: None = Depends(_ensure_enabled),
+    ) -> dict[str, Any]:
+        """打开 / 切换项目时按需恢复该项目的 desired-running Agent。"""
+        _ensure_authorized(request)
+        return await _dispatch("reconcile_project", {"project_id": project_id})
+
     async def _delete(
         project_id: str,
         request: Request,
@@ -276,6 +287,7 @@ def build_project_control_router(*, config: SubjectConfig, ctx: Any) -> APIRoute
     router.add_api_route("/projects/{project_id}/pause", _pause, methods=["POST"])
     router.add_api_route("/projects/{project_id}/resume", _resume, methods=["POST"])
     router.add_api_route("/projects/{project_id}/stop", _stop, methods=["POST"])
+    router.add_api_route("/projects/{project_id}/focus", _focus, methods=["POST"])
     return router
 
 

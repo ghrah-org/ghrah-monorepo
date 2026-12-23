@@ -86,7 +86,7 @@ def _runtime(payload: dict[str, Any] | None) -> AgentRuntimeView:
     if payload is None:
         return AgentRuntimeView(availability="unknown", error="运行态不可读")
     availability = payload.get("availability")
-    if availability not in {"online", "offline", "unknown"}:
+    if availability not in {"online", "offline", "starting", "unknown"}:
         availability = "unknown"
     return AgentRuntimeView(
         availability=availability,

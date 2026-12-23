@@ -42,7 +42,7 @@ import type {
   TurnOpenedPayload,
   TurnWaitingHitlPayload,
 } from "@ghrah/protocol";
-import { CommandType, EventType, SystemType } from "@ghrah/protocol";
+import { CommandType, EventType, RecoveryProgressPayloadSchema, SystemType } from "@ghrah/protocol";
 import { clearAgentDerived, clearProjectDerived, clearRoomDerived } from "./clear-derived.js";
 import { applyProjectListResult } from "./project-projection.js";
 import type { ObserverClient } from "./client.js";
@@ -185,6 +185,7 @@ export function connectStores(
   });
   client.onDisconnected(() => {
     connection.setDisconnected();
+    agents.clearRecoveryProgress();
     roomActivity?.resetActivity();
     transcript?.pause();
     chains.invalidateReads();
@@ -207,6 +208,13 @@ export function connectStores(
     }
     void abilityAdmin.reloadVisible();
     void abilityPackages.reloadIfVisible();
+  });
+
+  client.on(EventType.RECOVERY_PROGRESS, (msg: ServerMessage) => {
+    const progress = RecoveryProgressPayloadSchema.safeParse(msg.payload);
+    if (progress.success) {
+      agents.onRecoveryProgress(progress.data, projects.projects.get(progress.data.project_id));
+    }
   });
 
   client.on(EventType.AGENT_SPAWNED, (msg: ServerMessage) => {
@@ -701,6 +709,7 @@ export function connectStores(
   });
 
   const eventTypes = [
+    EventType.RECOVERY_PROGRESS,
     EventType.AGENT_SPAWNED,
     EventType.AGENT_TERMINATED,
     EventType.ACTION_CHAIN_UPDATED,
@@ -758,6 +767,7 @@ export function connectStores(
     for (const eventType of eventTypes) client.off(eventType);
     client.off(SystemType.COMMAND_RESULT);
     client.clearLifecycleCallbacks();
+    agents.clearRecoveryProgress();
     if (transcript) {
       for (const eventType of transcriptEvents) client.off(eventType);
       roomActivity?.resetActivity();

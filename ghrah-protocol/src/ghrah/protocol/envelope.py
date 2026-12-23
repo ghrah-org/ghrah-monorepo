@@ -67,8 +67,10 @@ from ghrah.protocol.payloads import (
     ProjectUnlinkTaskPayload,
     ProjectUpdatePayload,
     ReconcileNowPayload,
+    ReconcileProjectPayload,
     ReconcileReportPayload,
     ReconcileStatusPayload,
+    RecoveryProgressPayload,
     RegisterAbilityPayload,
     RoomCreatePayload,
     RoomDeletedEventPayload,
@@ -309,8 +311,9 @@ COMMAND_PAYLOAD_MAP: dict[CommandType, type[BaseModel]] = {
     CommandType.MATERIAL_STATE_REGISTER: MaterialStateRegisterPayload,
     CommandType.MATERIAL_STATE_GET: MaterialStateGetPayload,
     CommandType.MATERIAL_STATE_SYNC: MaterialStateSyncPayload,
-    # 恢复（2 个）
+    # 恢复（3 个）
     CommandType.RECONCILE_NOW: ReconcileNowPayload,
+    CommandType.RECONCILE_PROJECT: ReconcileProjectPayload,
     CommandType.RECONCILE_STATUS: ReconcileStatusPayload,
     # Plugin 协商（Observer → Subject；响应经 command_result.data =
     # PluginNegotiateResultPayload，形状由 ghrah-plugin negotiator 单一权威）
@@ -388,9 +391,10 @@ EVENT_PAYLOAD_MAP: dict[EventType, type[BaseModel]] = {
     EventType.ROOM_MEMBER_JOINED: RoomMemberEventPayload,
     EventType.ROOM_MEMBER_LEFT: RoomMemberEventPayload,
     EventType.ROOM_LOG_APPENDED: RoomLogEventPayload,
-    # 恢复事件（2 个）
+    # 恢复事件（3 个）
     EventType.SUBJECT_RECONCILED: ReconcileReportPayload,
     EventType.RECONCILE_FAILED: ReconcileReportPayload,
+    EventType.RECOVERY_PROGRESS: RecoveryProgressPayload,
     # Plugin 事件（4 个；enabled/disabled 共用 PluginLifecyclePayload）
     EventType.PLUGIN_ENABLED: PluginLifecyclePayload,
     EventType.PLUGIN_DISABLED: PluginLifecyclePayload,

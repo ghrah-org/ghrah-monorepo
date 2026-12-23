@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sqlite3
 from collections.abc import Callable
@@ -38,6 +39,7 @@ from ghrah.subject.runtime.service_keys import (
     PROJECT_STORE,
     SANDBOX_EXECUTOR,
     WORKSPACE_SERVICE,
+    ProjectManagerService,
 )
 from ghrah.subject.unit.base import CommandContext, RouteSpec, SubjectUnit, UnitMeta
 
@@ -76,6 +78,9 @@ _PROJECT_AGENT_COMMANDS = _TURN_COMMANDS | frozenset(
 # HITL 审批回程：命令不带 project_id（Observer 只凭 promise_id 回发），
 # 经端口实例扇出到所有已启动单元，由持有 promise 的单元认领。
 _HITL_RESPONSE_COMMAND = "hitl_response"
+
+# 观察端直发请求默认等待 60 秒，预留一半时间给实际处理。
+_DEFAULT_RECOVERY_WAIT_SECONDS = 30.0
 
 
 def _room_missing(error: str) -> bool:
@@ -377,7 +382,7 @@ class CoreClusterRegistryUnit(SubjectUnit):
             if command == "spawn_agent":
                 return await self._spawn(manager, project, payload)
             if command == "list_agents":
-                return await self._list(project)
+                return await self._list(project, manager)
             if command == "broadcast_message":
                 return await self._broadcast(project, payload)
             if command == "delegate":
@@ -407,7 +412,9 @@ class CoreClusterRegistryUnit(SubjectUnit):
                     str(project["project_id"]),
                     str(project["project_root_locator"]),
                 )
-            if command in _NO_MOUNT_COMMANDS:
+            if command == "send_message":
+                handle = await self._message_handle(manager, agent, payload)
+            elif command in _NO_MOUNT_COMMANDS:
                 try:
                     handle = self.service.get_handle(cluster_id)
                 except KeyError:
@@ -465,6 +472,58 @@ class CoreClusterRegistryUnit(SubjectUnit):
             }
         except ValueError as exc:
             return {"success": False, "data": None, "error": str(exc)}
+
+    async def _message_handle(
+        self, manager: ProjectManagerService, agent: dict[str, Any], payload: dict[str, Any]
+    ) -> Any:
+        """只等目标本轮恢复，不持生命周期锁，不替调用方重发或启动实例。"""
+        project_id = payload["project_id"]
+        agent_id = agent["agent_id"]
+
+        async def online_handle(*, pending: bool) -> Any:
+            try:
+                handle = self.service.get_handle(project_id)
+            except KeyError:
+                return None
+            availability = await self._runtime_availability(handle, agent_id)
+            if availability == "unknown" and not pending:
+                raise StableError("agent_runtime_unavailable")
+            return handle if availability == "online" else None
+
+        # 对账开始时可能把已在线的实例也标为待检查，不让它等同项目的其他 Agent。
+        pending = manager.is_recovery_pending(project_id, agent_id)
+        handle = await online_handle(pending=pending)
+        if handle is not None:
+            return handle
+        if not pending and not manager.is_recovery_pending(project_id, agent_id):
+            raise StableError("agent_offline")
+
+        timeout = payload.get("timeout")
+        budget = _DEFAULT_RECOVERY_WAIT_SECONDS if timeout is None else float(timeout)
+        loop = asyncio.get_running_loop()
+        deadline = None if budget == -1 else loop.time() + budget
+        try:
+            async with asyncio.timeout_at(deadline):
+                await manager.wait_for_recovery(project_id, agent_id)
+                # 等待期间可能发生归档、删除、改名或停止，不能沿用旧身份和项目状态。
+                project, _ = await self._project(payload, "send_message")
+                agent = self._resolve_agent(project, {**payload, "target": agent["name"]}, "target")
+                if agent.get("desired_state") != "running":
+                    raise StableError("agent_offline")
+                handle = await online_handle(pending=False)
+                if handle is None:
+                    if agent.get("runtime_status") == "failed":
+                        raise StableError(
+                            "recovery_failed", agent.get("last_error") or "agent_offline"
+                        )
+                    raise StableError("agent_offline")
+                if timeout is not None and deadline is not None:
+                    payload["timeout"] = deadline - loop.time()
+                    if payload["timeout"] <= 0:
+                        raise TimeoutError
+        except TimeoutError as exc:
+            raise StableError("agent_starting", "Agent recovery timed out before delivery") from exc
+        return handle
 
     async def _project(
         self, payload: dict[str, Any], command: str = ""
@@ -532,7 +591,7 @@ class CoreClusterRegistryUnit(SubjectUnit):
             runtime = await handle.get_entity_runtime(agent_id)
         except Exception:  # noqa: BLE001 - 读侧探测失败不阻断命令
             logger.warning(
-                "get_agent_info: runtime probe failed for agent %s",
+                "runtime probe failed for agent %s",
                 agent_id,
                 exc_info=True,
             )
@@ -589,7 +648,7 @@ class CoreClusterRegistryUnit(SubjectUnit):
             "按 manifest 装配已退役；请用 Agent 模板创建（agents.create_assembly）",
         )
 
-    async def _list(self, project: dict[str, Any]) -> dict[str, Any]:
+    async def _list(self, project: dict[str, Any], manager: Any) -> dict[str, Any]:
         running: dict[str, dict[str, Any]] = {}
         for cluster_id in (str(project["project_id"]),):
             try:
@@ -608,6 +667,13 @@ class CoreClusterRegistryUnit(SubjectUnit):
             item["runtime_state"] = "running" if runtime is not None else "stopped"
             if runtime is not None:
                 item.update(runtime)
+            elif manager.is_recovery_pending(
+                project["project_id"], spec.get("agent_id") or spec["name"]
+            ):
+                item["runtime_state"] = "starting"
+            elif spec.get("runtime_status") == "failed":
+                item["runtime_state"] = "failed"
+                item["runtime_error"] = spec.get("last_error", "")
             item.update(
                 {
                     "project_id": project["project_id"],

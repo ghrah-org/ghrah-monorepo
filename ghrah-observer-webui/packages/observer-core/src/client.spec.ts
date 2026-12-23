@@ -909,6 +909,13 @@ describe("ObserverClient", () => {
       expect(parsed.payload).toEqual({ status: "stopped", archived: true });
     });
 
+    it("focusProject uses reconcile_project over WebSocket", async () => {
+      await connectClient(client, mockWs);
+      const parsed = await runRequest(client.focusProject("p1"));
+      expect(parsed.type).toBe(CommandType.RECONCILE_PROJECT);
+      expect(parsed.payload).toEqual({ project_id: "p1" });
+    });
+
     it("getProject sends project_get", async () => {
       await connectClient(client, mockWs);
       const parsed = await runRequest(client.getProject("p1"));

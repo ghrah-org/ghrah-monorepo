@@ -6,10 +6,12 @@ import {
   AbilityTreeIdSchema,
   AgentAdminViewSchema,
   AgentDeletedViewSchema,
+  AgentListViewSchema,
   AgentModelEndpointPatchSchema,
   AgentModelEndpointViewSchema,
   type AgentAdminView,
   type AgentDeletedView,
+  type AgentListView,
   type AgentModelEndpointPatch,
   type AgentModelEndpointView,
 } from "@ghrah/protocol";
@@ -31,6 +33,7 @@ export interface AgentControlClientOptions {
  * 做条件写。读面用于拿 `runtime.busy` 与 `project_version`。
  */
 export interface AgentControlClient {
+  list(): Promise<AgentListView>;
   get(agentId: string): Promise<AgentAdminView>;
   modelEndpoint(agentId: string): Promise<AgentModelEndpointView>;
   setModelEndpoint(
@@ -71,6 +74,11 @@ export function createAgentControlClient(
   }
 
   return {
+    async list() {
+      const view = AgentListViewSchema.parse(await http.get<unknown>(base));
+      if (view.project_id !== projectId) throw new Error("Agent list target mismatch");
+      return view;
+    },
     async get(agentId) {
       const view = AgentAdminViewSchema.parse(await http.get<unknown>(agentPath(agentId)));
       rejectTarget(view, agentId);

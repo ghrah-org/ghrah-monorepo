@@ -37,6 +37,7 @@ import ProjectChangesPanel from "@/components/project-changes-panel.vue";
 import ProjectSettingsPanel from "@/components/project-settings-panel.vue";
 import QualityPanel from "@/components/quality/quality-panel.vue";
 import UiIconButton from "@/components/ui/icon-button.vue";
+import UiButton from "@/components/ui/button.vue";
 import SidebarToggle from "@/components/ui/sidebar-toggle.vue";
 import { useObserver } from "@/composables/useObserver";
 import { useSidebarLayout } from "@/composables/useSidebarLayout";
@@ -78,6 +79,17 @@ const sessions = useSessionsStore();
 const branches = useBranchesStore();
 const { t } = useI18n();
 const { switchRoom, switchProject, selectAgent } = useObserver();
+const recovery = computed(() => {
+  const project = projects.activeProject;
+  if (!project || project.archived_at || project.status !== "active") return null;
+  const desired = project.agents.filter((agent) => agent.desired_state === "running");
+  const count = desired.filter(
+    (agent) =>
+      agents.getAgent({ projectId: project.project_id, agentId: agent.agent_id })?.runtimeStatus ===
+      "starting",
+  ).length;
+  return { project, count, total: desired.length };
+});
 const { roomSidebarCollapsed, contextSidebarCollapsed, toggleRoomSidebar, toggleContextSidebar } =
   useSidebarLayout();
 const columnMode = useWorkspaceColumns();
@@ -428,6 +440,34 @@ watch(
           </div>
         </div>
         <span class="tab-count">{{ t("dashboard.openCount", { count: tabs.length }) }}</span>
+      </div>
+      <div
+        v-if="recovery && projects.recoveryError"
+        role="alert"
+        class="flex items-center gap-2 px-3 py-2 text-sm"
+      >
+        <span class="min-w-0 max-h-24 overflow-y-auto whitespace-pre-line break-words">{{
+          t("dashboard.recoveryFailed", {
+            project: recovery.project.name,
+            reason: projects.recoveryError,
+          })
+        }}</span>
+        <UiButton
+          size="sm"
+          variant="secondary"
+          class="shrink-0"
+          @click="switchProject(recovery.project.project_id)"
+        >
+          {{ t("dashboard.retryRecovery") }}
+        </UiButton>
+      </div>
+      <div
+        v-else-if="recovery?.count && activeTab?.kind !== 'assembly'"
+        role="status"
+        class="px-3 py-2 text-sm"
+      >
+        {{ recovery.project.name }} ·
+        {{ t("assembly.headerStarting", { count: recovery.count, total: recovery.total }) }}
       </div>
       <div class="workspace-content">
         <KeepAlive>

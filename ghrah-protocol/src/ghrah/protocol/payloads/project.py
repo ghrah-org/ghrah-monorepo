@@ -318,7 +318,20 @@ class ReconcileNowPayload(BaseModel):
 class ReconcileStatusPayload(BaseModel):
     """reconcile_status 命令载荷（查询最近一次 reconcile 报告）。"""
 
-    subject_id: str = "default"  # ─── Project 事件载荷模型 ───
+    subject_id: str = "default"
+
+
+class ReconcileProjectPayload(ProjectIdPayload):
+    """reconcile_project 命令载荷（只对指定项目按需恢复一次）。"""
+
+
+# ─── Project 事件载荷模型 ───
+
+
+class RecoveryProgressPayload(ProjectIdPayload):
+    """项目当前等待恢复的 Agent ID 全集，空列表表示已结束。"""
+
+    pending_agent_ids: list[str]
 
 
 class ProjectEventPayload(BaseModel):

@@ -208,5 +208,6 @@ RECONCILE_COMMANDS: frozenset[str] = frozenset(
     {
         CommandType.RECONCILE_NOW.value,
         CommandType.RECONCILE_STATUS.value,
+        CommandType.RECONCILE_PROJECT.value,
     }
 )

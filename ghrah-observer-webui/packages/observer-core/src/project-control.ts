@@ -55,6 +55,8 @@ export interface ProjectControlClient {
   pause(projectId: string, expectedVersion?: number): Promise<ProjectInfoPayload>;
   resume(projectId: string, expectedVersion?: number): Promise<ProjectInfoPayload>;
   stop(projectId: string, expectedVersion?: number): Promise<ProjectInfoPayload>;
+  /** 打开 / 切换项目时按需恢复该项目 desired-running 的 Agent。 */
+  focus(projectId: string): Promise<Record<string, unknown>>;
   delete(projectId: string, query: ProjectDeleteQuery): Promise<ProjectDeletedView>;
 }
 
@@ -96,6 +98,7 @@ export function createProjectControlClient(http: HttpClient): ProjectControlClie
     pause: (projectId, expectedVersion) => transition(projectId, "pause", expectedVersion),
     resume: (projectId, expectedVersion) => transition(projectId, "resume", expectedVersion),
     stop: (projectId, expectedVersion) => transition(projectId, "stop", expectedVersion),
+    focus: (projectId) => http.post<Record<string, unknown>>(`${projectPath(projectId)}/focus`, {}),
     delete: (projectId, query) =>
       http.delete<ProjectDeletedView>(projectPath(projectId), {
         query: {

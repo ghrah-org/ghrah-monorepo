@@ -20,6 +20,7 @@ import time
 import pytest
 from pydantic import BaseModel, ValidationError
 
+from ghrah.protocol.payloads import ReconcileProjectPayload, RecoveryProgressPayload
 from ghrah.protocol.types import (
     COMMAND_PAYLOAD_MAP,
     CORE_COMMANDS,
@@ -65,6 +66,16 @@ from ghrah.protocol.types import (
 )
 
 # ─── 验收：Envelope 裸构造 / 序列化 ───
+
+
+def test_project_recovery_envelopes() -> None:
+    """按需恢复命令和进度事件都必须收窄为有类型的载荷。"""
+    request = envelope_from_dict({"type": "reconcile_project", "payload": {"project_id": "p1"}})
+    assert request.payload == ReconcileProjectPayload(project_id="p1")
+    progress = envelope_from_dict(
+        {"type": "recovery_progress", "payload": {"project_id": "p1", "pending_agent_ids": ["a"]}}
+    )
+    assert progress.payload == RecoveryProgressPayload(project_id="p1", pending_agent_ids=["a"])
 
 
 class TestEnvelopeBareConstruct:

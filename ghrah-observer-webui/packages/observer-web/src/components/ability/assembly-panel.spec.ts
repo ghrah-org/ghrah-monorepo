@@ -133,6 +133,23 @@ function setAgentClient() {
   setAgentControlClientFactory(
     () =>
       ({
+        list: async () => ({
+          project_id: "p1",
+          agents: [
+            {
+              project_id: "p1",
+              specification: {
+                agent_id: "a1",
+                name: "Coder",
+                presentation: {},
+                desired_state: "running",
+                runtime_status: "running",
+                project_version: 3,
+              },
+              runtime: { availability: "online" },
+            },
+          ],
+        }),
         get: async () => agentView,
         setDesiredState: async () => agentView,
         delete: async () => ({
@@ -165,6 +182,38 @@ describe("AssemblyPanel", () => {
   afterEach(() => {
     setAbilityControlClientFactory(null);
     setAgentControlClientFactory(null);
+  });
+
+  it("prefers starting over a persisted running diagnosis and clears it on failure", async () => {
+    setAbilityControlClientFactory(clientFactory());
+    const projects = useProjectsStore();
+    const project = projects.projects.get("p1")!;
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce({
+        project_id: "p1",
+        agents: [{ ...agentView, runtime: { availability: "starting" } }],
+      })
+      .mockResolvedValue({
+        project_id: "p1",
+        agents: [{ ...agentView, runtime: { availability: "offline" } }],
+      });
+    setAgentControlClientFactory(() => ({ list }) as never);
+    const wrapper = mount(AssemblyPanel, { props: { projectId: "p1" } });
+    await flushPromises();
+    expect(wrapper.text()).toContain("Starting (1/1)");
+    expect(wrapper.text()).toContain("0 running");
+    projects.onProjectEvent({
+      project: {
+        ...project,
+        version: 4,
+        agents: [{ ...project.agents[0]!, runtime_status: "failed" }],
+      },
+    });
+    await flushPromises();
+    expect(wrapper.text()).not.toContain("Starting");
+    expect(wrapper.text()).toContain("Failed");
+    wrapper.unmount();
   });
 
   it("shows a read-only builtin assembly and refreshes the selected agent", async () => {

@@ -227,6 +227,8 @@ class RecoveryConfig:
         on_unknown_workspace: reconcile 遇到孤立 workspace 时的默认策略
         reconcile_on_start: 启动时是否自动对账（enabled 之外的独立开关）
         bootstrap_default_project: 首启自动建 default project
+        lazy_recovery: 启动对账是否跳过 Agent 拉起（打开项目时按需恢复）
+        reconcile_concurrency: 跨项目恢复的最大并发数
     """
 
     enabled: bool = True
@@ -234,6 +236,8 @@ class RecoveryConfig:
     on_unknown_workspace: RecoveryAction = RecoveryAction.PAUSE
     reconcile_on_start: bool = True
     bootstrap_default_project: bool = True
+    lazy_recovery: bool = True
+    reconcile_concurrency: int = 4
 
 
 @dataclass
@@ -719,6 +723,9 @@ class SubjectConfig:
                 "GHRAH_SUBJECT_RECOVERY_BOOTSTRAP_DEFAULT_PROJECT", "true"
             ).lower()
             in ("true", "1", "yes"),
+            lazy_recovery=os.environ.get("GHRAH_SUBJECT_RECOVERY_LAZY_RECOVERY", "true").lower()
+            in ("true", "1", "yes"),
+            reconcile_concurrency=_env_positive_int("GHRAH_SUBJECT_RECOVERY_CONCURRENCY", 4),
         )
 
         # room_filter slice
