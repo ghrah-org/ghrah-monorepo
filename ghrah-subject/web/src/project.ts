@@ -29,7 +29,7 @@ import type { WorkspaceTab } from "./workspace-tabs.ts";
 import { initialWorkspace, saveWorkspace, tabKey, useWorkspaceTabs, writeRoomUrl } from "./workspace-tabs.ts";
 
 function isMissing(error: unknown) {
-  return error instanceof Error && "code" in error && error.code === "NOT_FOUND";
+  return error instanceof Error && "code" in error && (error.code === "NOT_FOUND" || error.code === "ACCESS_DENIED");
 }
 
 export default defineComponent({
@@ -199,6 +199,7 @@ export default defineComponent({
 
     function applyRoom(record: Room) {
       rooms.accept(record, true);
+      if (rooms.get(record.project_id, record.room_id)?.revision !== record.revision) return;
       if (!record.archived) return;
       if (roomDetails.value?.projectId === record.project_id && roomDetails.value.roomId === record.room_id) closeDetails();
       close({ kind: "room", projectId: record.project_id, roomId: record.room_id });
@@ -216,7 +217,12 @@ export default defineComponent({
       changedRoomProject.value = record.project_id;
       void roomWrite.run("room-archive", {
         project_id: record.project_id, room_id: record.room_id, expected_revision: record.revision,
-      }, (result) => applyRoom(room(result)));
+      }, (result) => {
+        const archived = room(result);
+        if (archived.project_id !== record.project_id || archived.room_id !== record.room_id
+            || !archived.archived || archived.revision < record.revision) return;
+        applyRoom(archived);
+      });
     }
 
     function create(name: string, description: string, accepted: () => void) {

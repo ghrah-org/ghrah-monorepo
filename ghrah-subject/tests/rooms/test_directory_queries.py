@@ -17,7 +17,6 @@ from ghrah_subject.entity.room_directory import (
     RoomItem,
     RoomListInputDTO,
 )
-from ghrah_subject.rooms import Rooms
 from ghrah_subject.serialization import encode
 from ghrah_subject.service.room_directory.queries import RoomDirectoryQueries
 from ghrah_subject.storage import open_database
@@ -221,10 +220,12 @@ def test_summary_and_directory_share_snapshot_across_concurrent_deletion(sample,
         )
 
         def read():
-            rooms = Rooms(db)
+            rooms = room_queries(db).directory
             if action == "room_get":
-                return rooms.get(**sample.scope, include_member_summary=True)
-            page = rooms.list(project_id=sample.project, include_member_summary=True)
+                return encode(
+                    rooms.get(RoomGetInputDTO(**sample.scope, include_member_summary=True))
+                )
+            page = encode(rooms.list(RoomListInputDTO(sample.project, include_member_summary=True)))
             return next(r for r in page["items"] if r["room_id"] == sample.room)
 
         writes = []

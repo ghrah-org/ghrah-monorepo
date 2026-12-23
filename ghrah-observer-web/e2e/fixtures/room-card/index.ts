@@ -3,7 +3,7 @@ import {
   DeliveryList,
   RoomCard,
   roomCardStyles,
-} from "../../../../ghrah-subject/web/src/room/room-card.ts";
+} from "../../../../ghrah-subject/web/dist/room-card.js";
 import type {
   ActionNode,
   TranscriptEntryView,

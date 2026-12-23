@@ -135,7 +135,10 @@ export const RoomNavigation = defineComponent({
               class: "room-sidebar-create-form",
               onSubmit: (event: Event) => {
                 event.preventDefault();
-                if (name.value.trim()) scope.createRoom(name.value.trim(), finishCreate);
+                const submitted = name.value;
+                if (submitted.trim()) scope.createRoom(submitted.trim(), () => {
+                  if (submitted === name.value) finishCreate();
+                });
               },
               onKeydown: (event: KeyboardEvent) => {
                 if (event.key === "Escape" && !scope.creatingRoom) cancelCreate();

@@ -226,7 +226,6 @@ def test_project_agent_and_message_contracts_match_components_and_distributions(
 def test_template_member_options_contract_routes_and_grants_stay_aligned():
     import tomllib
 
-    from ghrah_subject import room_chat
     from ghrah_subject.__main__ import SCHEMES as SUBJECT_SCHEMES
     from ghrah_subject.bootstrap.declarations import (
         LARGE_WRITES,
@@ -290,7 +289,11 @@ def test_template_member_options_contract_routes_and_grants_stay_aligned():
             assert integration["feature"] == "abilities"
             assert integration["binding"] == "project"
             actions = manifest["settings"]["observer"]["rpc_request_actions"]["subject"]
-            assert set(actions) == {*LARGE_WRITES, *TEMPLATE_WRITES, room_chat.RESPOND}
+            assert set(actions) == {
+                *LARGE_WRITES,
+                *TEMPLATE_WRITES,
+                Action.ROOM_HUMAN_INPUT_RESPOND.value,
+            }
             assert set(actions) <= {route["action"] for route in routes.values()}
         grants = set().union(
             *(

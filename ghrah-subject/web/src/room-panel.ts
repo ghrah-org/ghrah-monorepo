@@ -30,9 +30,12 @@ export const RoomPanel = defineComponent({
           onSubmit: (event: Event) => {
             event.preventDefault();
             if (!name.value.trim()) return;
-            void command.run("room-create", { project_id: props.projectId, name: name.value.trim() }, (result) => {
-              props.onRoomChange(decodeRoom(result));
-              name.value = "";
+            const submitted = name.value;
+            void command.run("room-create", { project_id: props.projectId, name: submitted.trim() }, (result) => {
+              const created = decodeRoom(result);
+              if (created.project_id !== props.projectId) return;
+              props.onRoomChange(created);
+              if (name.value === submitted) name.value = "";
             }, true);
           },
         }, [

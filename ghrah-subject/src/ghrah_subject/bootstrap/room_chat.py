@@ -2,7 +2,7 @@
 
 from ghrah_kernel.wire import MAX_MESSAGE_BYTES
 
-from .routing.actions import Action
+from ..routing.actions import Action
 
 SEND = Action.ROOM_CHAT_SEND.value
 READ = Action.ROOM_CHAT_READ.value

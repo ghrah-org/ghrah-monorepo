@@ -35,7 +35,9 @@ test("详情版本过期后从零重读，不拼接旧块或跨版本解码半�
 });
 
 test("拒绝错室和错轮次，连续失效只自动重读一次", async () => {
-  for (const changes of [{ room_id: "other" }, { turn_id: "other" }, { message_id: "other" }]) {
+  for (const changes of [{ room_id: "other" }, { turn_id: "other" }, { message_id: "other" },
+    { delivery_id: "other" }, { branch_id: "other" }, { generation: 2 }, { instance_id: "stale" },
+    { client_request_id: "other" }, { sequence: "2" }]) {
     const data = Buffer.from(JSON.stringify({ ...turn, ...changes })).toString("base64");
     const host = { request: async () => ({ version: "v", offset: 0, next_offset: null, data }) } as unknown as ObserverHost;
     await assert.rejects(readTurnDetail(host, room, turn, signal), /不符/);
@@ -44,4 +46,14 @@ test("拒绝错室和错轮次，连续失效只自动重读一次", async () =>
   const host = { request: async () => { count++; throw stale; } } as unknown as ObserverHost;
   await assert.rejects(readTurnDetail(host, room, turn, signal), /已过期/);
   assert.equal(count, 2);
+});
+
+test("即使通信层在切室取消后仍返回最后一块，也不交付旧详情", async () => {
+  const controller = new AbortController();
+  const data = Buffer.from(JSON.stringify(turn)).toString("base64");
+  const host = { request: async () => {
+    controller.abort();
+    return { version: "v", offset: 0, next_offset: null, data };
+  } } as unknown as ObserverHost;
+  await assert.rejects(readTurnDetail(host, room, turn, controller.signal), { name: "AbortError" });
 });

@@ -1,7 +1,7 @@
 """Observer 附件发布声明，上传子动作没有独立 HTTP 入口。"""
 
-from .entity.room_attachments import MAX_BYTES
-from .routing.actions import Action
+from ..entity.room_attachments import MAX_BYTES
+from ..routing.actions import Action
 
 RESERVE = Action.ROOM_ATTACHMENT_RESERVE.value
 BEGIN = Action.ROOM_ATTACHMENT_BEGIN.value

@@ -5,7 +5,7 @@ from ghrah_core.project_runtime.manager_contract import (
     BRANCH_CONFIGURE,
 )
 
-from .. import agent_messages, appearance, room_attachments, room_chat, storage_settings
+from .. import agent_messages, appearance, storage_settings
 from ..ability_choices import ACTION as ABILITY_CHOICES
 from ..ability_hosts import PUBLISH as PUBLISH_TOOLS
 from ..ability_hosts import SCHEME as HOST_SCHEME
@@ -14,16 +14,16 @@ from ..agent_access import CONTRACT as AGENT_ACCESS_CONTRACT
 from ..agent_access import SCHEME as AGENT_ACCESS_SCHEME
 from ..project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from ..protocol import ACTIONS, ROOM_COLLECTION, ROOM_ITEM, ROOM_MEMBER_ACTIONS, WORKSPACE_CONFIG
-from ..room_chat import ACTIONS as ROOM_CHAT_ACTIONS
 from ..routing.actions import Action
 from ..template_protocol import ACTIONS as TEMPLATE_ACTIONS
 from ..template_protocol import CONTRACT as TEMPLATE_CONTRACT
+from . import room_attachments, room_chat
 
 ROOM_DIRECTORY = (*ROOM_COLLECTION, *ROOM_ITEM)
 ROOM_ACTIONS = (
     *ROOM_DIRECTORY,
     *ROOM_MEMBER_ACTIONS,
-    *ROOM_CHAT_ACTIONS,
+    *room_chat.ACTIONS,
     *room_attachments.ACTIONS,
 )
 ROOM_PAYLOADS = {room_chat.SEND: ["request"], room_chat.RESPOND: ["request"]}
@@ -40,7 +40,7 @@ SCHEMES = [
             *WORKSPACE_CONFIG,
             *PROJECT_AGENT_ACTIONS,
             *ROOM_MEMBER_ACTIONS,
-            *ROOM_CHAT_ACTIONS,
+            *room_chat.ACTIONS,
             *agent_messages.ACTIONS,
             *room_attachments.ACTIONS,
             storage_settings.ACTION,

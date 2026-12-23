@@ -24,7 +24,7 @@ from ghrah_subject.storage import open_database
 
 from . import host as harness
 from .host import BROWSER
-from .test_contract_samples import ALL, CHAT
+from .test_contract_samples import ALL, ATTACHMENTS, CHAT, UPLOAD
 
 TOOLS = Path(__file__).resolve().parents[2] / "tools"
 
@@ -202,7 +202,8 @@ def test_project_export_includes_only_migrated_room_dtos(monkeypatch):
         "room_member_add",
         "room_member_remove",
         "room_member_set_default_branch",
-        *protocol.room_attachments.ACTIONS,
+        *ATTACHMENTS,
+        *UPLOAD.values(),
     }
     assert room_handlers.handlers().keys() == names
     exported = project()
@@ -334,7 +335,8 @@ async def test_unpublished_service_keeps_resource_grants(host, sample, monkeypat
         assert (await host.request("room_get", {}, path=path))["room_id"] == sample.room
 
 
-def test_partial_migration_still_checks_legacy_coverage(tmp_path):
+def test_dispatch_inventory_and_legacy_coverage(tmp_path: Path) -> None:
+    """用独立清单验证方法、输入输出类型、准入互斥和未迁移项。"""
     from ghrah_subject.bootstrap import validation
     from ghrah_subject.bootstrap.declarations import LARGE_PAYLOADS, SCHEMES, TEMPLATE_PAYLOADS
     from ghrah_subject.routing.actions import Action
@@ -350,7 +352,8 @@ def test_partial_migration_still_checks_legacy_coverage(tmp_path):
                 "room_update",
                 "room_archive",
                 "room_restore",
-                *protocol.room_attachments.ACTIONS,
+                *ATTACHMENTS,
+                *UPLOAD.values(),
             }
     legacy = validation.legacy_actions(old, agent_enabled=False)
     assert len(legacy) == 68
@@ -362,5 +365,49 @@ def test_partial_migration_still_checks_legacy_coverage(tmp_path):
         )
 
     check(legacy)
-    with pytest.raises(ValueError, match="room_list"):
-        check([*legacy, "room_list"])
+    expected = {}
+    for prefix, facade, methods in (
+        (
+            "template",
+            "TemplateFacade",
+            "list get revisions members endpoints member_options create update archive",
+        ),
+        ("project_agent", "ProjectAgentFacade", "create"),
+        ("room", "RoomDirectoryFacade", "list get create update archive restore"),
+        ("room_member", "RoomMemberFacade", "list add remove set_default_branch"),
+        ("room_attachment", "RoomAttachmentFacade", "read reserve begin append finish abort"),
+        ("room_chat", "RoomHistoryFacade", "read"),
+        ("room_chat", "RoomChatFacade", "send archive_history"),
+        ("room_human_input", "RoomChatFacade", "respond"),
+    ):
+        for method in methods.split():
+            name = f"{prefix}_{method}"
+            dto = "".join(part.title() for part in name.removesuffix("_history").split("_"))
+            expected[name] = (facade, method, dto + "InputDTO", dto + "OutputDTO")
+    index = dispatch.index_routes(routes.ROUTES)
+    assert len(expected) == 30
+    assert {
+        name: (r.facade.__name__, r.handler.__name__, r.input.__name__, r.output.__name__)
+        for name, r in index.items()
+    } == expected
+    assert {k for k in expected if k.startswith("room_")} == ALL
+    assert protocol.REQUEST_ACTIONS == {"project_create", "workspace_attach"}
+    assert protocol.ADMISSION_WRITES & ALL == {
+        "room_member_add",
+        "room_member_remove",
+        "room_member_set_default_branch",
+        "room_archive",
+        "room_restore",
+        "room_chat_send",
+        "room_chat_archive_history",
+        "room_human_input_respond",
+    }
+    schemes = harness.manifest("subject-project-v2/services/subject.toml")["schemes"]
+    declared = {name for spec in schemes.values() for name in spec["actions"]}
+    # 受管清单把传统生命周期入口 publish 发布为 publish_ui。
+    assert "publish_ui" in declared and "publish" not in declared
+    assert len(declared) == 98
+    assert declared - set(expected) == (set(legacy) - {"publish"}) | {"publish_ui"}
+    for action in (*expected, *legacy):
+        with pytest.raises(ValueError, match=action):
+            check([*legacy, action])

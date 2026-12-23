@@ -19,7 +19,7 @@ import { readTurnDetail } from "./room-turn-detail.ts";
 import { RoomCard, roomCardStyles } from "./room-card.ts";
 import type { ActionNode, RoomActivity, TranscriptEntryView, TurnCardView } from "./room-card.ts";
 import type { TurnData } from "./turn-data.ts";
-import { isTurnControlTarget, isTurnData, turnSequence, turnStateLabels } from "./turn-data.ts";
+import { isTurnControlTarget, isTurnData, sameTurn, turnSequence, turnStateLabels } from "./turn-data.ts";
 import { TurnControls, turnControlErrors } from "./turn-controls.ts";
 
 const TRANSCRIPT = "/api/project-room/transcript";
@@ -57,7 +57,7 @@ function isTurn(input: unknown): input is Turn {
 function decode(input: unknown, scope: ProjectRoomAddress): Snapshot {
   if (!object(input) || input.project_id !== scope.projectId || input.room_id !== scope.roomId
       || typeof input.title !== "string" || typeof input.read_only !== "boolean"
-      || !Array.isArray(input.turns) || !input.turns.every(isTurn)
+      || !Array.isArray(input.turns) || !input.turns.every((row) => isTurn(row) && row.room_id === scope.roomId)
       || (input.next_before !== null && !turnSequence(input.next_before))
       || (input.archive_through !== undefined && input.archive_through !== "0"
           && !turnSequence(input.archive_through))) {
@@ -101,7 +101,7 @@ const toolErrors: Readonly<Record<string, string>> = {
 };
 
 function turnRow(
-  row: Turn, scope: ProjectRoomAddress, now: number, host: ObserverHost,
+  row: Turn, scope: ProjectRoomAddress, now: number, host: ObserverHost, attachmentsEnabled: boolean,
   controls: ReturnType<typeof h> | null, humanInput: ReturnType<typeof h> | null,
   detail: ReturnType<typeof h> | null,
 ) {
@@ -124,8 +124,8 @@ function turnRow(
         ]),
         row.blocks?.length ? row.blocks.map((block, index) => block.type === "text"
           ? h("p", { class: "project-room-opener-text", key: index }, block.text)
-          : h(AttachmentView, { host, scope, attachmentId: block.attachment_id,
-              image: block.type === "image", key: index }))
+          : attachmentsEnabled && h(AttachmentView, { host, scope, attachmentId: block.attachment_id,
+              image: block.type === "image", key: block.attachment_id + ":" + index }))
           : h("p", { class: "project-room-opener-text" }, row.text),
       ]),
     ]),
@@ -195,7 +195,9 @@ export default defineComponent({
     const api = managementApi(host);
     const address = { projectId: scope.projectId, roomId: scope.roomId };
     const viewport = scope.viewportKey;
-    const cached = viewport && savedViews.get(viewport);
+    const prior = viewport && savedViews.get(viewport);
+    const cached = prior?.snapshot.project_id === address.projectId && prior.snapshot.room_id === address.roomId
+      ? prior : undefined;
     const snapshot = shallowRef<Snapshot | null>(cached?.snapshot ?? null);
     const turns = shallowRef<readonly Turn[]>(cached?.turns ?? []);
     const before = ref<string | null>(cached?.before ?? null);
@@ -220,6 +222,24 @@ export default defineComponent({
     let pending: Promise<void> | undefined;
     let loadedEarlier = cached?.loadedEarlier ?? false;
     let oldTurnCursor = 0;
+    let accessVersion = 0;
+
+    function revoke(error: unknown) {
+      if (!object(error) || (error.code !== "ACCESS_DENIED" && error.code !== "NOT_FOUND")) return false;
+      accessVersion++;
+      verified.value = false;
+      snapshot.value = null;
+      turns.value = [];
+      before.value = null;
+      loadedEarlier = false;
+      expandedDetails.clear();
+      detailErrors.value = new Set();
+      archiveStatus.value = "";
+      olderIssue.value = "";
+      if (viewport) savedViews.delete(viewport);
+      issue.value = error.code === "NOT_FOUND" ? "此 Project 下没有该 Room。" : "无权读取此 Room。";
+      return true;
+    }
 
     async function read(cursor?: string) {
       return decode(await host.request(TRANSCRIPT, "POST", {
@@ -232,9 +252,11 @@ export default defineComponent({
       const indexed = new Map(turns.value.map((turn) => [turn.delivery_id, turn]));
       for (const row of rows) {
         const known = indexed.get(row.delivery_id);
-        if (known && row.generation < known.generation) continue;
+        if (known && (row.generation < known.generation || row.message_id !== known.message_id
+            || row.agent_id !== known.agent_id || row.branch_id !== known.branch_id
+            || row.sequence !== known.sequence || (known.turn_id && known.turn_id !== row.turn_id))) continue;
         if (row.detail_pending && known && !known.detail_pending && expandedDetails.has(row.delivery_id)
-            && row.generation === known.generation && row.state === known.state
+            && sameTurn(row, known) && row.state === known.state
             && row.reply?.message_id === known.reply?.message_id) continue;
         indexed.set(row.delivery_id, row);
       }
@@ -243,31 +265,40 @@ export default defineComponent({
 
     async function loadDetail(row: Turn) {
       if (loadingDetails.value.has(row.delivery_id)) return;
+      const version = accessVersion;
       loadingDetails.value = new Set([...loadingDetails.value, row.delivery_id]);
       detailErrors.value = new Set([...detailErrors.value].filter((item) => item !== row.delivery_id));
       try {
         const detail = await readTurnDetail(host, address, row, lifetime.signal);
         const current = turns.value.find((item) => item.delivery_id === row.delivery_id);
-        if (lifetime.signal.aborted || !current || current.generation !== detail.generation
+        if (lifetime.signal.aborted || version !== accessVersion || !current || !sameTurn(current, detail)
+            || current.reply?.message_id !== detail.reply?.message_id
             || current.state !== detail.state) return;
         const saved = position();
         expandedDetails.add(row.delivery_id);
         merge([{ ...detail, agent_name: row.agent_name }]);
         await nextTick();
         restore(saved);
-      } catch {
-        if (!lifetime.signal.aborted) detailErrors.value = new Set([...detailErrors.value, row.delivery_id]);
+      } catch (error) {
+        if (lifetime.signal.aborted || version !== accessVersion) return;
+        if (object(error) && error.code === "ACCESS_DENIED" && revoke(error)) return;
+        detailErrors.value = new Set([...detailErrors.value, row.delivery_id]);
       } finally {
         loadingDetails.value = new Set([...loadingDetails.value].filter((item) => item !== row.delivery_id));
       }
     }
 
     async function refreshPage(resetHistory = false) {
+      const version = accessVersion;
       try {
         const page = await read();
-        if (lifetime.signal.aborted) return;
-        const saved = resetHistory ? { bottom: true, offset: 0, scrollTop: 0 } : position();
-        if (resetHistory) {
+        if (lifetime.signal.aborted || version !== accessVersion) return;
+        const saved = resetHistory ? { bottom: true, offset: 0, scrollTop: 0 }
+          : !verified.value && !version && cached ? cached.position : position();
+        if (resetHistory || (snapshot.value?.attachments_enabled && !page.attachments_enabled)
+            || (snapshot.value?.human_input_enabled && !page.human_input_enabled)) {
+          accessVersion++;
+          expandedDetails.clear();
           turns.value = [];
           loadedEarlier = false;
         }
@@ -292,16 +323,16 @@ export default defineComponent({
             const page = await read(String(BigInt(turn.sequence) + 1n));
             return page.turns.filter((item) => item.delivery_id === turn.delivery_id);
           }));
-          if (lifetime.signal.aborted) return;
+          if (lifetime.signal.aborted || version !== accessVersion) return;
+          if (rows.some((row) => row.status === "rejected" && revoke(row.reason))) return;
           merge(rows.flatMap((row) => row.status === "fulfilled" ? row.value : []));
         }
         await nextTick();
         restore(saved);
       } catch (error) {
-        if (lifetime.signal.aborted) return;
+        if (lifetime.signal.aborted || version !== accessVersion || revoke(error)) return;
         if (resetHistory) throw error;
-        const code = error instanceof Error && "code" in error ? error.code : undefined;
-        issue.value = code === "NOT_FOUND" ? "此 Project 下没有该 Room。" : "暂时无法读取轮次，正在重试。";
+        issue.value = "暂时无法读取轮次，正在重试。";
       }
     }
 
@@ -321,13 +352,17 @@ export default defineComponent({
 
     async function respond(row: Turn, request: HumanInput, answers: AskAnswer[] | ApprovalAnswer | null) {
       try {
-        await host.request("/api/project-room/respond", "POST", {
+        const current = turns.value.find((turn) => turn.delivery_id === row.delivery_id);
+        if (!current || !sameTurn(current, row) || current.human_input?.request_id !== request.request_id
+            || !snapshot.value?.human_input_enabled || snapshot.value.read_only) return;
+        const receipt = await host.request("/api/project-room/respond", "POST", {
           body: {
             project_id: address.projectId, room_id: address.roomId, agent_id: row.agent_id,
             request_id: request.request_id, kind: request.kind ?? "ask", answers,
           },
           signal: lifetime.signal,
         });
+        if (!object(receipt) || receipt.request_id !== request.request_id) throw new TypeError("答复回执与等待不符");
       } finally {
         await pending;
         await refresh();
@@ -337,8 +372,11 @@ export default defineComponent({
     function inputCard(row: Turn, canRespond: boolean) {
       const request = row.human_input;
       if (!request || row.state !== "paused" || row.error !== "WAITING_HUMAN_INPUT") return null;
-      const props = { key: request.request_id, canRespond, respond: (answers: AskAnswer[] | ApprovalAnswer | null) =>
-        respond(row, request, answers) };
+      const props = {
+        key: JSON.stringify([request.request_id, row.generation, row.instance_id]),
+        canRespond,
+        respond: (answers: AskAnswer[] | ApprovalAnswer | null) => respond(row, request, answers),
+      };
       return "questions" in request
         ? h(HumanInputForm, { ...props, request })
         : h(WorkspaceApproval, { ...props, request });
@@ -349,9 +387,10 @@ export default defineComponent({
       loadingOlder.value = true;
       olderIssue.value = "";
       const scroller = history.value;
+      const version = accessVersion;
       try {
         const page = await read(before.value);
-        if (lifetime.signal.aborted) return;
+        if (lifetime.signal.aborted || version !== accessVersion) return;
         const height = scroller?.scrollHeight ?? 0;
         const top = scroller?.scrollTop ?? 0;
         loadedEarlier = true;
@@ -359,8 +398,9 @@ export default defineComponent({
         merge(page.turns);
         await nextTick();
         if (scroller) scroller.scrollTop = top + scroller.scrollHeight - height;
-      } catch {
-        if (!lifetime.signal.aborted) olderIssue.value = "暂时无法读取更早的轮次。";
+      } catch (error) {
+        if (lifetime.signal.aborted || version !== accessVersion || revoke(error)) return;
+        olderIssue.value = "暂时无法读取更早的轮次。";
       } finally {
         loadingOlder.value = false;
       }
@@ -397,13 +437,12 @@ export default defineComponent({
 
     let unsubscribe: (() => void) | undefined;
     onMounted(() => {
-      if (cached) restore(cached.position);
       unsubscribe = host.connection.subscribe((state) => { if (state === "connected") void refresh(); });
       window.addEventListener("focus", refresh);
       void refresh();
     });
     onBeforeUnmount(() => {
-      if (viewport && snapshot.value) {
+      if (viewport && verified.value && snapshot.value) {
         savedViews.set(viewport, {
           snapshot: snapshot.value, turns: turns.value, before: before.value,
           loadedEarlier, position: position(),
@@ -418,7 +457,7 @@ export default defineComponent({
     });
 
     return () => {
-      const current = snapshot.value;
+      const current = verified.value ? snapshot.value : null;
       const archivedNext = current && current.archive_through !== "0" && before.value
         && BigInt(before.value) <= BigInt(current.archive_through) + 1n;
       const canArchive = props.scope.historyArchiveEnabled && verified.value && current && !current.read_only
@@ -464,7 +503,7 @@ export default defineComponent({
             role: "region", "aria-label": "聊天记录", tabindex: 0, onScrollPassive: onScroll,
           }, [
             h("div", { class: "project-room-column" }, [
-              before.value && h("div", { class: "project-room-pager" }, [
+              current && before.value && h("div", { class: "project-room-pager" }, [
                 h("button", {
                   type: "button", disabled: loadingOlder.value || archivingHistory.value, onClick: earlier,
                 }, archivedNext ? "加载更多归档消息" : "读取更早的轮次"),
@@ -472,7 +511,8 @@ export default defineComponent({
               ]),
               current && !turns.value.length && h("p", { class: "project-room-empty" }, "暂无消息。"),
               h("ol", { class: "project-room-entries", role: "list" },
-                turns.value.map((row) => turnRow(row, address, now.value, host,
+                (current ? turns.value : []).map((row) => turnRow(row, address, now.value, host,
+                  current?.attachments_enabled === true,
                   props.scope.turnControlEnabled && verified.value && current && !current.read_only && isTurnControlTarget(row)
                     ? h(TurnControls, {
                         api, projectId: address.projectId, target: row, surface: "room",
@@ -481,14 +521,15 @@ export default defineComponent({
                           await refresh();
                         },
                         receipt: (value: unknown) => {
-                          if (isTurnData(value) && value.delivery_id === row.delivery_id) {
+                          if (!lifetime.signal.aborted && isTurnData(value) && sameTurn(value, row)) {
                             const currentTurn = turns.value.find((turn) => turn.delivery_id === row.delivery_id);
+                            if (!currentTurn || !sameTurn(currentTurn, row) || currentTurn.state !== row.state) return;
                             merge([{ ...currentTurn, ...value, agent_name: row.agent_name }]);
                           }
                         },
                       })
                     : null,
-                  inputCard(row, Boolean(verified.value && current?.human_input_enabled && !current.read_only)),
+                  current?.human_input_enabled ? inputCard(row, !current.read_only) : null,
                   row.detail_pending ? h("button", {
                     type: "button", disabled: loadingDetails.value.has(row.delivery_id), onClick: () => loadDetail(row),
                   }, detailErrors.value.has(row.delivery_id) ? "重试读取完整轮次"

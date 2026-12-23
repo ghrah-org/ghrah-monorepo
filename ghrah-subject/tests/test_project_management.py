@@ -2,15 +2,17 @@ import sqlite3
 from contextlib import closing
 
 import pytest
+from ghrah_subject.bootstrap.room_queries import room_queries
 from ghrah_subject.bootstrap.rooms import room_commands
 from ghrah_subject.entity.room_directory import (
     RoomArchiveInputDTO,
     RoomCreateInputDTO,
+    RoomGetInputDTO,
+    RoomListInputDTO,
     RoomRestoreInputDTO,
     RoomUpdateInputDTO,
 )
 from ghrah_subject.projects import Projects
-from ghrah_subject.rooms import Rooms
 from ghrah_subject.serialization import encode
 from ghrah_subject.storage import SubjectError, once, open_database
 from ghrah_subject.workspace_runs import WorkspaceRuns
@@ -21,7 +23,7 @@ from ghrah_subject.workspaces import Workspaces
 def test_project_room_archive_scope_revision_and_reopen(tmp_path):
     path = tmp_path / "project.sqlite3"
     with open_database(path) as db:
-        projects, rooms, commands = Projects(db), Rooms(db), room_commands(db)
+        projects, rooms, commands = Projects(db), room_queries(db).directory, room_commands(db)
         args = {"request_id": "one", "name": "甲", "description": "项目"}
         created = projects.create("caller", **args)
         first = created.value["project_id"]
@@ -40,21 +42,23 @@ def test_project_room_archive_scope_revision_and_reopen(tmp_path):
         room = commands.create("caller", RoomCreateInputDTO(first, "room", "Room")).value
         room_id = room.room_id
         with pytest.raises(SubjectError) as missing:
-            rooms.get(project_id=second, room_id=room_id)
+            rooms.get(RoomGetInputDTO(second, room_id))
         assert missing.value.code == "NOT_FOUND"
-        assert rooms.list(project_id=second)["items"] == []
+        assert rooms.list(RoomListInputDTO(second)).items == ()
         archived = commands.archive(RoomArchiveInputDTO(first, room_id, 0)).value
-        assert rooms.list(project_id=first)["items"] == []
-        assert rooms.list(project_id=first, include_archived=True)["items"] == [encode(archived)]
+        assert rooms.list(RoomListInputDTO(first)).items == ()
+        assert encode(rooms.list(RoomListInputDTO(first, include_archived=True)))["items"] == [
+            encode(archived)
+        ]
         projects.archive(project_id=first, expected_revision=0)
         with pytest.raises(SubjectError) as blocked:
             commands.restore(RoomRestoreInputDTO(first, room_id, 1))
         assert blocked.value.code == "PROJECT_ARCHIVED"
     with open_database(path) as db:
-        projects, rooms, commands = Projects(db), Rooms(db), room_commands(db)
+        projects, rooms, commands = Projects(db), room_queries(db).directory, room_commands(db)
         assert projects.get(project_id=first)["archived"]
         projects.restore(project_id=first, expected_revision=1)
-        assert rooms.get(project_id=first, room_id=room_id)["archived"]
+        assert rooms.get(RoomGetInputDTO(first, room_id)).archived
         with pytest.raises(SubjectError) as stale:
             commands.restore(RoomRestoreInputDTO(first, room_id, 0))
         assert stale.value.code == "REVISION_CONFLICT"

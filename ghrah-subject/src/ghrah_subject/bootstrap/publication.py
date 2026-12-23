@@ -3,11 +3,12 @@
 from collections.abc import Collection
 from dataclasses import dataclass
 
-from .. import appearance, room_attachments, room_chat, storage_settings
+from .. import appearance, storage_settings
 from ..ability_choices import ACTION as ABILITY_CHOICES
 from ..project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from ..protocol import BROWSER, MOUNT
 from ..template_protocol import template_route_path
+from . import room_attachments, room_chat
 from .declarations import (
     LARGE_WRITES,
     ROOM_ACTIONS,

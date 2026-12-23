@@ -8,11 +8,15 @@ from pathlib import Path
 from threading import Barrier
 
 import pytest
+from ghrah_subject.bootstrap.room_queries import room_queries
 from ghrah_subject.bootstrap.rooms import room_commands
-from ghrah_subject.entity.room_directory import RoomCreateInputDTO, RoomCreateOutputDTO
+from ghrah_subject.entity.room_directory import (
+    RoomCreateInputDTO,
+    RoomCreateOutputDTO,
+    RoomListInputDTO,
+)
 from ghrah_subject.projects import Projects, project_queries, require_project
 from ghrah_subject.results import StorageError, SubjectError, Write
-from ghrah_subject.rooms import Rooms
 from ghrah_subject.serialization import encode
 from ghrah_subject.storage import open_database, transaction
 from ghrah_subject.workspaces import Workspaces
@@ -109,7 +113,7 @@ def test_competing_updates_commit_once(tmp_path: Path) -> None:
 def test_child_checks_see_current_transaction_and_preserve_replay(tmp_path: Path) -> None:
     """子资源状态读取复用事务，归档后仅允许重放已提交的创建。"""
     with open_database(tmp_path / "main.db") as db:
-        projects, rooms = Projects(db), Rooms(db)
+        projects, rooms = Projects(db), room_queries(db).directory
         pid = projects.create("user", request_id="p", name="甲").value["project_id"]
         with pytest.raises(SubjectError) as blocked, transaction(db):
             db.execute("UPDATE projects SET archived=1 WHERE project_id=?", (pid,))
@@ -123,7 +127,7 @@ def test_child_checks_see_current_transaction_and_preserve_replay(tmp_path: Path
         with pytest.raises(SubjectError) as denied:
             room_commands(db).create("user", RoomCreateInputDTO(pid, "new", "会话"))
         assert denied.value.code == "PROJECT_ARCHIVED"
-        assert rooms.list(project_id=pid)["items"] == [encode(first.value)]
+        assert encode(rooms.list(RoomListInputDTO(pid)))["items"] == [encode(first.value)]
 
 
 def test_archived_project_keeps_its_own_mounts(tmp_path: Path) -> None:

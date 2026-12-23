@@ -22,7 +22,7 @@ from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderResult
 
-from . import agent_messages, appearance, room_attachments
+from . import agent_messages, appearance
 from .agent_access import ProjectAgentAccess
 from .agent_deletion import DELETE, AgentDeletions
 from .agent_manager_contract import (
@@ -32,7 +32,10 @@ from .agent_manager_contract import (
     TURN_ACTIONS,
 )
 from .agent_store import AgentStore
+from .bootstrap import room_attachments
 from .bootstrap.provider_host import invoke_project
+from .bootstrap.room_chat import ACTIONS as CHAT_ACTIONS
+from .bootstrap.room_chat import ARCHIVE, RESPOND, SEND, SET_DEFAULT
 from .bootstrap.room_queries import RoomQueries, room_queries
 from .bootstrap.rooms import attachment_commands, directory_dispatcher
 from .entity.common import CallContext
@@ -41,9 +44,6 @@ from .legacy_handlers import unique_handlers
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import COLLECTION, MEMBER, USAGE, AgentControl, ProjectAgents
 from .projects import Projects
-from .room_chat import ACTIONS as CHAT_ACTIONS
-from .room_chat import ARCHIVE, RESPOND, SEND, SET_DEFAULT
-from .rooms import Rooms
 from .routing.actions import Action
 from .routing.dispatch import Dispatcher
 from .service.room_attachments.commands import RoomAttachmentCommands
@@ -64,8 +64,13 @@ ROOM_MEMBER_ACTIONS = (
     Action.ROOM_MEMBER_ADD.value,
     Action.ROOM_MEMBER_REMOVE.value,
 )
-ROOM_COLLECTION = ("room_list", "room_create")
-ROOM_ITEM = ("room_get", "room_update", "room_archive", "room_restore")
+ROOM_COLLECTION = (Action.ROOM_LIST.value, Action.ROOM_CREATE.value)
+ROOM_ITEM = (
+    Action.ROOM_GET.value,
+    Action.ROOM_UPDATE.value,
+    Action.ROOM_ARCHIVE.value,
+    Action.ROOM_RESTORE.value,
+)
 SCOPES = (
     (r"/", ("project_list", "project_create", agent_messages.MANAGED_SEND, TURN_ADMISSION)),
     (
@@ -204,7 +209,7 @@ class ProjectProtocol:
         self._admission = asyncio.Lock()
         self._projects = Projects(db)
         queries = queries or room_queries(db)
-        self._rooms = Rooms(db, queries.directory)
+        self._directory = queries.directory
         self.attachments = uploads or attachment_commands(db, data_dir)
         self.appearance = appearance.Appearance(db)
         self.workspaces = Workspaces(db, protected, project_data_root=project_data_root)
@@ -252,7 +257,7 @@ class ProjectProtocol:
                 caller,
                 self.agent_access,
                 self._agents,
-                self._rooms.directory,
+                self._directory,
             )
             groups.append(
                 (
@@ -301,7 +306,7 @@ class ProjectProtocol:
 
     def _require_resource(self, scope: dict[str, str], path: str) -> None:
         if "room_id" in scope:
-            self._rooms.directory.get(RoomGetInputDTO(**scope))
+            self._directory.get(RoomGetInputDTO(**scope))
         elif "workspace_id" in scope:
             self.workspaces.get(**scope)
         elif "agent_id" in scope and path.endswith(scope["agent_id"]):

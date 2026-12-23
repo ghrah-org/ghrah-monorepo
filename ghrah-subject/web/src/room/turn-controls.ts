@@ -3,7 +3,7 @@ import { defineComponent, h, shallowRef } from "vue";
 import type { ManagementApi } from "../api.ts";
 import { notice, useCommands } from "../controls.ts";
 import { CardConfirmation, cardButton } from "./card/controls.ts";
-import type { TurnControlTarget } from "./turn-data.ts";
+import { sameExecution, type TurnControlTarget } from "./turn-data.ts";
 
 export const turnControlErrors: Readonly<Record<string, string>> = {
   BRANCH_HEAD_CONFLICT: "分支头已改变，暂时无法继续",
@@ -31,6 +31,7 @@ export const TurnControls = defineComponent({
     let abortButton: HTMLButtonElement | undefined;
 
     function run(target: TurnControlTarget, action: "pause" | "resume" | "abort", mode?: "soft" | "hard") {
+      if (!sameExecution(target, props.target)) return;
       const { agent_id, room_id, branch_id, turn_id, delivery_id, instance_id, generation } = target;
       const address: Record<string, string> = room_id ? { room_id } : {};
       void command.run("project-agent-turn-" + action, {
@@ -53,7 +54,8 @@ export const TurnControls = defineComponent({
       const executing = state === "processing" || state === "pausing";
       const waiting = props.target.error === "WAITING_HUMAN_INPUT";
       const held = state === "paused" || state === "resume_queued";
-      const target = confirmation.value;
+      const target = confirmation.value && sameExecution(confirmation.value, props.target)
+        ? confirmation.value : undefined;
       if (!executing && !held && !command.error.value && !target) return null;
 
       if (props.surface === "room") {

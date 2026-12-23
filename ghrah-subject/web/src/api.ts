@@ -282,12 +282,20 @@ export function managementApi(host: ObserverHost) {
     templateMemberOptions: (signal: AbortSignal) => templatesApi(host).memberOptions(signal),
     projects: async (cursor: string | null, signal: AbortSignal) =>
       page(await call("project-list", { cursor, include_archived: true }, signal), project),
-    rooms: async (project_id: string, cursor: string | null, signal: AbortSignal) =>
-      page(await call("room-list", {
+    rooms: async (project_id: string, cursor: string | null, signal: AbortSignal) => {
+      const result = page(await call("room-list", {
         project_id, cursor, include_archived: true, include_member_summary: true,
-      }, signal), room),
-    room: async (project_id: string, room_id: string, signal: AbortSignal) =>
-      room(await call("room-get", { project_id, room_id, include_member_summary: true }, signal)),
+      }, signal), room);
+      signal.throwIfAborted();
+      if (result.items.some((item) => item.project_id !== project_id)) throw new TypeError("Room 项目不匹配");
+      return result;
+    },
+    room: async (project_id: string, room_id: string, signal: AbortSignal) => {
+      const result = room(await call("room-get", { project_id, room_id, include_member_summary: true }, signal));
+      signal.throwIfAborted();
+      if (result.project_id !== project_id || result.room_id !== room_id) throw new TypeError("Room 归属不匹配");
+      return result;
+    },
     roomMembers: async (project_id: string, room_id: string, cursor: string | null, signal: AbortSignal) =>
       page(await call("room-member-list", { project_id, room_id, cursor }, signal), roomMember),
     workspaces: async (project_id: string, cursor: string | null, signal: AbortSignal) =>

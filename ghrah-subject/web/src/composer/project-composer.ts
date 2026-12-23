@@ -18,6 +18,7 @@ const MEMBERS = "/api/subject/project/room-member-list";
 const SEND = "/api/project-room/messages";
 
 interface SendAttempt extends Attempt {
+  readonly edited?: boolean;
   readonly recipient: string;
   readonly branch: string;
   readonly attachments: readonly string[];
@@ -42,7 +43,7 @@ function restored(host: ObserverHost, key: string) {
       recipient: record(raw) && typeof raw.recipient === "string" ? raw.recipient : "",
       branch: record(raw) && typeof raw.branch === "string" ? raw.branch : "",
       attempt: draft.attempt && record(pending) && typeof pending.recipient === "string"
-        ? { ...draft.attempt, recipient: pending.recipient,
+        ? { ...draft.attempt, edited: pending.edited === true, recipient: pending.recipient,
             branch: typeof pending.branch === "string" ? pending.branch : "",
             attachments: Array.isArray(pending.attachments) ? pending.attachments.filter(attachmentId) : [],
           } : null,
@@ -89,6 +90,10 @@ export default defineComponent({
     const label = useId();
     let memberRequest: AbortController | undefined;
 
+    watch(() => props.scope.attachmentsEnabled, (enabled) => {
+      if (!enabled) uploads.remove(uploads.items.value.map((item) => item.key));
+    }, { immediate: true });
+
     const member = computed(() => members.value.find((item) => item.agent_id === recipient.value));
     const defaultBranchId = ref<string | null>(null);
     const agentApi = agentManagerApi(managementApi(props.host));
@@ -98,8 +103,9 @@ export default defineComponent({
       const result = await agentApi.roomBranches({
         project_id: projectId, agent_id: target.agent_id, room_id: roomId,
       }, signal);
+      if (signal.aborted) return { items: [], next: null, revision: null };
       if (result.delivery?.roomId !== roomId) throw new TypeError("Room 投递配置不匹配");
-      if (!signal.aborted) defaultBranchId.value = result.delivery.defaultBranchId;
+      defaultBranchId.value = result.delivery.defaultBranchId;
       return { items: result.items.filter((item) => !item.archived), next: null, revision: null };
     });
 
@@ -109,6 +115,10 @@ export default defineComponent({
       void branches.read();
     });
     watch(() => props.scope.memberRevision, () => { void branches.read(); });
+
+    watch([draft, recipient, branch], () => {
+      if (attempt.value && !attempt.value.edited) attempt.value = { ...attempt.value, edited: true };
+    }, { flush: "sync" });
 
     watch([draft, recipient, branch, attempt], () => {
       try {
@@ -122,12 +132,12 @@ export default defineComponent({
 
     function confirm(id: string) {
       const sent = attempt.value;
-      if (sent?.id !== id) return;
-      if (draft.value === sent.text && recipient.value === sent.recipient && branch.value === sent.branch) {
+      if (sent?.id !== id || lifetime.signal.aborted) return;
+      attempt.value = null;
+      if (!sent.edited && draft.value === sent.text && recipient.value === sent.recipient && branch.value === sent.branch) {
         draft.value = "";
       }
       uploads.remove(sent.attachments);
-      attempt.value = null;
       notice.value = "";
     }
 
@@ -173,7 +183,10 @@ export default defineComponent({
         const first = members.value[0];
         if (!recipient.value && first) recipient.value = first.agent_id;
       } catch {
-        if (!request.signal.aborted) membersIssue.value = "暂时无法读取收件 Agent。";
+        if (request.signal.aborted) return;
+        members.value = [];
+        cursor.value = null;
+        membersIssue.value = "暂时无法读取收件 Agent。";
       } finally {
         if (memberRequest === request) loading.value = false;
       }
@@ -185,6 +198,7 @@ export default defineComponent({
       const items = uploads.items.value;
       return !props.scope.readOnly && !loading.value && !sending.value
         && (draft.value.trim().length > 0 || items.length > 0)
+        && (!items.length || props.scope.attachmentsEnabled === true)
         && items.every((item) => item.status === "ready")
         && !!member.value
         && (!branch.value || (props.branchSelectionEnabled && !!explicitTarget.value));
@@ -195,7 +209,7 @@ export default defineComponent({
       const text = draft.value;
       const agent_id = recipient.value;
       const branch_id = branch.value;
-      const ready = uploads.ready();
+      const ready = props.scope.attachmentsEnabled ? uploads.ready() : [];
       const attachments = ready.map(({ attachment_id }) => attachment_id);
       if (attempt.value?.text !== text || attempt.value.recipient !== agent_id || attempt.value.branch !== branch_id
           || JSON.stringify(attempt.value.attachments) !== JSON.stringify(attachments)) {
@@ -207,6 +221,8 @@ export default defineComponent({
           type: mime.startsWith("image/") ? "image" as const : "file" as const, attachment_id,
         })),
       ];
+      // 用户明确重试同一内容时仍沿用原号，从这次提交重新追踪编辑。
+      if (attempt.value.edited) attempt.value = { ...attempt.value, edited: false };
       const id = attempt.value.id;
       sending.value = true;
       notice.value = "";
@@ -216,6 +232,7 @@ export default defineComponent({
             ...(ready.length ? { blocks } : { text }) },
           signal: lifetime.signal,
         });
+        if (lifetime.signal.aborted || attempt.value?.id !== id) return;
         if (!record(receipt) || receipt.client_request_id !== id || typeof receipt.message_id !== "string"
             || !Array.isArray(receipt.deliveries) || receipt.deliveries.length !== 1
             || !receipt.deliveries.some((delivery: unknown) => record(delivery)
@@ -282,7 +299,7 @@ export default defineComponent({
       canSend: canSend(), updateText: (text) => { draft.value = text; }, send,
       addFiles: props.scope.attachmentsEnabled ? uploads.add : undefined,
     }, {
-      attachments: () => uploads.items.value.length === 0 ? null : h("div", {
+      attachments: () => !props.scope.attachmentsEnabled || uploads.items.value.length === 0 ? null : h("div", {
         class: "room-draft-attachments", "aria-label": "附件草稿", role: "region",
       }, uploads.items.value.map((item) => h("div", { class: "room-draft-attachment", key: item.key }, [
         item.attachment?.mime.startsWith("image/") && h(AttachmentView, {

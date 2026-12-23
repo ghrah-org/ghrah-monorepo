@@ -1,8 +1,8 @@
 """固定旧主库样本与目录回归。"""
 
+from ghrah_subject.bootstrap.room_queries import room_queries
 from ghrah_subject.bootstrap.rooms import room_commands
-from ghrah_subject.entity.room_directory import RoomCreateInputDTO
-from ghrah_subject.rooms import Rooms
+from ghrah_subject.entity.room_directory import RoomCreateInputDTO, RoomGetInputDTO
 from ghrah_subject.serialization import encode
 from ghrah_subject.storage import open_database
 
@@ -54,7 +54,7 @@ async def test_shared_branch_exit_reentry_and_first_receipt_survive_restart(host
     with open_database(sample.path) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 15
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
-        rooms = Rooms(db)
+        rooms = room_queries(db).directory
         replay = room_commands(db).create(
             "owner", RoomCreateInputDTO(sample.project, "first", "甲室")
         )
@@ -64,7 +64,7 @@ async def test_shared_branch_exit_reentry_and_first_receipt_survive_restart(host
             "archived": False,
             "revision": 0,
         }
-        assert rooms.get(**sample.scope)["archived"]
+        assert rooms.get(RoomGetInputDTO(**sample.scope)).archived
         assert [
             tuple(row)
             for row in db.execute(

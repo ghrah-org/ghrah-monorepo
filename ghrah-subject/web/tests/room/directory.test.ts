@@ -52,3 +52,14 @@ test("目录和详情显式请求摘要，成员页保留归档标志和空的�
   assert.deepEqual(result.items, [member]);
   assert.equal(result.next, null);
 });
+
+test("错项目、错室与取消后到达的响应不交给目录", async () => {
+  const controller = new AbortController();
+  const api = managementApi({ request: async (path: string) => path.endsWith("room-list")
+    ? { items: [item], next_cursor: null } : item } as unknown as ObserverHost);
+  await assert.rejects(api.rooms("other", null, controller.signal), /项目不匹配/);
+  await assert.rejects(api.room(project_id, "other", controller.signal), /归属不匹配/);
+  const read = api.room(project_id, room_id, controller.signal);
+  controller.abort();
+  await assert.rejects(read, { name: "AbortError" });
+});

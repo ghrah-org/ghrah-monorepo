@@ -80,7 +80,8 @@ function isQuestion(value: unknown): value is AskQuestion {
 }
 
 export function isHumanInput(value: unknown): value is HumanInput {
-  if (!object(value) || typeof value.request_id !== "string" || !Number.isSafeInteger(value.expires_at)) {
+  if (!object(value) || typeof value.request_id !== "string"
+      || !/^[A-Za-z0-9_.-]{1,128}$/.test(value.request_id) || !Number.isSafeInteger(value.expires_at)) {
     return false;
   }
   if (value.kind === "operation_request") {

@@ -34,8 +34,10 @@ export const RoomEditor = defineComponent({
 
     function accepted(result: unknown) {
       const room = decodeRoom(result);
+      if (room.project_id !== props.room.project_id || room.room_id !== props.room.room_id
+          || room.revision < props.room.revision) return;
       props.onRoomChange(room);
-      draft.value = room.name;
+      if (draft.value.trim() === room.name) draft.value = room.name;
     }
 
     return () => {
