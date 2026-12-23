@@ -8,15 +8,18 @@ import asyncio
 import os
 import time
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
 from typing import Any
 from uuid import uuid4
 
-from .client import InvokeRejectedError, RemoteError, RpcClient
+from . import channel_endpoint
+from .channel_endpoint import DataEndpoint
+from .client import CallResult as CallResult
+from .client import InvokeRejectedError, RemoteError, RpcClient, wait_value
+from .client import ReadResult as ReadResult
 from .mapping import MAX_MAPPING_BYTES, ReadOnlyMapping, receive_mapping
 from .mapping_contract import MAPPING_VERSION, SHARED_MAPPING, offer
-from .payloads import decode_payload, encode_payload
+from .payloads import encode_payload
 from .process_reconciliation import EXIT_ACK
 from .process_snapshot import read_snapshot
 from .protocol import ErrorRecord
@@ -34,24 +37,6 @@ from .rpc_payload import (
 from .rpc_requests import mapped_limits, submit
 from .rpc_results import ResultReader
 from .snapshot_contract import SNAPSHOT_PAGES
-
-
-@dataclass(frozen=True)
-class CallResult:
-    invocation_id: str
-    settlement_state: str
-    dispatch_fact: str
-    effect_evidence: str
-    value: Any
-    error: ErrorRecord | None
-    delivery_status: str = "DELIVERED"
-    policy_action_required: bool = False
-
-
-@dataclass(frozen=True)
-class ReadResult:
-    data: bytes
-    eof: bool
 
 
 @asynccontextmanager
@@ -219,23 +204,9 @@ class KernelClient:
             "handle_id"
         ]
 
-    @staticmethod
-    def _wait_value(reply):
-        if reply.opaque_payload is None:
-            return None
-        try:
-            return decode_payload(reply.opaque_payload)
-        except (ValueError, RecursionError, MemoryError) as exc:
-            if "invocation_id" not in reply.meta:
-                raise
-            reply.meta["delivery_status"] = (
-                "MAPPING_RESOURCE_EXHAUSTED" if isinstance(exc, MemoryError) else "PROTOCOL_ERROR"
-            )
-            return None
-
     async def wait_any(self, targets: list[dict], *, timeout_ms=2000) -> dict:
         reply = await self._request("wait", targets=targets, timeout_ms=timeout_ms)
-        value = self._wait_value(reply)
+        value = wait_value(reply)
         return {**reply.meta, "value": value}
 
     async def wait_item(self, handle, *, kind="subscription", timeout_ms=2000) -> dict:
@@ -251,10 +222,36 @@ class KernelClient:
     async def cancel_timer(self, handle) -> dict:
         return await self.call(self.session["time_handle"], "cancel_timer", {"handle": handle})
 
-    async def channel(self, handle, *, direction="upload", quota=4096) -> dict:
-        return (
-            await self._request("channel", handle=handle, direction=direction, quota=quota)
-        ).meta
+    async def channel(
+        self,
+        handle: str,
+        *,
+        direction: str = "upload",
+        quota: int | None = None,
+        transport: str | None = None,
+        action: str | None = None,
+        parameters: dict | None = None,
+    ) -> dict:
+        """申请通道。指定独立传输时，先确认内核支持该传输方式。"""
+        return await channel_endpoint.channel(
+            self,
+            handle,
+            direction=direction,
+            quota=quota,
+            transport=transport,
+            action=action,
+            parameters=parameters,
+        )
+
+    async def receive_channel(self, receipt: dict) -> DataEndpoint:
+        """接管当前会话所获通道的端点和引用。"""
+        return await channel_endpoint.receive_channel(self, receipt)
+
+    def download(
+        self, path: str, action: str, parameters: dict
+    ) -> AbstractAsyncContextManager[tuple[dict, DataEndpoint]]:
+        """打开独立下载，在退出上下文时回收端点和引用。"""
+        return channel_endpoint.download(self, path, action, parameters)
 
     async def query_mapping(self, reference: str) -> dict:
         """查询本会话映射的交付、归还与宿主释放证据。"""
@@ -467,7 +464,7 @@ class KernelClient:
             meta["settlement_state"],
             meta["dispatch_fact"],
             meta["effect_evidence"],
-            self._wait_value(reply),
+            wait_value(reply),
             error,
             meta["delivery_status"],
             meta["policy_action_required"],

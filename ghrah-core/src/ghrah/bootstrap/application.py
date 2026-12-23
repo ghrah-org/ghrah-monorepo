@@ -226,7 +226,11 @@ class CoreApplication:
             model_inputs=self.model_inputs,
         )
         validate_contract(load_manifest(), SCHEMES, self.dispatcher.routes)
-        self.host = CoreProviderHost(self.dispatcher, publish_action=self._publish_action)
+        self.host = CoreProviderHost(
+            self.dispatcher,
+            publish_action=self._publish_action,
+            attachment_download=self.assets.download,
+        )
 
     def open_resource(self, context: ProviderContext, path: str) -> dict:
         """为调用者打开 Core 资源，返回按许可裁剪后的可执行动作。"""
@@ -276,6 +280,8 @@ class CoreApplication:
             open_handler=self.open_resource,
             invoke_handler=self.host.invoke,
             map_handler=self.host.map_input,
+            download_handler=self.host.download,
+            channel_caller=self._worker.caller,
             mapping_actions={"agent": [INPUT_ACTION]},
             rpc_payload_actions={
                 "ability": {"catalog_groups": ["result"], "catalog_list": ["result"]},
@@ -311,6 +317,7 @@ async def run() -> None:
     """启动 Core 管理宿主，独占打开并持有全部 Core 领域使用的数据库。"""
     async with (
         connect_worker(
+            accept_channels=True,
             rpc_payload_directions=("request", "result"),
             accept_shared_mapping=os.getenv("GHRAH_SHARED_MAPPING") == "1",
         ) as worker,

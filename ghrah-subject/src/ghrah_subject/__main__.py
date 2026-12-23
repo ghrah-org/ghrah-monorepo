@@ -18,7 +18,7 @@ from ghrah.project_runtime.manager_contract import (
 from ghrah.project_runtime.provider_calls import call_provider
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
-from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
+from ghrah_kernel.provider import DownloadSource, Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
 from . import agent_messages, appearance, room_attachments, room_chat, storage_settings
@@ -107,7 +107,9 @@ OBSERVER = Subject("ghrah", "observer", "service").ref
 async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None = None) -> None:
     """在 Kernel 受管生命周期内开放 Project 与浏览器管理入口。"""
     async with connect_worker(
-        accept_shared_mapping=True, rpc_payload_directions=("request", "result")
+        accept_channels=True,
+        accept_shared_mapping=True,
+        rpc_payload_directions=("request", "result"),
     ) as worker:
         config = worker.configuration
         publish_action = "publish_ui" if "observer_publication" in config else "publish"
@@ -525,6 +527,16 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                     }
                 return ProviderResult(result, "NO_EFFECT")
 
+            def download(context: ProviderContext, action: str, arguments: dict) -> DownloadSource:
+                if action != room_attachments.READ:
+                    raise ProviderFault("NOT_SUPPORTED", "此资源没有独立下载")
+                try:
+                    return protocol.download_attachment(context.provider_object_id, arguments)
+                except SubjectError as exc:
+                    raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
+                except sqlite3.Error as exc:
+                    raise ProviderFault("STORAGE_UNAVAILABLE", "项目附件读取失败") from exc
+
             provider = Provider(
                 worker.endpoint,
                 worker.enrollment,
@@ -555,6 +567,8 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                         name: ["request", "result"] for name in HOST_SCHEME["actions"]
                     },
                 },
+                download_handler=download,
+                channel_caller=worker.caller,
             )
             async with asyncio.TaskGroup() as tasks:
                 recovery = tasks.create_task(protocol.recover())

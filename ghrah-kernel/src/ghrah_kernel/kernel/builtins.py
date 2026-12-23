@@ -6,6 +6,7 @@
 
 import asyncio
 import os
+import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import partial
@@ -13,6 +14,7 @@ from inspect import isawaitable
 from typing import TYPE_CHECKING
 
 from ..abi import ABI_ENTRIES
+from ..direct_download import TRANSPORT
 from ..mapping_contract import MAX_MAPPING_BYTES
 from ..payloads import encode_payload
 from ..process_reconciliation import EXIT_ACK
@@ -119,7 +121,11 @@ def bind_actions(kernel: Kernel) -> dict[str, dict[str, Action]]:
     version = kernel.version
 
     def info() -> dict:
-        return {"kernel_pid": os.getpid(), "version": version}
+        return {
+            "kernel_pid": os.getpid(),
+            "version": version,
+            "channel_transports": [TRANSPORT] if sys.platform == "linux" else [],
+        }
 
     read = kernel.supervision_facts
     create = kernel.events.create_timer

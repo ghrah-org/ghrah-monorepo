@@ -104,13 +104,26 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(recipient).toHaveValue(agent_id);
     const png = await page.evaluate(() => {
       const canvas = document.createElement("canvas");
-      canvas.width = 16;
-      canvas.height = 16;
+      canvas.width = 192;
+      canvas.height = 192;
       const brush = canvas.getContext("2d")!;
+      const pixels = brush.createImageData(canvas.width, canvas.height);
+      let color = 0x12345678;
+      for (let index = 0; index < pixels.data.length; index += 4) {
+        color ^= color << 13;
+        color ^= color >>> 17;
+        color ^= color << 5;
+        pixels.data[index] = color & 255;
+        pixels.data[index + 1] = (color >>> 8) & 255;
+        pixels.data[index + 2] = (color >>> 16) & 255;
+        pixels.data[index + 3] = 255;
+      }
+      brush.putImageData(pixels, 0, 0);
       brush.fillStyle = "rgb(37, 123, 200)";
-      brush.fillRect(0, 0, 16, 16);
+      brush.fillRect(0, 0, 1, 1);
       return canvas.toDataURL("image/png").split(",")[1]!;
     });
+    expect(Buffer.from(png, "base64").length).toBeGreaterThan(64 * 1024);
     const uploads = room.getByRole("region", { name: "附件草稿" });
     const input = composer.locator('input[type="file"]');
     const attach = composer.getByRole("button", { name: "添加附件", exact: true });

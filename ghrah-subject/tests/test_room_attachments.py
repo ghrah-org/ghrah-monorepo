@@ -41,6 +41,8 @@ def test_room_attachment_roundtrip_and_scope_after_reopen(tmp_path):
         }
         with pytest.raises(SubjectError, match="不存在"):
             attachments.read(project_id=project_id, room_id=second, attachment_id=token)
+        with pytest.raises(SubjectError, match="不存在"):
+            attachments.content(project_id=project_id, room_id=second, attachment_id=token)
         abandoned = attachments.reserve(**scope).value["upload_token"]
         attachments.begin(upload_token=abandoned, filename="取消.txt")
         assert attachments.abort(upload_id=abandoned).changed
@@ -52,7 +54,29 @@ def test_room_attachment_roundtrip_and_scope_after_reopen(tmp_path):
         attachments.close()
     with open_database(path) as db:
         attachments = RoomAttachments(db, tmp_path)
+        metadata, chunks = attachments.content(**scope, attachment_id=token)
+        assert (
+            metadata == record == attachments.read(**scope, attachment_id=token, metadata_only=True)
+        )
+        assert list(chunks) == [file[:CHUNK_BYTES], file[CHUNK_BYTES:]]
         first = attachments.read(**scope, attachment_id=token)
         second = attachments.read(**scope, attachment_id=token, offset=first["next_offset"])
         assert second["next_offset"] is None
         assert base64.b64decode(first["data"]) + base64.b64decode(second["data"]) == file
+
+
+async def test_model_download_falls_back_only_when_unsupported():
+    from unittest.mock import MagicMock
+
+    from ghrah_kernel.client import RemoteError
+    from ghrah_kernel.protocol import ErrorRecord
+    from ghrah_subject.agent_runtime.model_assets import download_asset
+
+    caller = MagicMock()
+    channel = caller.download.return_value
+    channel.__aenter__.side_effect = RemoteError(ErrorRecord("NOT_SUPPORTED", "不支持通道"))
+    assert await download_asset(caller, "token", "attachment") is None
+    channel.__aenter__.side_effect = RemoteError(ErrorRecord("ACCESS_DENIED", "拒绝访问"))
+    with pytest.raises(RemoteError) as denied:
+        await download_asset(caller, "token", "attachment")
+    assert denied.value.code == "ACCESS_DENIED"

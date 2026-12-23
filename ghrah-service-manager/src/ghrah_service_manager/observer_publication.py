@@ -203,6 +203,10 @@ class ObserverPublications:
         self.freeze()
         await asyncio.gather(*self._tasks, return_exceptions=True)
 
+        # 仅排除内核已确认回收的那一代宿主。仍存活或仅断线时必须保留撤回责任。
+        for key, instance in tuple(self._ready.items()):
+            if instance.status["reaped"]:
+                del self._ready[key]
         # 软依赖的宿主可能先退出，故先并行撤回，再由每个发布者核对结果。
         tasks = []
         for job in (*self._jobs.values(), *self._retiring.values()):

@@ -34,6 +34,7 @@ from ghrah_kernel.payloads import decode_payload, encode_payload
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
+from .model_assets import download_asset
 from .model_results import ModelResults
 from .models import EndpointModel, ProjectModels
 from .project_model import generate_step
@@ -203,6 +204,10 @@ async def run() -> None:
 
                 async def read_asset(token: str, attachment_id: str, offset: int) -> dict:
                     try:
+                        if offset == 0 and isinstance(model, EndpointModel):
+                            direct = await download_asset(worker.caller, token, attachment_id)
+                            if direct is not None:
+                                return direct
                         return await call_provider(
                             worker.caller,
                             room_model_assets.MOUNT,
@@ -210,7 +215,7 @@ async def run() -> None:
                             {"token": token, "attachment_id": attachment_id, "offset": offset},
                             timeout_ms=2500,
                         )
-                    except (CoreError, OSError) as exc:
+                    except (CoreError, RemoteError, OSError, TimeoutError) as exc:
                         raise ModelError("MODEL_ATTACHMENT_UNAVAILABLE") from exc
 
                 arguments = await _model_input(

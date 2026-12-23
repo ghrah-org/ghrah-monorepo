@@ -237,7 +237,7 @@ async def test_disconnect_ends_local_spawn_and_activation_without_remote_retry()
     client.kill.assert_not_awaited()
 
 
-@pytest.mark.parametrize("failure", [False, True, "stop", "shutdown"])
+@pytest.mark.parametrize("failure", [False, True, "stop", "shutdown", "host-reaped"])
 async def test_publishers_withdraw_before_host_exit_and_only_cleaned_domains_ack(failure):
     from ghrah_service_manager.manifest import Service
 
@@ -297,6 +297,15 @@ async def test_publishers_withdraw_before_host_exit_and_only_cleaned_domains_ack
         },
     )
     await manager.boot(("worker", "host"), agent_subject=None)
+    if failure == "host-reaped":
+        domains["host"].update(reaped=True, state="failed", exit_code=-9)
+        await manager.shutdown()
+        assert not any(action == "withdraw_executor" for action, _ in events)
+        assert ("kill", "worker") in events
+        assert ("ack_exit", "worker") in events
+        assert ("ack_exit", "host") in events
+        assert not manager._running
+        return
     if failure in ("stop", "shutdown"):
         retry = failure
         publisher = manager._running["worker"]

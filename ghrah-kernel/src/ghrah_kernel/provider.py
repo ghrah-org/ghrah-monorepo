@@ -6,13 +6,19 @@
 
 import asyncio
 import inspect
+import logging
+import secrets
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from .channel_endpoint import DataEndpoint
 from .client import RemoteError
 from .context import ProviderContext
+from .direct_download import CHANNEL_DELIVERY_TIMEOUT_SECONDS, TRANSPORT
 from .endpoint import Endpoint
+from .kernel_client import KernelClient
 from .mapping import map_descriptor, mapping_resource_error, receive_descriptor
 from .mapping_contract import (
     MAPPING_VERSION,
@@ -40,6 +46,20 @@ from .wire import MessageTooLarge
 
 type Effect = Literal["NO_EFFECT", "EFFECT_OCCURRED", "UNKNOWN"]
 type OpenHandler = Callable[[ProviderContext, str], dict | Awaitable[dict]]
+LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class DownloadSource:
+    """Provider 同意交付的字节流及可随控制回执返回的少量元数据。"""
+
+    metadata: dict
+    send: Callable[[DataEndpoint], Awaitable[None]]
+
+
+type DownloadHandler = Callable[
+    [ProviderContext, str, dict], DownloadSource | Awaitable[DownloadSource]
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +106,8 @@ class Provider:
         map_handler: MapHandler | None = None,
         mapping_actions: dict[str, list[str]] | None = None,
         rpc_payload_actions: dict[str, dict[str, list[str]]] | None = None,
+        download_handler: DownloadHandler | None = None,
+        channel_caller: KernelClient | None = None,
     ) -> None:
         if not schemes or len({x["name"] for x in schemes}) != len(schemes):
             raise ValueError("Provider 必须声明不重名的方案")
@@ -113,6 +135,14 @@ class Provider:
                 },
                 schemes,
             )
+        if (download_handler is None) != (channel_caller is None):
+            raise ValueError("下载处理程序需要可接收通道的 Caller 会话")
+        self.download_handler = download_handler
+        self.channel_caller = channel_caller
+        self._downloads: dict[str, tuple[DownloadSource, asyncio.TimerHandle]] = {}
+        self._sending_downloads: dict[str, asyncio.Task] = {}
+        self._download_prefix = f"download:{secrets.token_hex(16)}:"
+        self._next_download = 0
         self.bound: dict[str, dict] = {}
         self._mapping: dict[str, str] | None = None
         self.pending: dict[str, asyncio.Task] = {}
@@ -120,6 +150,7 @@ class Provider:
     async def serve(self) -> None:
         """消费 Kernel 专用端点，连接关闭时收束本 Provider 的请求。"""
         tasks: set[asyncio.Task] = set()
+        downloads = asyncio.create_task(self._serve_downloads()) if self.channel_caller else None
         try:
             while True:
                 request = decode_envelope(await self.endpoint.receive())
@@ -140,11 +171,82 @@ class Provider:
         except EOFError, OSError, ConnectionError:
             pass
         finally:
+            if downloads is not None:
+                downloads.cancel()
+                await asyncio.gather(downloads, return_exceptions=True)
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             self.results.clear()
+            for reference in tuple(self._downloads):
+                self._take_download(reference)
             await self.endpoint.aclose()
+
+    async def _serve_downloads(self) -> None:
+        caller = self.channel_caller
+        async with asyncio.TaskGroup() as deliveries:
+            while True:
+                try:
+                    event = await caller.wait_event(timeout_ms=3000)
+                except RemoteError as exc:
+                    if exc.code == "WAIT_TIMEOUT":
+                        continue
+                    return
+                except OSError, TimeoutError:
+                    return
+                if event.get("type") != "channel_installed" or event.get("transport") != TRANSPORT:
+                    continue
+                reference = event["provider_object_id"]
+                source = self._take_download(reference)
+                sender = deliveries.create_task(self._send_download(caller, event, source))
+                self._sending_downloads[reference] = sender
+                sender.add_done_callback(
+                    lambda _, reference=reference: self._sending_downloads.pop(reference, None)
+                )
+
+    async def _send_download(self, caller, event, source) -> None:
+        try:
+            if source is None:
+                with suppress(RemoteError):
+                    await caller.close(event["handle_id"])
+                return
+            async with await caller.receive_channel(event) as endpoint:
+                await source.send(endpoint)
+        except ProviderFault, RemoteError, OSError, TimeoutError:
+            # 撤回、接收端断线或会话退出时，端点上下文统一完成清理。
+            return
+        except Exception:
+            LOGGER.exception("Provider 数据通道发送失败")
+
+    async def _prepare_download(self, context, spec, meta):
+        action, parameters = meta["action"], meta["parameters"]
+        if action not in spec["actions"] or not isinstance(parameters, dict):
+            raise ProviderFault("INVALID_ARGUMENT", "通道动作或参数不符合方案")
+        source = self.download_handler(context, action, parameters)
+        if inspect.isawaitable(source):
+            source = await source
+        if not isinstance(source, DownloadSource):
+            raise TypeError("下载处理程序必须返回 DownloadSource")
+        self._next_download += 1
+        reference = f"{self._download_prefix}{self._next_download}"
+        expiry = asyncio.get_running_loop().call_later(
+            CHANNEL_DELIVERY_TIMEOUT_SECONDS, self._take_download, reference
+        )
+        self._downloads[reference] = (source, expiry)
+        return {
+            "provider_object_id": reference,
+            "peer_target_session_id": self.channel_caller.session["session_id"],
+            "transport": TRANSPORT,
+            "data_metadata": source.metadata,
+        }, None
+
+    def _take_download(self, reference: str) -> DownloadSource | None:
+        prepared = self._downloads.pop(reference, None)
+        if prepared is None:
+            return None
+        source, expiry = prepared
+        expiry.cancel()
+        return source
 
     async def _answer(self, request: Envelope) -> None:
         invocation = (
@@ -261,13 +363,24 @@ class Provider:
                 task.cancel()
             return {"cancel_requested": task is not None}, None
         if op == "close":
+            if meta["provider_object_id"].startswith(self._download_prefix):
+                reference = meta["provider_object_id"]
+                self._take_download(reference)
+                if sender := self._sending_downloads.get(reference):
+                    # 发送者可能正在读上游；结束本端时也应解除这个等待。
+                    sender.cancel()
+                return {"closed": True}, None
             if self.close_handler is not None:
                 result = self.close_handler(meta["scheme_id"], meta["provider_object_id"])
                 if inspect.isawaitable(result):
                     await result
             return {"closed": True}, None
-        if op not in ("open", "invoke", "map"):
+        if op not in ("open", "invoke", "map", "channel"):
             raise ProviderFault("NOT_SUPPORTED", "此 Provider 未实现该端口")
+        if op == "channel" and (
+            self.download_handler is None or meta.get("transport") != TRANSPORT
+        ):
+            raise ProviderFault("NOT_SUPPORTED", "此 Provider 未实现独立下载")
         context = ProviderContext(**meta["context"])
         if (
             context.scheme_id != meta["scheme_id"]
@@ -279,6 +392,8 @@ class Provider:
             if inspect.isawaitable(result):
                 result = await result
             return result, None
+        if op == "channel":
+            return await self._prepare_download(context, spec, meta)
         if not context.invocation_id or context.invocation_id != meta["invocation_id"]:
             raise ValueError("可信调用编号不一致")
         action = meta["action"]

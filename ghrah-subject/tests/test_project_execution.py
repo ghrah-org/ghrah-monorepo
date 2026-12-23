@@ -67,12 +67,19 @@ async def _edition(
         async with ClientSession() as session:
 
             async def call(
-                action: str, args: dict | None = None, *, expected_error: str | None = None
+                action: str,
+                args: dict | None = None,
+                *,
+                expected_error: str | None = None,
+                form=None,
             ):
                 url = (
                     f"{base}{action}" if action.startswith("/") else f"{base}/api/subject/{action}"
                 )
-                request = session.get(url) if args is None else session.post(url, json=args)
+                if form is not None:
+                    request = session.post(url, data=form)
+                else:
+                    request = session.get(url) if args is None else session.post(url, json=args)
                 async with request as response:
                     result = await response.json()
                     if expected_error is None:
@@ -86,7 +93,10 @@ async def _edition(
         if process.returncode is None:
             process.terminate()
         stdout, stderr = await asyncio.wait_for(process.communicate(), 10)
-        assert process.returncode == 0, (stdout, stderr)
+        assert process.returncode == 0, (
+            stdout.decode(errors="replace"),
+            stderr.decode(errors="replace"),
+        )
 
 
 async def _create_agent(call, workspace: Path | None, *, prefix: str = ""):

@@ -146,7 +146,6 @@ async def shutdown(manager: ServiceManager, *, disconnected: bool = False) -> li
 
 async def _finish(manager: ServiceManager, errors: list[str]) -> list[str]:
     graph = manager._graph
-    await manager._publications.withdraw_all()
     if manager._reconciliation.pending:
         await manager._reconciliation.refresh()
     if manager._running:
@@ -158,6 +157,8 @@ async def _finish(manager: ServiceManager, errors: list[str]) -> list[str]:
         if root is not None and root.status["reaped"]:
             manager.namespace = None
             manager._publisher.handle = None
+    # 先核实宿主是否仍在，避免把向已回收的域发起撤回误报为关机失败。
+    await manager._publications.withdraw_all()
     stopped = []
     for key in graph.removal_order(set(manager._running)):
         try:

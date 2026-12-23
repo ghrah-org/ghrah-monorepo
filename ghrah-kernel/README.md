@@ -68,6 +68,13 @@ Suppose a reader opens a document on instance A. The naming service then binds t
 
 The path determines what a future open will find. The handle identifies what the reader already opened. A delivered snapshot has its own lifetime.
 
+## 数据通道
+
+默认通道由内核中转。Linux Python SDK 也可以通过 `KernelClient.download` 请求独立下载。
+内核确认动作授权后，调用方与提供方分别用原会话领取端点，通过 Unix socket 传输正文。
+`DataEndpoint` 关闭时同时释放描述符和通道引用。撤权会终止通道，已缓冲的字节仍可能被读取。
+只有明确返回 `NOT_SUPPORTED` 时，附件调用方才回到原来的分块读取路径。
+
 ## Further reading
 
 The following companion pages are reserved for future documentation.

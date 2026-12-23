@@ -246,3 +246,21 @@ def test_distribution_manifest_matches_published_schemes():
         row["name"]: {"contract": row["contract"], "actions": row["actions"]}
         for row in host.provider_schemes(SCHEMES)
     }
+
+
+async def test_attachment_download_uses_message_object_and_original_domain() -> None:
+    from ghrah.legacy.errors import CoreError
+
+    download = AsyncMock(side_effect=CoreError("ACCESS_DENIED", "无附件租约"))
+    host = CoreProviderHost(_dispatcher(), attachment_download=download)
+    arguments = {"token": "lease", "attachment_id": "asset"}
+    message = _context(provider_object_id="message", scheme_id="message")
+    for context, action in ((_context(), "room_model_attachment"), (message, "message_get")):
+        with pytest.raises(ProviderFault) as unsupported:
+            await host.download(context, action, arguments)
+        assert unsupported.value.code == "NOT_SUPPORTED"
+    download.assert_not_called()
+    with pytest.raises(ProviderFault) as denied:
+        await host.download(message, "room_model_attachment", arguments)
+    assert (denied.value.code, denied.value.effect) == ("ACCESS_DENIED", "NO_EFFECT")
+    download.assert_awaited_once_with("domain", arguments)

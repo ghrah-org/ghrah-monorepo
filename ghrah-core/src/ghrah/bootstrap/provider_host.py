@@ -1,6 +1,7 @@
 """把 Kernel 上下文与回调转成 Dispatcher 调用，并映射回协议结果。"""
 
 import sqlite3
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from ghrah.entity import VO, CallContext
@@ -9,7 +10,7 @@ from ghrah.routing.actions import Action
 from ghrah.routing.dispatch import Dispatcher
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.mapping import MappingWindow
-from ghrah_kernel.provider import ProviderFault, ProviderResult
+from ghrah_kernel.provider import DownloadSource, ProviderFault, ProviderResult
 
 _INPUT_OBJECT = "agent"
 
@@ -22,6 +23,7 @@ class CoreProviderHost:
         dispatcher: Dispatcher,
         *,
         publish_action: str = "publish",
+        attachment_download: Callable[[str | None, dict], Awaitable[DownloadSource]] | None = None,
         input_action: Action = Action.PROJECT_MODEL_INPUT,
     ) -> None:
         """冻结运行期唯一分发器，以及发布和共享映射的线上动作名。"""
@@ -30,6 +32,7 @@ class CoreProviderHost:
         self._dispatcher = dispatcher
         self._publish_action = publish_action
         self._input_action = input_action
+        self._attachment_download = attachment_download
 
     @property
     def dispatcher(self) -> Dispatcher:
@@ -74,6 +77,21 @@ class CoreProviderHost:
             raise self._fault(exc) from exc
         value = outcome.value.as_wire() if isinstance(outcome.value, VO) else outcome.value
         return ProviderResult(value, outcome.effect)
+
+    async def download(
+        self, context: ProviderContext, action: str, arguments: dict
+    ) -> DownloadSource:
+        """只接纳消息资源的附件下载，沿用分块读取的调用域和租约。"""
+        if (
+            action != Action.ROOM_MODEL_ATTACHMENT.value
+            or context.provider_object_id != "message"
+            or self._attachment_download is None
+        ):
+            raise ProviderFault("NOT_SUPPORTED", "该 Core 资源不提供下载", effect="NO_EFFECT")
+        try:
+            return await self._attachment_download(context.caller_domain_id, arguments)
+        except (CoreError, sqlite3.Error) as exc:
+            raise self._fault(exc) from exc
 
     def map_input(
         self,

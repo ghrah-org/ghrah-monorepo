@@ -5,15 +5,46 @@
 """高层消息客户端；call 是 SDK 帮助函数，不代表完整 ABI。"""
 
 import asyncio
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass
+from typing import Any
 
 from .endpoint import Endpoint
 from .payloads import decode_payload, encode_payload
 from .protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope
 from .rpc_payload import encode_inline
 
-if TYPE_CHECKING:
-    from .kernel_client import CallResult
+
+@dataclass(frozen=True)
+class CallResult:
+    invocation_id: str
+    settlement_state: str
+    dispatch_fact: str
+    effect_evidence: str
+    value: Any
+    error: ErrorRecord | None
+    delivery_status: str = "DELIVERED"
+    policy_action_required: bool = False
+
+
+@dataclass(frozen=True)
+class ReadResult:
+    data: bytes
+    eof: bool
+
+
+def wait_value(reply: Envelope) -> Any:
+    """解码等待结果，保留调用已结算但正文未能交付的证据。"""
+    if reply.opaque_payload is None:
+        return None
+    try:
+        return decode_payload(reply.opaque_payload)
+    except (ValueError, RecursionError, MemoryError) as exc:
+        if "invocation_id" not in reply.meta:
+            raise
+        reply.meta["delivery_status"] = (
+            "MAPPING_RESOURCE_EXHAUSTED" if isinstance(exc, MemoryError) else "PROTOCOL_ERROR"
+        )
+        return None
 
 
 class RemoteError(RuntimeError):

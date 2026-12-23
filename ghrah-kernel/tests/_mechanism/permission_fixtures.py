@@ -37,6 +37,7 @@ class PermissionFixtures:
             "slow-subscribe",
             "slow-channel",
             "bad-peer",
+            "legacy-channel",
             "reject-channel",
         }:
             raise ValueError("资源路径不存在")
