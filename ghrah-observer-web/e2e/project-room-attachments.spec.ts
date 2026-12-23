@@ -165,6 +165,22 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await removePasted.click();
     await expect(uploads.getByRole("img")).toHaveCount(1);
 
+    // 服务已提交，但浏览器在收到回执前断线。只能由测试端按原编号核对。
+    const lost: string[] = [];
+    await page.route("**/attachment-upload?**", async route => {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      lost.push((await response.json()).attachment_id);
+      await route.abort("connectionreset");
+    });
+    await input.setInputFiles({ name: "断线.txt", mimeType: "text/plain", buffer: Buffer.from("once") });
+    await expect(uploads.getByRole("button", { name: "重试上传" })).toBeVisible();
+    const retained = await call("project-room/attachment-read", { ...scope, attachment_id: lost[0] });
+    expect(Buffer.from(retained.data, "base64").toString()).toBe("once");
+    await uploads.getByRole("button", { name: "移除附件 断线.txt", exact: true }).click();
+    expect(lost).toHaveLength(1);
+    await page.unroute("**/attachment-upload?**");
+
     await page.route("**/attachment-upload?**", (route) => route.fulfill({ status: 503 }), { times: 1 });
     await input.setInputFiles({ name: "重试.txt", mimeType: "text/plain", buffer: Buffer.from("retry") });
     const retry = uploads.getByRole("button", { name: "重试上传", exact: true });

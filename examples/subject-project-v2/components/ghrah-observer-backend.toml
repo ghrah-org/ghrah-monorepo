@@ -11,6 +11,9 @@ source_inputs = [
     "uv.lock",
     "ghrah-*/pyproject.toml",
     "ghrah-observer-backend/src",
+    "ghrah-observer-backend/component.toml",
+    "examples/subject-project-v2/check-observer.py",
+    "examples/subject-project-v2/components/ghrah-observer-backend.toml",
     "ghrah-observer-backend/LICENSES",
     "examples/subject-project-v2/check-inputs.py",
     "examples/subject-project-v2/services/observer.toml",
@@ -23,12 +26,17 @@ phase = "prepare"
 backend = "command"
 argv = ["uv", "run", "--no-project", "python", "examples/subject-project-v2/check-inputs.py", "ghrah-kernel"]
 
+[tasks.verify-observer]
+phase = "prepare"
+backend = "command"
+argv = ["uv", "run", "--no-project", "python", "examples/subject-project-v2/check-observer.py"]
+
 [tasks.wheel]
 phase = "build"
 backend = "uv"
 cwd = "ghrah-observer-backend"
 member = "ghrah-observer-backend"
-depends_on = ["verify-inputs"]
+depends_on = ["verify-inputs", "verify-observer"]
 
 [artifacts.wheel]
 kind = "package"

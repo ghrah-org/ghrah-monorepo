@@ -277,6 +277,10 @@ async def test_core_publishes_headless_ability_management_and_installs_skill(tmp
         )
         receipt = await operator.call(handle, "import_finish", {"upload_id": token})
         assert receipt["full_name"] == ref["package"] and receipt["version"] == ref["version"]
+        # 即使网关未收到完成回执，迟到的取消也不能删除已安装的版本。
+        with pytest.raises(RemoteError) as late:
+            await operator.call(handle, "import_abort", {"upload_id": token})
+        assert late.value.code == "NOT_FOUND"
         member = await operator.call(handle, "catalog_member", {"ref": ref})
         assert member["ref"] == ref and member["type"] == "skill"
         reloaded = await operator.call(

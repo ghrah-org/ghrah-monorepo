@@ -12,3 +12,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ghrah_observer_backend"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"component.toml" = "ghrah_observer_backend/component.toml"

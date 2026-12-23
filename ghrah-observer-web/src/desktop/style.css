@@ -15,7 +15,7 @@
 }
 .obs-desktop.compact { --tile: 34px; }
 .obs-landscape { position: absolute; z-index: -1; width: 100%; height: 100%; }
-:is(.obs-bar, .obs-title, .obs-tabs, .obs-launcher, .obs-notice, .obs-dock, .obs-settings, .obs-shortcuts, .obs-error) button {
+:is(.obs-bar, .obs-title, .obs-tabs, .obs-launcher, .obs-dock, .obs-settings, .obs-shortcuts) button {
   font: inherit;
   color: inherit;
   background: transparent;
@@ -28,14 +28,14 @@
   justify-content: center;
   gap: 7px;
 }
-:is(.obs-bar, .obs-launcher, .obs-notice, .obs-dock, .obs-shortcuts) button:is(:hover, [aria-expanded="true"]) {
+:is(.obs-bar, .obs-launcher, .obs-dock, .obs-shortcuts) button:is(:hover, [aria-expanded="true"]) {
   background: #ffffff21;
 }
-:is(.obs-bar, .obs-title, .obs-tabs, .obs-launcher, .obs-notice, .obs-dock, .obs-settings, .obs-shortcuts) button:disabled {
+:is(.obs-bar, .obs-title, .obs-tabs, .obs-launcher, .obs-dock, .obs-settings, .obs-shortcuts) button:disabled {
   opacity: .5;
   cursor: default;
 }
-.obs-bar, .obs-popup, .obs-notice, .obs-dock {
+.obs-bar, .obs-popup, .obs-dock {
   background: var(--glass);
   backdrop-filter: blur(24px) saturate(145%);
   border: var(--edge);
@@ -211,10 +211,9 @@
 .obs-settings label { display: flex; justify-content: space-between; padding: 12px 0; border-top: 1px solid #8195a73f; }
 .obs-settings input { width: 17px; height: 17px; accent-color: #197c80; }
 .obs-settings small { opacity: .72; }
-.obs-notice, .obs-error { display: flex; align-items: center; gap: 8px; padding: 12px; }
-.obs-error button, .obs-notice button { background: #789aae3d; }
-.obs-notice { position: absolute; top: 48px; left: 50%; transform: translateX(-50%); border-radius: 12px; z-index: 2; }
+.obs-notice { position: absolute; top: 48px; left: 50%; transform: translateX(-50%); border-radius: var(--ghrah-ui-radius-lg, 12px); z-index: 2; }
 @media (max-width: 620px) {
+  #app > .obs-desktop { --tile: 34px; --dock-height: 62px; }
   .obs-bar { padding: 0 10px; gap: 6px; }
   .obs-bar > span, .obs-grip, .obs-title button:nth-last-child(2) { display: none; }
   .obs-window { inset: 0 !important; width: 100% !important; height: 100% !important; border-radius: 0; }

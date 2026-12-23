@@ -33,6 +33,8 @@ def test_room_attachment_roundtrip_and_scope_after_reopen(tmp_path):
                 upload_id=token, data=base64.b64encode(file[offset : offset + CHUNK_BYTES]).decode()
             )
         record = attachments.finish(upload_id=token).value
+        assert not attachments.abort(upload_id=token).changed
+        assert attachments.describe(**scope, attachment_id=token) == record
         assert record == {
             "attachment_id": token,
             "filename": "说明.txt",

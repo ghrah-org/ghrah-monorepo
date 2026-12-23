@@ -16,16 +16,24 @@ from .catalog import Program
 from .desktop.adapter import Adapters
 from .desktop.display import Displays
 from .desktop.socket import serve_desktop
+from .entity.context import RegistryError
 from .gateway import dispatch
 from .registration import DEFAULT_REQUEST_BODY_BYTES
 from .registry import Registry
 
 
-async def _directory(registry: Registry, _request: web.Request) -> web.Response:
+def _check_schema(request: web.Request) -> None:
+    if request.query.getall("schema", ["1"]) != ["1"]:
+        raise web.HTTPBadRequest(text="目录只支持单个 schema=1")
+
+
+async def _directory(registry: Registry, request: web.Request) -> web.Response:
+    _check_schema(request)
     return web.json_response(registry.snapshot(), headers={"Cache-Control": "no-store"})
 
 
 async def _events(registry: Registry, request: web.Request) -> web.StreamResponse:
+    _check_schema(request)
     response = web.StreamResponse(
         headers={"Content-Type": "text/event-stream", "Cache-Control": "no-store"}
     )
@@ -71,9 +79,13 @@ def application(
 
     async def module(request: web.Request) -> web.FileResponse:
         item = registry.visible(request.match_info["component"])
-        if item is None or request.match_info["asset"] not in (item.module_asset, item.module.name):
+        if item is None or request.match_info["asset"] not in (item.module_asset, item.module):
             raise web.HTTPNotFound()
-        return web.FileResponse(item.module, headers=revalidate)
+        try:
+            path = registry.artifacts.path(item.component, item.module)
+        except RegistryError as exc:
+            raise web.HTTPNotFound() from exc
+        return web.FileResponse(path, headers=revalidate)
 
     displays = Displays()
     bindings = dict(adapters or {})

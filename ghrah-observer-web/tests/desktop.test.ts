@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { accepts, activeNodes } from "../src/desktop/protocol.ts";
-import { decodeTopology } from "../src/desktop/topology.ts";
+import { decodeTopology, encodeCommand, type Operation } from "../src/desktop/topology.ts";
 
 const sample = JSON.parse(readFileSync(new URL("../../contracts/observer/desktop-v1.json", import.meta.url), "utf8"));
 const decode = (input: unknown) => decodeTopology(JSON.stringify(input));
@@ -44,4 +44,30 @@ test("只接纳同一连接内修订不倒退的快照和当前命令的回执",
   assert.equal(accepts(previous, { ...previous, revision: 0 }, 1), false);
   assert.equal(accepts(previous, { ...previous, catalog: 1 }, 1), false);
   assert.equal(accepts(previous, { ...previous, receipt: undefined }, 1), true);
+});
+
+test("旧服务的空号回执不能关联当前命令，同修订的有效更新仍可接收", () => {
+  const before = decode(sample)!;
+  for (const request of [null, -1, true, 2 ** 53]) {
+    assert.equal(decode({ ...sample, receipt: { request, error: "INVALID_COMMAND" } }), null);
+  }
+  const next = decode({ ...sample, receipt: { request: 0, error: "INVALID_COMMAND" } })!;
+  assert.equal(accepts(before, next, 0), true);
+  assert.equal(accepts(before, next, 1), false);
+  assert.equal(accepts(before, next), false);
+});
+
+test("十个命令的共用样例保留完整参数，并绑定本连接的序号和修订", () => {
+  const commands: Operation[] = JSON.parse(readFileSync(
+    new URL("../../contracts/observer/desktop-commands.json", import.meta.url), "utf8"));
+  const names = {
+    launch: true, show: true, close: true, exit: true, newWindow: true, newTab: true,
+    split: true, move: true, lend: true, return: true,
+  } satisfies Record<Operation["action"], true>;
+  assert.deepEqual(new Set(commands.map(cmd => cmd.action)), new Set(Object.keys(names)));
+  commands.forEach((command, request) => {
+    const version = { desktop: sample.desktop, revision: request, catalog: 1 };
+    const decoded = JSON.parse(encodeCommand(version, request, command));
+    assert.deepEqual(decoded, { ...command, ...version, request });
+  });
 });

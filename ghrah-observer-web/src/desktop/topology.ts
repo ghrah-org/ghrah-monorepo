@@ -20,6 +20,15 @@ export type Operation =
   | { action: "split"; target: string; source: Location }
   | { action: "move"; target: string; source: Location | null; destination: Location; before: string | null };
 
+/** 关联号和版本仅由本次会话给出，构件参数不能覆盖它们。 */
+export function encodeCommand(
+  snapshot: Pick<DesktopSnapshot, "desktop" | "catalog" | "revision">,
+  request: number, operation: Operation,
+): string {
+  const { desktop, catalog, revision } = snapshot;
+  return JSON.stringify({ ...operation, desktop, catalog, revision, request });
+}
+
 export interface Content {
   readonly id: string;
   readonly number: number;

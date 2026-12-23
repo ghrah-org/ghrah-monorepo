@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""独立桌面、精确关窗、撤回与旧目录的兼容性。"""
+"""独立桌面、精确关窗、撤回与发布身份一致性。"""
 
 import json
 from pathlib import Path
@@ -11,8 +11,8 @@ from aiohttp.test_utils import TestClient, TestServer
 from ghrah_kernel.integration.identity import Subject
 from ghrah_observer_backend.desktop.protocol import dispatch, encode
 from ghrah_observer_backend.desktop.state import Action, Command, Desktop
-from ghrah_observer_backend.registry import Registry
 from ghrah_observer_backend.server import application
+from registry_fixture import Registry
 
 CONTRACT = Path(__file__).parents[2] / "contracts/observer/desktop-v1.json"
 
@@ -21,7 +21,7 @@ async def _publish(registry, key, tmp_path):
     domain = key + "-domain"
     module = key + ".js"
     (tmp_path / module).touch()
-    registry.admit(key, domain)
+    await registry.admit(key, domain)
     context = SimpleNamespace(
         principal=Subject("ghrah", key, "service").ref, caller_domain_id=domain
     )
@@ -85,7 +85,7 @@ async def test_contract_and_child_launch_rejected(tmp_path, monkeypatch):
         assert surface["publication"] == entry
         surface["publication"] = sample["apps"][0]["entry"]
     assert actual == sample
-    assert "publication" not in registry.snapshot()["nodes"][0]
+    assert registry.snapshot()["nodes"][0]["publication"] == entry
 
 
 async def test_zero_windows_late_close_and_exit(tmp_path):
@@ -119,8 +119,11 @@ async def test_republication_same_domain_same_module_invalidates_old_instance(tm
     first = _apply(desktop, "launch", entry)
     old = _command(first, "exit", first["apps"][0]["id"])
     await registry.withdraw("room-domain")
-    assert await _publish(registry, "room", tmp_path) != entry
-    assert registry.snapshot() == before
+    replacement = await _publish(registry, "room", tmp_path)
+    assert replacement != entry
+    after = registry.snapshot()
+    assert after["revision"] == before["revision"] + 2
+    assert after["nodes"] == [before["nodes"][0] | {"publication": replacement}]
     previous = desktop.snapshot()
     assert previous.topology.instances and previous == desktop.snapshot()
     desktop.reconcile(registry.catalog())
@@ -143,9 +146,9 @@ async def test_socket_origin_empty_desktop_invalid_commands_and_push(tmp_path):
             initial = await socket.receive_json()
             assert initial["apps"] == initial["directory"]["nodes"] == []
             for invalid in [
-                None,
-                [],
-                {},
+                {"request": 1},
+                {"request": 2, "desktop": []},
+                {"request": 3, "desktop": None},
                 _command(initial, "launch", "@preferences") | {"revision": False},
             ]:
                 await socket.send_json(invalid)
@@ -170,7 +173,89 @@ def test_snapshot_does_not_run_commands_or_mutate_previous_state():
     assert first.topology.windows_of(app.id) == (window,)
     closed = desktop.snapshot()
     assert closed.revision == 2 and not closed.topology.windows_of(app.id)
-    for extra in ({"unknown": True}, {"catalog": -1}, {"request": 2**53}, {"action": []}):
+    for extra in ({"unknown": True}, {"catalog": -1}, {"action": []}):
         cmd = _command(encode(closed), "show", app.id) | extra
         assert dispatch(desktop, json.dumps(cmd)).error == "INVALID_COMMAND"
         assert desktop.snapshot() == closed
+
+
+async def test_backpressure_does_not_block_withdrawal(tmp_path, monkeypatch):
+    """阻塞命令回执的发送，目录撤回仍须提交，恢复后按原顺序收到两个快照。"""
+    import asyncio
+
+    from aiohttp import web
+
+    registry = Registry(None, {"room": tmp_path})
+    entry = await _publish(registry, "room", tmp_path)
+    sending, resume, removed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    send = web.WebSocketResponse.send_json
+    reconcile = Desktop.reconcile
+
+    async def slow(socket, payload):
+        if "receipt" in payload:
+            sending.set()
+            await resume.wait()
+        await send(socket, payload)
+
+    def observe(desktop, catalog):
+        reconcile(desktop, catalog)
+        if not desktop.snapshot().catalog.nodes:
+            removed.set()
+
+    monkeypatch.setattr(web.WebSocketResponse, "send_json", slow)
+    monkeypatch.setattr(Desktop, "reconcile", observe)
+    async with TestClient(TestServer(application(registry, tmp_path))) as client:
+        origin = str(client.make_url("/").origin())
+        async with client.ws_connect("/observer/desktop/v1", origin=origin) as socket:
+            initial = await socket.receive_json()
+            await socket.send_json(_command(initial, "launch", entry))
+            try:
+                await asyncio.wait_for(sending.wait(), timeout=1)
+                await registry.withdraw("room-domain")
+                await asyncio.wait_for(removed.wait(), timeout=0.5)
+            finally:
+                resume.set()
+            receipt = await socket.receive_json(timeout=1)
+            assert receipt["receipt"] == {"request": 1, "error": None}
+            assert receipt["apps"][0]["entry"] == entry
+            latest = await socket.receive_json(timeout=1)
+            assert "receipt" not in latest and not latest["apps"]
+            assert latest["directory"]["nodes"] == []
+
+
+@pytest.mark.parametrize("overflow", [False, True])
+async def test_slow_connection_stops_and_releases_writer(tmp_path, monkeypatch, overflow):
+    """发送超时或积压达到上限时明确断开，关闭任务不遗留。"""
+    import asyncio
+
+    from aiohttp import web
+    from ghrah_observer_backend.desktop import socket as transport
+
+    registry = Registry(None, {})
+    blocked, stopped = asyncio.Event(), asyncio.Event()
+    send = web.WebSocketResponse.send_json
+
+    async def slow(socket, payload):
+        if "receipt" not in payload:
+            return await send(socket, payload)
+        blocked.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    monkeypatch.setattr(transport, "MAX_PENDING", 1)
+    if not overflow:
+        monkeypatch.setattr(transport, "SEND_TIMEOUT", 0.05)
+    monkeypatch.setattr(web.WebSocketResponse, "send_json", slow)
+    async with TestClient(TestServer(application(registry, tmp_path))) as client:
+        origin = str(client.make_url("/").origin())
+        async with client.ws_connect("/observer/desktop/v1", origin=origin) as socket:
+            await socket.receive_json()
+            await socket.send_json({"request": 1})
+            await asyncio.wait_for(blocked.wait(), timeout=1)
+            if overflow:
+                await socket.send_json({"request": 2})
+                await socket.send_json({"request": 3})
+            assert (await socket.receive(timeout=2)).data == 1013
+            await asyncio.wait_for(stopped.wait(), timeout=1)

@@ -61,7 +61,9 @@ actions = ["read"]
     const workspaces = manager.getByRole("region", { name: "Workspace 管理" });
     const catalog = await (await request.get(`${runtime.url}/observer/directory`)).json();
     expect((await request.get(`${runtime.url}/api/subject/instance-storage`)).status()).toBe(404);
+    expect(catalog).toMatchObject({ schema: 1, epoch: expect.stringMatching(/^[a-f0-9]{32}$/), revision: expect.any(Number) });
     expect(catalog.nodes).toEqual([{
+      component: "subject", publication: expect.stringMatching(/^[a-f0-9]{32}$/),
       id: "project.management", owner: expect.any(String), slot: "main",
       module: expect.stringMatching(/^\/components\/subject\/project-[0-9a-f]{64}\.js$/),
     }]);

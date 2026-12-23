@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """供显式选择 Observer 集成的发布者提交核定描述。"""
 
+import logging
+
+from ghrah_kernel.client import RemoteError
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
@@ -22,4 +25,7 @@ async def publish_ui(caller: KernelClient, configuration: dict, arguments: dict)
         )
         return ProviderResult(result, "EFFECT_OCCURRED" if result["changed"] else "NO_EFFECT")
     finally:
-        await caller.close(handle)
+        try:
+            await caller.close(handle)
+        except (RemoteError, OSError) as exc:
+            logging.getLogger(__name__).warning("关闭登记入口失败 reason=%s", type(exc).__name__)

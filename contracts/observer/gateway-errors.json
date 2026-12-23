@@ -1,0 +1,11 @@
+[
+  {"status":404,"body":{"error":"ROUTE_UNAVAILABLE","effect":"NOT_DISPATCHED"}},
+  {"status":403,"body":{"error":"INVALID_ORIGIN","effect":"NOT_DISPATCHED"}},
+  {"status":413,"body":{"error":"INVALID_ARGUMENT","effect":"NOT_DISPATCHED"}},
+  {"status":413,"body":{"error":"MESSAGE_TOO_LARGE","effect":"PROVIDER_REPORTED_EFFECT"}},
+  {"status":409,"body":{"error":"TEMPLATE_VERSION_CONFLICT","effect":"PROVIDER_REPORTED_NO_EFFECT"}},
+  {"status":409,"body":{"error":"TOOL_NAME_CONFLICT","effect":"PROVIDER_REPORTED_NO_EFFECT","message":"名称重复"}},
+  {"status":503,"body":{"error":"CREATION_PENDING","effect":"UNKNOWN"}},
+  {"status":503,"body":{"error":"NEW_PROVIDER_CODE","effect":"UNKNOWN"}},
+  {"status":504,"body":{"error":"TIMED_OUT","effect":"UNKNOWN","stage":"finish"}}
+]

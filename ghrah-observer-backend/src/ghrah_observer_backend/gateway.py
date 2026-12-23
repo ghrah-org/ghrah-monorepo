@@ -5,9 +5,14 @@ import json
 
 from aiohttp import web
 
-from .forward import ForwardError, error, invoke
+from .entity.gateway import ForwardError
+from .http_errors import error, failure
 from .registry import Registry
 from .uploads import upload
+
+
+def _encode(value: object) -> str:
+    return json.dumps(value, allow_nan=False)
 
 
 async def _arguments(request: web.Request, limit: int) -> dict[str, object] | web.Response:
@@ -33,7 +38,7 @@ async def dispatch(registry: Registry, request: web.Request) -> web.Response:
     """调用仍有效的发布句柄，结束时归还在途引用。"""
     match = registry.route(request.method, request.path)
     if match is None:
-        return web.json_response({"error": "ROUTE_UNAVAILABLE"}, status=404)
+        return error("ROUTE_UNAVAILABLE", 404)
     publication, route = match
     arguments = {}
     if request.method == "POST":
@@ -45,23 +50,18 @@ async def dispatch(registry: Registry, request: web.Request) -> web.Response:
             if isinstance(parsed, web.Response):
                 return parsed
             arguments = parsed
-    if registry.route(request.method, request.path) != match:
+    current = registry.route(request.method, request.path)
+    if current is None or current[0] is not publication or current[1] is not route:
         return error("ROUTE_UNAVAILABLE", 404)
-    assert publication.handle is not None
-    publication.acquire()
-    try:
-        if route.upload is not None:
-            result = await upload(request, registry, publication, route)
-        else:
-            result = await invoke(
-                registry.caller,
-                publication.handle,
-                route.action,
-                arguments,
-                timeout_ms=route.timeout_ms,
-            )
-        return web.json_response(result)
-    except ForwardError as exc:
-        return exc.response()
-    finally:
-        publication.release()
+    with registry.targets.borrow(publication.publication_id) as call:
+        try:
+            if route.upload is not None:
+                result = await upload(request, registry, publication, route, call)
+            else:
+                result = await call(route.action, arguments, timeout_ms=route.timeout_ms)
+            try:
+                return web.json_response(result.value, dumps=_encode)
+            except ValueError, TypeError, RecursionError:
+                return failure(ForwardError("PROTOCOL_ERROR", result.effect))
+        except ForwardError as exc:
+            return failure(exc)

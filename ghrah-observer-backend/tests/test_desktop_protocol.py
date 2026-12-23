@@ -9,7 +9,7 @@ import pytest
 from aiohttp import WSServerHandshakeError
 from aiohttp.test_utils import TestClient, TestServer
 from ghrah_observer_backend.catalog import Catalog, Node, Parent
-from ghrah_observer_backend.desktop.protocol import dispatch, encode
+from ghrah_observer_backend.desktop.protocol import DECODERS, MissingRequestError, dispatch, encode
 from ghrah_observer_backend.desktop.state import Desktop
 from ghrah_observer_backend.desktop.topology import Topology
 from ghrah_observer_backend.desktop.tree import Location
@@ -111,13 +111,16 @@ def test_reject_wrong_desktop_or_malformed_move_before_commit(split):
         {"action": {}},
         {"catalog": True},
         {"revision": -1},
-        {"request": 2**53},
         {"extra": None},
     ):
         assert dispatch(split, json.dumps(command | patch)).error == "INVALID_COMMAND"
     for key in command:
         incomplete = {k: v for k, v in command.items() if k != key}
-        assert dispatch(split, json.dumps(incomplete)).error == "INVALID_COMMAND"
+        if key == "request":
+            with pytest.raises(MissingRequestError):
+                dispatch(split, json.dumps(incomplete))
+        else:
+            assert dispatch(split, json.dumps(incomplete)).error == "INVALID_COMMAND"
     for patch in ({"desktop": "9" * 32}, {"before": single}, {"source": None}):
         assert dispatch(split, json.dumps(command | patch)).error == "STALE_TARGET"
     assert split.snapshot() is before
@@ -164,3 +167,72 @@ async def test_only_one_desktop_protocol_and_isolated_connections(tmp_path):
                     **opened,
                     "receipt": {"request": 1, "error": "INVALID_COMMAND"},
                 }
+
+
+def test_every_command_has_strict_shape_and_atomic_rejections(monkeypatch):
+    ids = iter(UUID(i * 32) for i in "03456789abcd")
+    for module in ("state", "changes"):
+        monkeypatch.setattr(f"ghrah_observer_backend.desktop.{module}.uuid4", lambda: next(ids))
+    root = Node("project", "a", "subject", "1" * 32, "/components/subject/project.js", "main", None)
+    desktop = Desktop(Catalog(1, (root,)), lenders=frozenset({"subject"}))
+    operations = json.loads((CONTRACTS / "desktop-commands.json").read_text())
+    assert {op["action"] for op in operations} == DECODERS.keys()
+    for request, op in enumerate(operations):
+        before = desktop.snapshot()
+        cmd = _command(encode(before), **op) | {"request": request}
+        for field in cmd.keys() - {"request"}:
+            bad = cmd.copy()
+            del bad[field]
+            receipt = dispatch(desktop, json.dumps(bad))
+            assert (receipt.request, receipt.error) == (request, "INVALID_COMMAND")
+            assert desktop.snapshot() is before
+        for patch, reason in (
+            ({"unknown": True}, "INVALID_COMMAND"),
+            ({"revision": before.revision + 1}, "STALE_REVISION"),
+            ({"catalog": 0}, "STALE_REVISION"),
+            ({"target": "absent"}, "STALE_TARGET"),
+        ):
+            receipt = dispatch(desktop, json.dumps(cmd | patch))
+            assert (receipt.request, receipt.error) == (request, reason)
+            assert desktop.snapshot() is before
+        receipt = dispatch(desktop, json.dumps(cmd))
+        assert (receipt.request, receipt.error) == (request, None)
+        assert desktop.snapshot().revision == before.revision + 1
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "{",
+        "null",
+        "{}",
+        "[]",
+        '{"request":null}',
+        '{"request":true}',
+        '{"request":-1}',
+        '{"request":9007199254740992}',
+        b"binary",
+    ],
+)
+async def test_unaddressable_frame_closes_only_its_connection(tmp_path, invalid):
+    registry = Registry(None, {})
+    path = "/observer/desktop/v1"
+    async with TestClient(TestServer(application(registry, tmp_path))) as client:
+        origin = str(client.make_url("/").origin())
+        async with (
+            client.ws_connect(path, origin=origin) as a,
+            client.ws_connect(path, origin=origin) as b,
+        ):
+            initial = await a.receive_json()
+            other = await b.receive_json()
+            await a.send_json({"request": 0})
+            assert await a.receive_json() == initial | {
+                "receipt": {"request": 0, "error": "INVALID_COMMAND"}
+            }
+            if isinstance(invalid, bytes):
+                await a.send_bytes(invalid)
+            else:
+                await a.send_str(invalid)
+            assert (await a.receive(timeout=2)).data == 1008
+            await b.send_json(_command(other, "launch", "@preferences"))
+            assert (await b.receive_json())["receipt"] == {"request": 1, "error": None}

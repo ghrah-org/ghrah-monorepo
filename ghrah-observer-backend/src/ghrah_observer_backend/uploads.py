@@ -1,14 +1,15 @@
 """将单文件 multipart 上传逐块交给已注册的组件。"""
 
-import base64
 import re
-from contextlib import suppress
+from collections.abc import AsyncIterator
 
 from aiohttp import BodyPartReader, MultipartReader, web
 
-from .forward import ForwardError, invoke
-from .registration import Route, UploadRoute
-from .registry import Publication, Registry
+from .adapters.targets import Invoke
+from .entity.gateway import CallOutcome, ForwardError, UploadRoute
+from .entity.publication import Publication, Route
+from .registry import Registry
+from .service.upload import transfer
 
 CHUNK_BYTES = 32 << 10
 
@@ -18,70 +19,48 @@ async def _read_file(
 ) -> tuple[MultipartReader, BodyPartReader, dict[str, str]]:
     """先校验请求和单文件元数据，再允许创建组件上传会话。"""
     if request.content_type != "multipart/form-data":
-        raise ForwardError("UNSUPPORTED_ARCHIVE")
+        raise ForwardError("UNSUPPORTED_ARCHIVE", "NOT_DISPATCHED")
     if request.content_length is not None and request.content_length > config.max_bytes + 8192:
-        raise ForwardError("TOO_LARGE")
+        raise ForwardError("TOO_LARGE", "NOT_DISPATCHED")
     try:
         parts = await request.multipart()
         part = await parts.next()
     except (ValueError, web.HTTPBadRequest) as exc:
-        raise ForwardError("INVALID_ARGUMENT") from exc
+        raise ForwardError("INVALID_ARGUMENT", "NOT_DISPATCHED") from exc
     if not isinstance(part, BodyPartReader) or part.name != "file" or not part.filename:
-        raise ForwardError("INVALID_ARGUMENT")
+        raise ForwardError("INVALID_ARGUMENT", "NOT_DISPATCHED")
 
     arguments = {"filename": part.filename}
     if config.requires_upload_token:
         tokens = request.query.getall("upload_token", [])
         if len(tokens) != 1 or not re.fullmatch(r"[0-9a-f]{32}", tokens[0]):
-            raise ForwardError("INVALID_ARGUMENT")
+            raise ForwardError("INVALID_ARGUMENT", "NOT_DISPATCHED")
         arguments["upload_token"] = tokens[0]
     return parts, part, arguments
 
 
 async def upload(
-    request: web.Request, registry: Registry, publication: Publication, route: Route
-) -> object:
+    request: web.Request, registry: Registry, publication: Publication, route: Route, bound: Invoke
+) -> CallOutcome:
     """转交文件名、块与提交动作，上传失败时取消会话。"""
-    config, handle = route.upload, publication.handle
-    assert config is not None and handle is not None
+    config = route.upload
+    assert config is not None
     parts, part, arguments = await _read_file(request, config)
 
-    def ensure_live() -> None:
+    def live() -> bool:
         current = registry.route(request.method, request.path)
-        if current is None or current[0] is not publication or current[1] is not route:
-            raise ForwardError("ROUTE_UNAVAILABLE")
+        return current is not None and current[0] is publication and current[1] is route
 
-    ensure_live()
-    receipt = await invoke(registry.caller, handle, route.action, arguments)
-    if not isinstance(receipt, dict) or not isinstance(receipt.get("upload_id"), str):
-        raise ForwardError("PROVIDER_UNAVAILABLE")
-    args = {"upload_id": receipt["upload_id"]}
-    total = 0
-    complete = False
-    try:
-        while block := await part.read_chunk(CHUNK_BYTES):
-            total += len(block)
-            if total > config.max_bytes:
-                raise ForwardError("TOO_LARGE")
-            ensure_live()
-            await invoke(
-                registry.caller,
-                handle,
-                config.append,
-                {
-                    **args,
-                    "data": base64.b64encode(block).decode("ascii"),
-                },
-            )
-        if total == 0 or await parts.next() is not None:
-            raise ForwardError("INVALID_PACKAGE")
-        ensure_live()
-        result = await invoke(registry.caller, handle, config.finish, args, timeout_ms=300_000)
-        complete = True
-        return result
-    except (ValueError, web.HTTPBadRequest) as exc:
-        raise ForwardError("INVALID_ARGUMENT") from exc
-    finally:
-        if not complete:
-            with suppress(ForwardError, ConnectionError, OSError):
-                await invoke(registry.caller, handle, config.abort, args)
+    async def call(action: str, args: dict[str, str], timeout_ms: int) -> CallOutcome:
+        return await bound(action, args, timeout_ms=timeout_ms)
+
+    async def blocks() -> AsyncIterator[bytes]:
+        try:
+            while block := await part.read_chunk(CHUNK_BYTES):
+                yield block
+            if await parts.next() is not None:
+                raise ForwardError("INVALID_PACKAGE", "NOT_DISPATCHED")
+        except (ValueError, web.HTTPBadRequest, OSError) as exc:
+            raise ForwardError("INVALID_ARGUMENT", "NOT_DISPATCHED") from exc
+
+    return await transfer(route.action, config, arguments, blocks(), live, call)

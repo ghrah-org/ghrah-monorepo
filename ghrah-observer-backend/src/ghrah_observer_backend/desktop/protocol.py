@@ -2,7 +2,9 @@
 """桌面协议只接收用户意图。结构、会话状态与回执在同一快照中发布。"""
 
 import json
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
+from types import MappingProxyType
 from typing import TypeGuard
 
 from .changes import Create, Lend, MoveContent, Return, SplitContent
@@ -15,8 +17,12 @@ from .tree import Location
 class Receipt:
     """请求标识只用于关联当前连接上的一次命令。"""
 
-    request: int | None
+    request: int
     error: str | None
+
+
+class MissingRequestError(ValueError):
+    """无法关联本连接上的请求，宿主必须终止协议会话。"""
 
 
 def _counter(value: object) -> TypeGuard[int]:
@@ -32,37 +38,69 @@ def _location(data: object) -> Location:
     return Location(parent, slot)
 
 
-def _operation(name: str, args: dict[str, object]) -> Action | Create | SplitContent | MoveContent:
-    if name == "split" and args.keys() == {"source"}:
-        return SplitContent(_location(args["source"]))
-    if name == "move" and args.keys() == {"source", "destination", "before"}:
-        source, before = args["source"], args["before"]
-        if before is not None and not isinstance(before, str):
+type Decoder = Callable[
+    [dict[str, object]], Action | Create | SplitContent | MoveContent | Lend | Return
+]
+
+
+def _simple(action: Action | Create) -> Decoder:
+    def decode(args: dict[str, object]) -> Action | Create:
+        if args:
             raise ValueError
-        return MoveContent(
-            None if source is None else _location(source),
-            _location(args["destination"]),
-            before,
-        )
-    if args:
+        return action
+
+    return decode
+
+
+def _split(args: dict[str, object]) -> SplitContent:
+    if args.keys() != {"source"}:
         raise ValueError
-    if name == "newWindow":
-        return Create.WINDOW
-    if name == "newTab":
-        return Create.TAB
-    return Action(name)
+    return SplitContent(_location(args["source"]))
 
 
-def _loan_operation(name: str, args: dict[str, object]) -> Lend | Return:
+def _move(args: dict[str, object]) -> MoveContent:
+    if args.keys() != {"source", "destination", "before"}:
+        raise ValueError
+    source, before = args["source"], args["before"]
+    if before is not None and not isinstance(before, str):
+        raise ValueError
+    return MoveContent(
+        None if source is None else _location(source),
+        _location(args["destination"]),
+        before,
+    )
+
+
+def _lend(args: dict[str, object]) -> Lend:
     if (
-        name == "lend"
-        and args.keys() == {"source", "destination", "expectedOccupant"}
-        and args["expectedOccupant"] is None
+        args.keys() != {"source", "destination", "expectedOccupant"}
+        or args["expectedOccupant"] is not None
     ):
-        return Lend(_location(args["source"]), _location(args["destination"]))
-    if name == "return" and args.keys() == {"binding"} and isinstance(args["binding"], str):
-        return Return(args["binding"])
-    raise ValueError
+        raise ValueError
+    return Lend(_location(args["source"]), _location(args["destination"]))
+
+
+def _return(args: dict[str, object]) -> Return:
+    if args.keys() != {"binding"} or not isinstance(args["binding"], str):
+        raise ValueError
+    return Return(args["binding"])
+
+
+# 只有显式列出的浏览器命令可达，受信适配器事实不经此入口。
+DECODERS: Mapping[str, Decoder] = MappingProxyType(
+    {
+        "launch": _simple(Action.LAUNCH),
+        "show": _simple(Action.SHOW),
+        "close": _simple(Action.CLOSE),
+        "exit": _simple(Action.EXIT),
+        "newWindow": _simple(Create.WINDOW),
+        "newTab": _simple(Create.TAB),
+        "split": _split,
+        "move": _move,
+        "lend": _lend,
+        "return": _return,
+    }
+)
 
 
 def _decode(data: dict[str, object]) -> Command:
@@ -72,11 +110,7 @@ def _decode(data: dict[str, object]) -> Command:
         raise ValueError
     if not isinstance(name, str) or not isinstance(target, str):
         raise ValueError
-    if name in ("lend", "return"):
-        action = _loan_operation(name, data)
-    else:
-        action = _operation(name, data)
-    return Command(catalog, revision, action, target)
+    return Command(catalog, revision, DECODERS[name](data), target)
 
 
 def dispatch(desktop: Desktop, message: str) -> Receipt:
@@ -86,7 +120,7 @@ def dispatch(desktop: Desktop, message: str) -> Receipt:
     except ValueError, RecursionError:
         data = None
     if not isinstance(data, dict) or not _counter(request := data.pop("request", None)):
-        return Receipt(None, "INVALID_COMMAND")
+        raise MissingRequestError
     try:
         root = data.pop("desktop")
         if not isinstance(root, str):
@@ -145,7 +179,7 @@ def encode(
     result: dict[str, object] = {
         "schema": 1,
         "catalog": snapshot.catalog.revision,
-        "directory": snapshot.catalog.directory(desktop=True),
+        "directory": snapshot.catalog.desktop_directory(),
         "revision": snapshot.revision,
         **structure(snapshot),
         "editor": bool(snapshot.lenders),

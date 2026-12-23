@@ -37,6 +37,11 @@ def install_publications(
             raise ValueError(f"Observer 登记绑定无效：{publisher}")
         descriptor = entry["descriptor"]
         _fields(descriptor, {"component", "node", "module", "routes", "slots"}, {"target"})
+        routes = descriptor["routes"]
+        if not isinstance(routes, list) or not all(isinstance(route, dict) for route in routes):
+            raise ValueError(f"Observer 路由须为对象列表：{publisher}")
+        if any("upload" in route and "timeout_ms" in route for route in routes):
+            raise ValueError(f"Observer 上传分阶段计时，不能声明 timeout_ms：{publisher}")
         module = descriptor["module"]
         if descriptor["component"] != publisher or not re.fullmatch(r"[a-zA-Z0-9_-]+\.js", module):
             raise ValueError(f"Observer 登记描述身份或模块名无效：{publisher}")

@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "epoch": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "revision": 7,
+  "nodes": [
+    {
+      "id": "room",
+      "owner": "room-domain",
+      "component": "room",
+      "slot": "main",
+      "module": "/components/room/room.js",
+      "publication": "11111111111111111111111111111111"
+    },
+    {
+      "id": "composer",
+      "owner": "composer-domain",
+      "component": "composer",
+      "slot": "composer",
+      "module": "/components/composer/composer.js",
+      "parent": { "id": "room", "owner": "room-domain" },
+      "publication": "22222222222222222222222222222222"
+    }
+  ]
+}

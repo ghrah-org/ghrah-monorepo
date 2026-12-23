@@ -216,7 +216,7 @@ export const styles = `
 .subject-project .project-workspace-bar h1 { margin: 0; font-size: var(--project-font-size-body); font-weight: 700; }
 .subject-project .project-workspace-content { min-inline-size: 0; overflow: auto; }
 .subject-project .project-workspace-content--chat { overflow: hidden; }
-.subject-project .project-chat-host { block-size: 100%; min-block-size: 0; }
+.subject-project .project-chat-host { block-size: 100%; min-block-size: 0; container: project-chat / size; }
 .subject-project .project-management-views { padding: clamp(0.75rem, 2vw, 1.25rem); }
 .subject-project :where(.project-management-views, .project-create-dialog) :where(h2, h3, h4, p) {
   margin: 0;
@@ -887,10 +887,14 @@ export const styles = `
 .subject-project .project-create-header { margin-block-end: var(--project-space-3); }
 .subject-project .project-create-header h2 { font-size: var(--project-font-size-body); }
 .subject-project .project-create-header .project-close { padding: 0 0.375rem; border: 0; }
-@media (width <= 48rem) {
+@container observer-view (width <= 48rem) {
+  /* 键盘挤压或嵌入小窗口时允许整体滚动，工作区仍保留标签、消息和输入栏的空间。 */
   .subject-project {
+    --project-avatar-size: 2.25rem;
+    --project-rail-width: 3rem;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-rows: max-content max-content minmax(16rem, 1fr) max-content;
+    overflow-y: auto;
   }
   .subject-project .project-navigation { grid-area: 2 / 1; }
   .subject-project .project-workspace { grid-area: 3 / 1; }
@@ -900,10 +904,11 @@ export const styles = `
     border-inline-end: 0;
     border-block-end: var(--project-border-width) solid var(--project-border);
   }
-  .subject-project .project-rail { flex-direction: row; padding: var(--project-space-1) var(--project-space-2); }
+  .subject-project .project-rail { flex-direction: row; padding: 0 var(--project-space-2); }
   .subject-project .project-list { display: flex; inline-size: auto; }
   .subject-project .project-item {
-    inline-size: 3.375rem;
+    inline-size: 2.75rem;
+    block-size: 2.75rem;
     margin: 0;
   }
   .subject-project .project-item::before {
@@ -911,13 +916,23 @@ export const styles = `
     block-size: 0.125rem;
     inline-size: auto;
   }
-  .subject-project .project-navigation { padding: 0.375rem var(--project-space-2); }
+  .subject-project .project-add { inline-size: var(--project-avatar-size); block-size: var(--project-avatar-size); }
   .subject-project .project-navigation-name { position: absolute; clip-path: inset(50%); }
   .subject-project .project-navigation ul { display: flex; inline-size: max-content; }
   .subject-project .subject-navigation-contents { flex-direction: row; align-items: center; }
   .subject-project .project-navigation-row { white-space: nowrap; }
-  .subject-project .project-workspace { margin: 0.375rem; }
+  .subject-project .project-workspace { margin: 0; border: 0; border-radius: 0; }
+  .subject-project .project-workspace-bar { min-block-size: 2.375rem; }
   .subject-project .project-create-dialog { inset: 0; margin: auto; max-block-size: calc(100dvh - 2rem); }
+}
+@container observer-view (width <= 48rem) and (height < 30rem) {
+  .subject-project:not([data-borrowed]) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+    grid-template-rows: max-content minmax(16rem, 1fr) max-content;
+  }
+  .subject-project .project-navigation { grid-area: 1 / 2; }
+  .subject-project .project-workspace { grid-area: 2 / 1 / 3 / -1; }
+  .subject-project .project-profile { grid-area: 3 / 1 / 4 / -1; }
 }
 
 /* Room 管理页：标题、创建行与 Room 卡片 */

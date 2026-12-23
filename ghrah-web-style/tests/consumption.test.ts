@@ -14,6 +14,7 @@ const core = "ghrah-core/web/src/";
 const agentconf = "ghrah-agentconf-client/web/src/styles.ts";
 const templates = subject + "template-styles.ts";
 const migrated = [
+  "ghrah-observer-web/src/style.css", "ghrah-observer-web/src/desktop/style.css",
   ...["styles.ts", "instance-styles.ts", "room-workspace-styles.ts", "settings-styles.ts", "appearance-styles.ts",
     "agent-action-chain-styles.ts", "composer/composer.ts", "composer/message-input-styles.ts",
     "room/room.ts", "room/project-room-styles.ts", "room/attachment-view.ts",
@@ -27,6 +28,7 @@ const migrated = [
 
 function styles(path: string) {
   const input = readFileSync(new URL(path, root), "utf8");
+  if (path.endsWith(".css")) return parse(input, { from: path });
   const file = ts.createSourceFile(path, input, ts.ScriptTarget.Latest);
   const sheets: string[] = [];
   for (const statement of file.statements) {

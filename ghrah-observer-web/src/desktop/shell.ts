@@ -24,7 +24,7 @@ function statusMessage(session: Session) {
   const text = notice ? t[notice.action] + " · " + t[notice.error]
     : status === "connecting" ? t.connecting : status === "invalid" ? t.invalid : t.disconnected;
   return h("div", { class: "obs-notice", role: "status" }, [
-    text,
+    status === "invalid" && notice ? t.protocolError + " · " + text : text,
     status === "connected" && h("button", { onClick: session.dismiss }, t.dismiss),
     status !== "connected" && status !== "connecting" && h("button", { onClick: session.connect }, t.newDesktop),
   ]);
@@ -32,12 +32,9 @@ function statusMessage(session: Session) {
 
 function useContent(session: Session, loans: ReturnType<typeof useLoans>) {
   const base = createHost(session.api);
-  const views = useViews(base, (node, retry) => retry
-    ? h("div", { class: "obs-error", role: "alert" }, [
-      t.loadFailed(node.id), h("button", { onClick: retry }, t.retry),
-    ])
-    : h("div", { role: "status" }, t.loading));
-  watch(session.snapshot, snapshot => views.update(snapshot ? activeNodes(snapshot) : []),
+  const views = useViews(base, t);
+  watch(session.snapshot, snapshot => views.update(snapshot ? activeNodes(snapshot) : [], snapshot?.desktop,
+    new Set(snapshot?.apps.flatMap(app => app.contents.map(content => content.id)))),
     { immediate: true, flush: "sync" });
   // 移动外框或更新时钟时，应用的渲染依赖保持独立。
   return defineComponent({

@@ -29,10 +29,14 @@ export function moduleCache(load = (url: string): Promise<{ default?: unknown }>
     if (modules.get(url) === loading) modules.set(url, state);
   }
 
-  function retain(urls: Iterable<string>) {
+  function retain(urls: Iterable<string>, renewed: ReadonlySet<string> = new Set()) {
     const active = new Set(urls);
     for (const url of modules.keys()) if (!active.has(url)) modules.delete(url);
-    for (const url of active) if (!modules.has(url)) void start(url);
+    for (const url of active) {
+      const current = modules.get(url);
+      if (!current) void start(url);
+      else if (renewed.has(url) && current.status !== "loaded") void start(url, true);
+    }
   }
   function retry(url: string) {
     if (modules.get(url)?.status === "error") void start(url, true);
