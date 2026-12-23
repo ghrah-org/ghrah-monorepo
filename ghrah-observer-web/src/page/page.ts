@@ -1,14 +1,14 @@
 import { defineComponent, h, onBeforeUnmount, shallowRef } from "vue";
 import { connection } from "../connection.ts";
 import { t } from "../desktop/locale.ts";
-import type { DirectoryNode } from "../directory.ts";
+import type { PublishedNode } from "../directory.ts";
 import { createHost } from "../host.ts";
 import { useViews } from "../views.ts";
 import { directoryStream } from "./stream.ts";
 
 export const Page = defineComponent({
   setup() {
-    const roots = shallowRef<readonly DirectoryNode[]>([]);
+    const roots = shallowRef<readonly PublishedNode[]>([]);
     const address = new URL("/observer/events", location.href).href;
     const { api, report, status } = connection(address, () => stream.connect(), () => {
       stream.close();
@@ -16,7 +16,7 @@ export const Page = defineComponent({
     });
     const views = useViews(createHost(api), t);
     const stream = directoryStream(address, directory => {
-      views.update(directory.nodes, directory.schema === 2 ? directory.epoch : undefined);
+      views.update(directory.nodes, directory.epoch);
       roots.value = directory.nodes.filter(node => !node.parent);
     }, report);
 

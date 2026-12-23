@@ -179,7 +179,7 @@ def encode(
     result: dict[str, object] = {
         "schema": 1,
         "catalog": snapshot.catalog.revision,
-        "directory": snapshot.catalog.directory(desktop=True),
+        "directory": snapshot.catalog.desktop_directory(),
         "revision": snapshot.revision,
         **structure(snapshot),
         "editor": bool(snapshot.lenders),

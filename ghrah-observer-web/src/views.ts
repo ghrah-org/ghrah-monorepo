@@ -1,10 +1,8 @@
 import { defineComponent, h, onErrorCaptured, onBeforeUnmount, shallowRef, type VNode, type PropType } from "vue";
-import { nodeKey, type DirectoryNode } from "./directory.ts";
+import { nodeKey, type PublishedNode } from "./directory.ts";
 import type { ObserverHost } from "./host-contract.ts";
 import { viewHost } from "./view-host.ts";
 import { moduleCache } from "./modules.ts";
-
-type PublishedNode = DirectoryNode & { readonly publication?: string };
 
 interface ViewLabels {
   loading: string;
@@ -55,7 +53,7 @@ function mountKeys(nodes: readonly PublishedNode[], epoch?: string) {
     const chain = [];
     let current: PublishedNode | undefined = node;
     while (current) {
-      chain.push(current.publication ?? [current.id, current.owner, current.module, current.slot]);
+      chain.push(current.publication);
       current = current.parent && lookup.get(nodeKey(current.parent));
     }
     keys.set(node, JSON.stringify([epoch, chain]));

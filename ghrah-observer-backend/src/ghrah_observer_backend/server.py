@@ -22,27 +22,24 @@ from .registration import DEFAULT_REQUEST_BODY_BYTES
 from .registry import Registry
 
 
-def _published(request: web.Request) -> bool:
-    versions = request.query.getall("schema", ["1"])
-    if versions not in (["1"], ["2"]):
-        raise web.HTTPBadRequest(text="目录版本必须为单个 1 或 2")
-    return versions == ["2"]
+def _check_schema(request: web.Request) -> None:
+    if request.query.getall("schema", ["1"]) != ["1"]:
+        raise web.HTTPBadRequest(text="目录只支持单个 schema=1")
 
 
 async def _directory(registry: Registry, request: web.Request) -> web.Response:
-    return web.json_response(
-        registry.snapshot(published=_published(request)), headers={"Cache-Control": "no-store"}
-    )
+    _check_schema(request)
+    return web.json_response(registry.snapshot(), headers={"Cache-Control": "no-store"})
 
 
 async def _events(registry: Registry, request: web.Request) -> web.StreamResponse:
-    published = _published(request)
+    _check_schema(request)
     response = web.StreamResponse(
         headers={"Content-Type": "text/event-stream", "Cache-Control": "no-store"}
     )
     await response.prepare(request)
     try:
-        async with aclosing(registry.snapshots(published=published)) as snapshots:
+        async with aclosing(registry.snapshots()) as snapshots:
             async for snapshot in snapshots:
                 if snapshot is None:
                     await response.write(b": heartbeat\n\n")

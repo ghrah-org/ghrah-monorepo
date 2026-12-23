@@ -1,10 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
-import type { DirectoryNode } from "../src/directory.ts";
+import type { PublishedNode } from "../src/directory.ts";
 import { root } from "./observer-runtime.ts";
 
-const probe = { id: "probe", owner: "one", slot: "main", module: "/components/probe/demo.js" };
-const other = { id: "other", owner: "two", slot: "main", module: "/components/other/demo.js" };
+const epoch = "a".repeat(32);
+const probe = { component: "probe", publication: "2".repeat(32),
+  id: "probe", owner: "one", slot: "main", module: "/components/probe/demo.js" };
+const other = { component: "other", publication: "1".repeat(32),
+  id: "other", owner: "two", slot: "main", module: "/components/other/demo.js" };
 
 async function open(page: Page, source: string, failOnce = false) {
   // 只替换事件源与构件发布。壳、Vue 和模块加载器使用实际构建产物。
@@ -40,12 +43,12 @@ async function open(page: Page, source: string, failOnce = false) {
   });
   await page.goto("http://observer.test/");
   expect(await page.evaluate(() => (window as Window & { events: EventSource }).events.url))
-    .toBe("http://observer.test/observer/events?schema=2");
+    .toBe("http://observer.test/observer/events");
   return loads;
 }
 
-function publish(page: Page, nodes: DirectoryNode[], reconnect = false) {
-  return send(page, { schema: 1, nodes }, reconnect);
+function publish(page: Page, nodes: PublishedNode[], revision = 1, reconnect = false) {
+  return send(page, { schema: 1, epoch, revision, nodes }, reconnect);
 }
 
 test("重连时即使构件的监听器抛错，空目录仍能撤回旧根", async ({ page }) => {
@@ -60,9 +63,9 @@ test("重连时即使构件的监听器抛错，空目录仍能撤回旧根", as
   }}`);
   await publish(page, [probe]);
   await expect(page.getByText("ACTIVE")).toBeVisible();
-  await publish(page, [], true);
+  await publish(page, [], 2, true);
   await expect(page.locator("main")).toBeEmpty();
-  await publish(page, [other]);
+  await publish(page, [other], 3);
   await expect(page.getByRole("textbox")).toBeVisible();
 });
 
@@ -95,7 +98,7 @@ test("重试期间撤回根构件，迟到的加载结果不能重新挂载", as
   await retry.click();
   await started.promise;
   try {
-    await publish(page, [other]);
+    await publish(page, [other], 2);
     await expect(page.getByRole("status")).toHaveCount(0);
   } finally {
     resume.resolve();
@@ -131,9 +134,8 @@ async function send(page: Page, directory: unknown, reconnect = false) {
   }, { directory, reconnect });
 }
 
-const epoch = "a".repeat(32);
-const parentNode = { ...other, component: "other", publication: "1".repeat(32), module: "/components/other/parent.js" };
-const child = { ...probe, component: "probe", publication: "2".repeat(32), slot: "child",
+const parentNode = { ...other, module: "/components/other/parent.js" };
+const child = { ...probe, slot: "child",
   parent: { id: parentNode.id, owner: parentNode.owner } };
 
 async function parentModule(page: Page) {
@@ -148,7 +150,7 @@ test("同发布重连不丢草稿，合并换代只重建对应子树，进程�
   const loads = await open(page, `import {h} from "/shell/vue.js";
     export default {render(){return h("input",{id:"child"})}}`);
   await parentModule(page);
-  const first = { schema: 2, revision: 7, epoch, nodes: [parentNode, child] };
+  const first = { schema: 1, revision: 7, epoch, nodes: [parentNode, child] };
   await send(page, first);
   const parentInput = page.locator("#parent");
   const childInput = page.locator("#child");
@@ -175,16 +177,20 @@ test("同发布重连不丢草稿，合并换代只重建对应子树，进程�
   expect(loads).toEqual([""]);
 });
 
-test("首次目录损坏可键盘重连，旧服务的扩展字段不能重置视图", async ({ page }) => {
+test("拒绝旧简版目录，键盘重连后只接受完整目录，错误版本不重置视图", async ({ page }) => {
   await open(page, "");
-  await send(page, { schema: 2, epoch, nodes: [] });
+  await send(page, { schema: 1, nodes: [] });
   const retry = page.getByRole("button", { name: "重试" });
   await retry.focus();
   await retry.press("Enter");
-  await send(page, { schema: 1, nodes: [{ ...other, publication: "f".repeat(32) }] });
-  await page.getByRole("textbox").fill("v1");
-  await send(page, { schema: 1, nodes: [{ ...other, publication: "e".repeat(32) }] });
-  await expect(page.getByRole("textbox")).toHaveValue("v1");
+  await publish(page, [other]);
+  await page.getByRole("textbox").fill("草稿");
+  await send(page, { schema: 2, epoch, revision: 2, nodes: [] });
+  await expect(page.getByRole("alert")).toContainText("目录无效");
+  await expect(page.getByRole("textbox")).toHaveValue("草稿");
+  await publish(page, [other], 2);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("textbox")).toHaveValue("草稿");
 });
 
 test("子模块 404 可键盘重试，父级和其他根保留草稿", async ({ page }) => {
@@ -194,7 +200,7 @@ test("子模块 404 可键盘重试，父级和其他根保留草稿", async ({ 
     module: "/components/sibling/sibling.js" };
   await page.route("**/sibling.js", route => route.fulfill({ contentType: "text/javascript",
     body: 'import {h} from "/shell/vue.js"; export default {render(){return h("input",{id:"sibling"})}}' }));
-  await send(page, { schema: 2, epoch, revision: 1, nodes: [parentNode, child, sibling] });
+  await send(page, { schema: 1, epoch, revision: 1, nodes: [parentNode, child, sibling] });
   await expect(page.getByRole("alert")).toContainText("probe");
   await page.locator("#parent").fill("父");
   await page.locator("#sibling").fill("兄弟");

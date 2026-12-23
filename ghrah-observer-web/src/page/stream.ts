@@ -1,20 +1,18 @@
 import { decodeDirectory, type Directory } from "../directory.ts";
 import type { ObserverConnectionState } from "../host-contract.ts";
 
-/** 每个事件源在首个有效快照上选定版本。进程不变时，手动重连也不能倒退。 */
+/** 进程不变时，手动重连也不能倒退。 */
 export function directoryStream(
   address: string,
   commit: (snapshot: Directory) => void,
   report: (state: ObserverConnectionState) => void,
   open = (url: string) => new EventSource(url),
 ) {
-  const url = new URL(address);
-  url.searchParams.set("schema", "2");
   let source: EventSource | undefined;
-  let previous: Extract<Directory, { schema: 2 }> | undefined;
+  let previous: Directory | undefined;
   const retired = new Set<string>();
 
-  function accepts(next: Extract<Directory, { schema: 2 }>) {
+  function accepts(next: Directory) {
     if (retired.has(next.epoch)) return false;
     if (previous?.epoch === next.epoch) {
       if (next.revision < previous.revision) return false;
@@ -34,18 +32,15 @@ export function directoryStream(
 
   function connect() {
     if (source) return;
-    const current = open(url.href);
+    const current = open(address);
     source = current;
-    let schema: 1 | 2 | undefined;
     current.onmessage = event => {
       if (source !== current) return;
       const next = decodeDirectory(event.data);
-      if (next.status !== "ready" || (schema !== undefined && schema !== next.schema)
-          || (next.schema === 2 && !accepts(next))) {
+      if (next.status !== "ready" || !accepts(next)) {
         report("invalid");
         return;
       }
-      schema = next.schema;
       commit(next);
       report("connected");
     };

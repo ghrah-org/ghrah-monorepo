@@ -121,10 +121,9 @@ class Registry:
         """按方法和路径精确匹配可见路由。"""
         return self.registrations.view.routes.get((method, path))
 
-    def snapshot(self, *, published: bool = False) -> dict[str, object]:
-        """提供固定挂载目录，保持原有事件流与 HTTP 接口。"""
-        catalog = self.catalog()
-        return catalog.page(self._epoch) if published else catalog.directory()
+    def snapshot(self) -> dict[str, object]:
+        """HTTP 与事件流共用当前进程的完整目录。"""
+        return self.catalog().page(self._epoch)
 
     def _notify(self) -> None:
         for listener in self._listeners:
@@ -140,14 +139,12 @@ class Registry:
         finally:
             self._listeners.discard(event)
 
-    async def snapshots(
-        self, *, published: bool = False
-    ) -> AsyncIterator[dict[str, object] | None]:
+    async def snapshots(self) -> AsyncIterator[dict[str, object] | None]:
         """先交付当前目录，后续交付变更与保活。"""
         with self.changes() as event:
             while True:
                 event.clear()
-                yield self.snapshot(published=published)
+                yield self.snapshot()
                 while not event.is_set():
                     try:
                         await asyncio.wait_for(event.wait(), timeout=5)

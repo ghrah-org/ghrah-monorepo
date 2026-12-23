@@ -276,8 +276,8 @@ async def test_visibility_and_conflicts_include_hidden_child(tmp_path):
                     for route in item.routes
                 }
                 assert bool(reg.route("POST", ROUTE["path"])) == expected
-                for desktop in (True, False):
-                    assert bool(view.catalog.directory(desktop=desktop)["nodes"]) == expected
+                assert bool(view.catalog.desktop_directory()["nodes"]) == expected
+                assert bool(reg.snapshot()["nodes"]) == expected
                 async with client.get(f"/components/app/{child.module_asset}") as response:
                     assert response.status == (200 if expected else 404)
                 assert reg.registrations.view is view

@@ -48,31 +48,26 @@ class Catalog:
             p.publication for p in self.programs
         }
 
-    def directory(self, *, desktop: bool = False) -> dict[str, object]:
-        """原目录只保留固定挂载字段，桌面协议另带精确发布和组件名。"""
-        return {"schema": 1, "nodes": self._nodes(published=desktop)}
+    def desktop_directory(self) -> dict[str, object]:
+        """桌面快照已在外层提供桌面身份和目录修订。"""
+        return {"schema": 1, "nodes": self._nodes()}
 
     def page(self, epoch: str) -> dict[str, object]:
         """普通页的完整发布快照，修订只在同一登记进程中可比较。"""
-        return {
-            "schema": 2,
-            "epoch": epoch,
-            "revision": self.revision,
-            "nodes": self._nodes(published=True),
-        }
+        return {"schema": 1, "epoch": epoch, "revision": self.revision, "nodes": self._nodes()}
 
-    def _nodes(self, *, published: bool) -> list[dict[str, object]]:
+    def _nodes(self) -> list[dict[str, object]]:
         result = []
         for item in self.nodes:
             node: dict[str, object] = {
                 "id": item.id,
                 "owner": item.owner,
+                "component": item.component,
+                "publication": item.publication,
                 "slot": item.slot,
                 "module": item.module,
             }
             if item.parent:
                 node["parent"] = {"id": item.parent.id, "owner": item.parent.owner}
-            if published:
-                node.update(publication=item.publication, component=item.component)
             result.append(node)
         return result

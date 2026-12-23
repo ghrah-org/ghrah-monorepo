@@ -6,7 +6,7 @@ import type { Directory } from "../src/directory.ts";
 import { viewHost } from "../src/view-host.ts";
 import { connection } from "../src/connection.ts";
 
-const sample = JSON.parse(readFileSync(new URL("../../contracts/observer/directory-v2.json", import.meta.url), "utf8"));
+const sample = JSON.parse(readFileSync(new URL("../../contracts/observer/directory-v1.json", import.meta.url), "utf8"));
 const legacy = { schema: 1, nodes: [] };
 
 function fixture() {
@@ -29,23 +29,24 @@ function fixture() {
   return { ...stream, emit, sources, states, commits };
 }
 
-test("首次有效快照锁定版本，重建连接后才能显式重新协商，旧事件无效", () => {
+test("重连前后都只接受完整发布目录，旧事件无效", () => {
   const stream = fixture();
   stream.connect();
   assert.equal(stream.sources.length, 1);
   const old = stream.sources[0]!;
-  assert.equal(old.url, "https://local/observer/events?schema=2");
-  assert.equal(stream.emit({ schema: 2 }), "invalid");
+  assert.equal(old.url, "https://local/observer/events");
+  assert.equal(stream.emit({ ...sample, schema: 2 }), "invalid");
   assert.equal(stream.emit(sample), "connected");
   assert.equal(stream.emit(legacy), "invalid");
   stream.close();
   stream.connect();
   stream.emit(sample, old);
   old.onerror?.(new Event("error"));
-  assert.equal(stream.emit(legacy), "connected");
-  assert.equal(stream.emit(sample), "invalid");
+  assert.equal(stream.emit(legacy), "invalid");
+  assert.equal(stream.emit({ ...sample, revision: 6 }), "invalid");
+  assert.equal(stream.emit(sample), "connected");
   assert.deepEqual(stream.states, ["connecting", "invalid", "commit", "connected", "invalid",
-    "connecting", "commit", "connected", "invalid"]);
+    "connecting", "invalid", "invalid", "commit", "connected"]);
 });
 
 test("修订只在同一进程内比较，等修订不可换内容，损坏数据不占用修订", () => {

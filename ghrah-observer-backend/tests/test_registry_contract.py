@@ -5,6 +5,7 @@ import ast
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock
+from uuid import UUID
 
 import pytest
 from ghrah_kernel.provider import ProviderFault, ProviderResult
@@ -268,7 +269,13 @@ async def test_startup_checks_before_listen(tmp_path, monkeypatch, mode):
             ClientSession() as session,
             session.get(result.value["observer_url"] + "/observer/directory") as response,
         ):
-            assert await response.json() == {"schema": 1, "nodes": []}
+            snapshot = await response.json()
+            assert snapshot == {
+                "schema": 1,
+                "epoch": UUID(snapshot["epoch"]).hex,
+                "revision": 0,
+                "nodes": [],
+            }
 
     monkeypatch.setattr(lifecycle.Provider, "serve", serve)
     await lifecycle.run()

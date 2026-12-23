@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""独立桌面、精确关窗、撤回与旧目录的兼容性。"""
+"""独立桌面、精确关窗、撤回与发布身份一致性。"""
 
 import json
 from pathlib import Path
@@ -85,7 +85,7 @@ async def test_contract_and_child_launch_rejected(tmp_path, monkeypatch):
         assert surface["publication"] == entry
         surface["publication"] = sample["apps"][0]["entry"]
     assert actual == sample
-    assert "publication" not in registry.snapshot()["nodes"][0]
+    assert registry.snapshot()["nodes"][0]["publication"] == entry
 
 
 async def test_zero_windows_late_close_and_exit(tmp_path):
@@ -119,8 +119,11 @@ async def test_republication_same_domain_same_module_invalidates_old_instance(tm
     first = _apply(desktop, "launch", entry)
     old = _command(first, "exit", first["apps"][0]["id"])
     await registry.withdraw("room-domain")
-    assert await _publish(registry, "room", tmp_path) != entry
-    assert registry.snapshot() == before
+    replacement = await _publish(registry, "room", tmp_path)
+    assert replacement != entry
+    after = registry.snapshot()
+    assert after["revision"] == before["revision"] + 2
+    assert after["nodes"] == [before["nodes"][0] | {"publication": replacement}]
     previous = desktop.snapshot()
     assert previous.topology.instances and previous == desktop.snapshot()
     desktop.reconcile(registry.catalog())

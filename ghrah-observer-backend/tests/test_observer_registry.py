@@ -230,9 +230,11 @@ async def test_catalog_is_immutable_and_subscription_ends_with_scope(setup):
         first = registry.catalog()
         assert first.revision == empty.revision + 1
         assert not empty.nodes
-        assert first.directory() == registry.snapshot()
+        snapshot = registry.snapshot()
+        assert first.page(snapshot["epoch"]) == snapshot
         assert first.nodes[0].component == "first"
-        first.directory()["nodes"].clear()
+        snapshot["nodes"].clear()
+        assert registry.snapshot()["nodes"]
         assert registry.catalog() == first
     await registry.withdraw("domain:1")
     assert not changed.is_set()
