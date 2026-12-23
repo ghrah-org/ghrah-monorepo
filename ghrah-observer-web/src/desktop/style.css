@@ -213,6 +213,7 @@
 .obs-settings small { opacity: .72; }
 .obs-notice { position: absolute; top: 48px; left: 50%; transform: translateX(-50%); border-radius: var(--ghrah-ui-radius-lg, 12px); z-index: 2; }
 @media (max-width: 620px) {
+  #app > .obs-desktop { --tile: 34px; --dock-height: 62px; }
   .obs-bar { padding: 0 10px; gap: 6px; }
   .obs-bar > span, .obs-grip, .obs-title button:nth-last-child(2) { display: none; }
   .obs-window { inset: 0 !important; width: 100% !important; height: 100% !important; border-radius: 0; }

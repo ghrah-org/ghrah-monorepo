@@ -252,12 +252,39 @@ export const roomWorkspaceStyles = `
   font: inherit;
 }
 .subject-project .room-details-drawer button:disabled { opacity: 0.55; }
-@media (width <= 48rem) {
+@container observer-view (width <= 48rem) {
   .subject-project .subject-navigation-contents { align-items: stretch; }
-  .subject-project .room-sidebar-scroll { max-block-size: min(23dvh, 9rem); }
-  .subject-project .room-sidebar-panel nav { padding-block: var(--project-space-1); overflow-x: auto; }
-  .subject-project .room-sidebar-head { min-block-size: 1.75rem; }
-  .subject-project .room-navigation--collapsed .room-sidebar-head { justify-content: flex-end; }
+  .subject-project .room-navigation { flex-direction: row-reverse; }
+  .subject-project .room-sidebar-panel { min-inline-size: 0; }
+  .subject-project .room-sidebar-head { padding: 0; }
+  .subject-project .room-sidebar-toggle { inline-size: 2.25rem; block-size: 2.25rem; }
+  .subject-project .room-sidebar-scroll {
+    display: flex;
+    align-items: center;
+    gap: var(--project-space-2);
+    padding: 0.25rem;
+    overflow: auto;
+  }
+  .subject-project .room-sidebar-heading { flex: none; margin: 0; }
+  .subject-project .room-sidebar-heading h2, .subject-project .room-member-stack { display: none; }
+  .subject-project .room-sidebar-heading .room-sidebar-create { min-block-size: 2.25rem; }
+  .subject-project .room-sidebar-create-form { flex: 0 0 100%; margin: 0; }
+  .subject-project .room-sidebar-empty { white-space: nowrap; margin: 0; }
+  .subject-project .room-sidebar-list { flex: none; }
+  .subject-project .room-list-item { max-inline-size: 12rem; }
+  .subject-project .room-sidebar-scroll .room-list-row { min-block-size: 2.25rem; }
+  /* 菜单在当前条目下方展开，避免被横向滚动区域裁掉。 */
+  .subject-project .room-sidebar-scroll:has(.room-row-menu) { align-items: start; }
+  .subject-project .room-row-actions { position: static; }
+  .subject-project .room-row-actions > button {
+    position: absolute;
+    inset-block-start: 0.125rem;
+    inset-inline-end: 0.125rem;
+    inline-size: 2rem;
+    block-size: 2rem;
+  }
+  .subject-project .room-row-menu { position: static; display: flex; }
+  .subject-project .room-sidebar-panel nav { padding: 0.125rem 0.25rem; overflow-x: auto; }
   .subject-project .room-sidebar-panel nav ul { display: flex; }
   .subject-project .workspace-tab { flex-basis: 7.25rem; }
 }

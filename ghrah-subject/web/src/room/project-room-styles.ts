@@ -310,5 +310,29 @@ export const projectRoomStyles = `
   @media (height < 36rem) {
     .project-room-composer { padding-block: 0.25rem; }
   }
+
+  @container project-chat (width <= 36rem) {
+    :scope { --room-column-gutter: 0.375rem; }
+    .project-room-width-handle { display: none; }
+    .project-room-header { min-block-size: 2.625rem; padding: 0 0.5rem; }
+    .project-room-header-main {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: var(--spacing-2);
+    }
+    .project-room-header p.project-room-meta { margin: 0; }
+    .project-room-header p:not(.project-room-meta) { grid-column: 1 / -1; }
+    .project-room-header > button { min-block-size: 2.5rem; }
+    .project-room-composer { padding-block: 0.25rem 0.5rem; }
+  }
+
+  @container project-chat (height < 32rem) {
+    .project-room-composer { max-block-size: 65cqh; overflow-y: auto; }
+  }
+  @container project-chat (height < 18rem) {
+    .project-room-empty::before { display: none; }
+    .project-room-column { padding-block: var(--spacing-2); }
+  }
 }
 `;

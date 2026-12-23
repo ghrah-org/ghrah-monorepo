@@ -13,6 +13,11 @@ body {
   overflow: auto;
 }
 
+/* 普通页与桌面窗口都按实际分给构件的空间响应布局。 */
+#app > main, .obs-view {
+  container: observer-view / size;
+}
+
 /* 普通页和桌面的构件状态使用同一组公共变量，精简安装可不带主题文件。 */
 .obs-error, .obs-loading, .obs-notice {
   box-sizing: border-box;

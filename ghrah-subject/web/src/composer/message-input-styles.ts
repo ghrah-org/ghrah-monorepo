@@ -134,5 +134,21 @@ export const messageInputStyles = `
   @media (height < 36rem) {
     :scope { padding-block: var(--ghrah-ui-space-text-3, 0.375em); }
   }
+
+  @container project-chat (width <= 36rem) {
+    :scope { padding: 0.375rem; }
+    textarea { font-size: max(1rem, var(--font-ui-body)); max-block-size: min(12rem, 24cqh); }
+    .room-message-input-toolbar, .room-message-input-tools { flex-wrap: nowrap; }
+    .room-message-input-tools, .pc-target { flex: 1; }
+    .pc-target { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+    .pc-target :is(p, button) { grid-column: 1 / -1; }
+    .pc-target select { min-inline-size: 0; inline-size: 100%; min-block-size: 2rem; }
+    button.room-message-input-icon { inline-size: 2.5rem; block-size: 2.5rem; }
+  }
+  @container project-chat (width <= 36rem) and (height < 18rem) {
+    textarea { min-block-size: 2rem; max-block-size: 16cqh; }
+    .pc-target:has(select + label) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .pc-target:has(select + label) label { grid-row: 1; }
+  }
 }
 `;
