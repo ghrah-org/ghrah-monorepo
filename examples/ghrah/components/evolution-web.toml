@@ -1,0 +1,24 @@
+kind = "component"
+schema = 3
+id = "evolution-web"
+version = "0.3.0-alpha.0"
+
+[build]
+source_inputs = ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml", "tsconfig.web.json", "ghrah-observer-web", "ghrah-web-style", "ghrah-evolution/web", "examples/subject-project-v2/build-web.mjs"]
+
+[tasks.install]
+phase = "prepare"
+backend = "pnpm"
+
+[tasks.evolution]
+phase = "build"
+backend = "command"
+argv = ["node", "examples/subject-project-v2/build-web.mjs", "@ghrah/evolution-web", "ghrah-evolution/web"]
+tools = { pnpm = "", node = "" }
+depends_on = ["install"]
+
+[artifacts.evolution]
+kind = "assets"
+format = "web-assets"
+task = "evolution"
+path = "assets"

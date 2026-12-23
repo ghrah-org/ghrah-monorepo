@@ -1,0 +1,14 @@
+kind = "service"
+schema = 1
+id = "model-gateway"
+provider = "model-gateway"
+service_kind = "model-gateway"
+
+[entry]
+type = "python-module"
+artifact = "wheel"
+module = "ghrah_model_gateway"
+
+[schemes.model-gateway]
+contract = "ghrah.model-gateway/v1"
+actions = ["submit", "get", "lookup", "cancel"]

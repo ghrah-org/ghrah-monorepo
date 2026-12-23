@@ -215,6 +215,21 @@ importers:
         specifier: 3.5.42
         version: 3.5.42(typescript@5.9.3)
 
+  ghrah-evolution/web:
+    devDependencies:
+      '@ghrah/observer-web':
+        specifier: workspace:*
+        version: link:../../ghrah-observer-web
+      esbuild:
+        specifier: 0.25.12
+        version: 0.25.12
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vue:
+        specifier: 3.5.42
+        version: 3.5.42(typescript@5.9.3)
+
   ghrah-kernel-node:
     dependencies:
       cborg:
@@ -236,6 +251,21 @@ importers:
       typescript:
         specifier: 5.9.3
         version: 5.9.3
+
+  ghrah-quality/web:
+    devDependencies:
+      '@ghrah/observer-web':
+        specifier: workspace:*
+        version: link:../../ghrah-observer-web
+      esbuild:
+        specifier: 0.25.12
+        version: 0.25.12
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vue:
+        specifier: 3.5.42
+        version: 3.5.42(typescript@5.9.3)
 
   ghrah-subject/web:
     dependencies:

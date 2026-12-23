@@ -6,13 +6,15 @@ readme = "README.md"
 requires-python = "==3.15.*"
 dependencies = [
     "ghrah-service-manager", "ghrah-kernel", "ghrah-observer-backend", "ghrah-core",
-    "ghrah-subject", "ghrah-agentconf-client",
+    "ghrah-subject", "ghrah-agentconf-client", "ghrah-quality", "ghrah-evolution",
+    "ghrah-model-gateway",
 ]
 
 [tool.uv.workspace]
 members = [
     "ghrah-service-manager", "ghrah-kernel", "ghrah-observer-backend", "ghrah-core",
-    "ghrah-subject", "ghrah-agentconf-client", "ghrah-agent-room-example",
+    "ghrah-subject", "ghrah-agentconf-client", "ghrah-quality", "ghrah-evolution",
+    "ghrah-model-gateway", "ghrah-agent-room-example",
 ]
 
 [tool.uv.sources]
@@ -22,6 +24,9 @@ ghrah-observer-backend = { workspace = true }
 ghrah-core = { workspace = true }
 ghrah-subject = { workspace = true }
 ghrah-agentconf-client = { workspace = true }
+ghrah-quality = { workspace = true }
+ghrah-evolution = { workspace = true }
+ghrah-model-gateway = { workspace = true }
 ghrah-agent-room-example = { workspace = true }
 
 [dependency-groups]

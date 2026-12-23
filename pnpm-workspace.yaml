@@ -3,6 +3,8 @@ packages:
   - ghrah-web-style
   - ghrah-kernel-node
   - ghrah-subject/web
+  - ghrah-quality/web
+  - ghrah-evolution/web
   - ghrah-agentconf-client/web
   - ghrah-core/web
 
