@@ -17,6 +17,8 @@ from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault
 from ghrah_kernel.wire import MAX_MESSAGE_BYTES
 
+from .contributions import Contribution, contribution_entries, parse_contributions
+
 DEFAULT_REQUEST_BODY_BYTES = 16 * 1024
 # JSON 转义可能把单个字节展开为六个字符，内核消息仍由 wire 独立限制。
 MAX_REQUEST_BODY_BYTES = 6 * MAX_MESSAGE_BYTES
@@ -71,6 +73,7 @@ class Publication:
     module_asset: str
     routes: tuple[Route, ...]
     slots: frozenset[str] = frozenset()
+    contributions: tuple[Contribution, ...] = ()
     inflight: int = 0
     idle: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -141,17 +144,24 @@ class Registry:
         self.listeners: set[asyncio.Event] = set()
 
     def snapshot(self) -> dict:
-        """生成当前可渲染节点，并返回父节点的精确实例身份。"""
+        """生成当前可渲染节点与扩展贡献，并返回父节点的精确实例身份。"""
         nodes = []
+        contributions = []
         for component in self.publications:
             item = self.visible(component)
             if item is None:
+                continue
+            module = f"/components/{item.component}/{item.module_asset}"
+            if item.contributions:
+                contributions.extend(
+                    contribution_entries(item.contributions, owner=item.domain_id, module=module)
+                )
                 continue
             node = {
                 "id": item.node_id,
                 "owner": item.domain_id,
                 "slot": "main",
-                "module": f"/components/{item.component}/{item.module_asset}",
+                "module": module,
             }
             if (placement := self.placements.get(component)) is not None:
                 parent = self.publications[placement.parent]
@@ -159,7 +169,12 @@ class Registry:
                     slot=placement.slot, parent={"id": parent.node_id, "owner": parent.domain_id}
                 )
             nodes.append(node)
-        return {"schema": 1, "nodes": nodes}
+        directory: dict = {"schema": 1, "nodes": nodes}
+        if contributions:
+            directory["contributions"] = sorted(
+                contributions, key=lambda item: (item["order"], item["point"], item["id"])
+            )
+        return directory
 
     def visible(self, component: str) -> Publication | None:
         """返回发布仍能挂到完整父链上的构件。"""
@@ -273,7 +288,7 @@ class Registry:
         _check(
             data,
             {"component", "node", "module", "routes"},
-            frozenset({"slots", "target", "generation"}),
+            frozenset({"slots", "target", "generation", "contributions"}),
         )
         component = data["component"]
         generation = data.get("generation")
@@ -318,6 +333,18 @@ class Registry:
             or len(slots) != len(set(slots))
         ):
             raise ProviderFault("INVALID_ARGUMENT", "构件插槽无效或重复", effect="NO_EFFECT")
+        contributions = parse_contributions(data.get("contributions", []))
+        if contributions and self.placements.get(component) is not None:
+            raise ProviderFault(
+                "INVALID_ARGUMENT", "扩展贡献不能同时配置插槽位置", effect="NO_EFFECT"
+            )
+        registered = {
+            item.identity
+            for publication in self.publications.values()
+            for item in publication.contributions
+        }
+        if any(item.identity in registered for item in contributions):
+            raise ProviderFault("CONFLICT", "扩展贡献已登记", effect="NO_EFFECT")
         keys = {(item.method, item.path) for item in routes}
         if len(keys) != len(routes):
             raise ProviderFault("CONFLICT", "注册包内路由重复", effect="NO_EFFECT")
@@ -368,6 +395,7 @@ class Registry:
                 f"{module.stem}-{digest}{module.suffix}",
                 routes,
                 frozenset(slots),
+                contributions,
             )
         except BaseException:
             if handle is not None:

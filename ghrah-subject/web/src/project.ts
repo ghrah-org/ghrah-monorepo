@@ -8,6 +8,7 @@ import type { Project, ProjectNavigationScope, RestartPolicy, Room, ProjectSlotS
 import { managementApi, project, room } from "./api.ts";
 import { useAppearance } from "./appearance.ts";
 import ProjectComposer from "./composer/project-composer.ts";
+import { dockKey, InstanceDock, useInstanceDock } from "./instance-dock.ts";
 import Instance from "./instance.ts";
 import { notice, useCommands, usePage } from "./controls.ts";
 import type { ProjectView } from "./project-navigation.ts";
@@ -45,6 +46,7 @@ export default defineComponent({
     const profileTarget = shallowRef<HTMLElement | null>(null);
     const settingsTarget = shallowRef<HTMLElement | null>(null);
     const appearance = useAppearance(host);
+    const dock = useInstanceDock(host);
     const workspace = ref<HTMLDivElement | null>(null);
     const roomArchive = shallowRef<Room | null>(null);
     const roomDetails = shallowRef<{ projectId: string; roomId: string } | null>(null);
@@ -133,6 +135,7 @@ export default defineComponent({
     });
 
     function selectProject(projectId: string) {
+      dock.home();
       if (selected.value === projectId) {
         void readProject(projectId);
         void rooms.read(projectId);
@@ -141,6 +144,7 @@ export default defineComponent({
     }
 
     function activate(tab: WorkspaceTab) {
+      dock.home();
       selected.value = tab.projectId;
       tabs.activate(tab);
     }
@@ -150,10 +154,12 @@ export default defineComponent({
     }
 
     function selectView(kind: ProjectView) {
+      dock.home();
       if (selected.value) tabs.open({ kind, projectId: selected.value });
     }
 
     function openRoom(record: Room) {
+      dock.home();
       rooms.accept(record);
       selected.value = record.project_id;
       tabs.open(details.get(record.project_id)?.room_chat || slots.room
@@ -278,15 +284,19 @@ export default defineComponent({
             : slots.room?.({ ...roomScope }))
         : null;
       const visual = appearance.view.value;
+      const capability = dock.active.value;
+      const entries = dock.entries.value;
       return h("section", {
-        class: "subject-project", "aria-label": "Project 管理",
+        class: "subject-project", "aria-label": capability?.label ?? "Project 管理",
+        "data-instance-dock": entries.length ? "" : undefined,
+        "data-capability-active": capability ? "" : undefined,
         "data-ghrah-color-mode": visual.mode === "system" ? undefined : visual.mode,
         "data-ghrah-text-scale": visual.text_scale === 100 ? undefined : "",
         style: { "--ghrah-text-scale": visual.text_scale / 100 },
       }, [
         h("style", styles + roomWorkspaceStyles + workspaceStyles),
         h(ProjectSelector, {
-          projects: projectItems, selected: selected.value ?? undefined, error: creation.error.value,
+          projects: projectItems, selected: capability ? undefined : selected.value ?? undefined, error: creation.error.value,
           busy: creation.busy.value, loading: projects.loading.value, hasMore: projects.data.value.next !== null, create,
           onMore: () => projects.read(true), onSelect: selectProject,
         }),
@@ -298,10 +308,17 @@ export default defineComponent({
         ]),
         h("div", { ref: profileTarget, class: "project-profile" }),
         h("div", { ref: settingsTarget, class: "project-settings-layer" }),
+        entries.length && h(InstanceDock, {
+          entries, activeKey: dock.activeKey.value, onSelect: dock.select,
+        }),
         h("div", {
           class: "project-workspace",
           "data-visible-background": visual.imageUrl && visual.transparency < 100 ? "" : undefined,
+          "data-capability-active": capability ? "" : undefined,
         }, [
+          capability && h("div", { class: "project-capability", role: "region", "aria-label": capability.label }, [
+            h(capability.view, { key: dockKey(capability), host }),
+          ]),
           h("header", { class: "project-workspace-bar" }, [
             tabs.tabs.value.length ? h(WorkspaceTabStrip, {
               tabs: tabs.tabs.value, active: tabs.activeKey.value, panelId, tabLabel, activate, close,

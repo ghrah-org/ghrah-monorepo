@@ -7,6 +7,8 @@
 import argparse
 import asyncio
 import signal
+import sys
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 
@@ -35,9 +37,15 @@ async def _run(
 ) -> int:
     loop = asyncio.get_running_loop()
     stop = asyncio.Event()
-    signals = (signal.SIGTERM, signal.SIGINT)
+    signals = (signal.SIGINT,) if sys.platform == "win32" else (signal.SIGTERM, signal.SIGINT)
+    previous: dict[int, Callable[..., object] | int | None] = {}
     for signum in signals:
-        loop.add_signal_handler(signum, stop.set)
+        if sys.platform == "win32":
+            previous[signum] = signal.signal(
+                signum, lambda *_args: loop.call_soon_threadsafe(stop.set)
+            )
+        else:
+            loop.add_signal_handler(signum, stop.set)
     try:
         try:
             distribution = load_manifest(manifest)
@@ -49,7 +57,10 @@ async def _run(
         return await run_system(distribution, stop, control_socket=control_socket)
     finally:
         for signum in signals:
-            loop.remove_signal_handler(signum)
+            if sys.platform == "win32":
+                signal.signal(signum, previous[signum] or signal.SIG_IGN)
+            else:
+                loop.remove_signal_handler(signum)
 
 
 def main() -> int:

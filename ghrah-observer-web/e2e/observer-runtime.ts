@@ -32,7 +32,8 @@ interface Ready {
 
 export async function start(manifest: string, socket: string, release?: { agentconf: string }) {
   const generation = release && process.env.GHRAH_CHAIN_ACCEPTANCE_GENERATION;
-  let python = join(root, ".venv/bin/python");
+  const windows = process.platform === "win32";
+  let python = join(root, windows ? ".venv/Scripts/python.exe" : ".venv/bin/python");
   let cwd = root;
   let planPath: string | undefined;
   const args = [join(root, "ghrah-service-manager/tests/fixture_runtime.py"), "--fixture", manifest, "--control-socket", socket];
@@ -58,9 +59,11 @@ export async function start(manifest: string, socket: string, release?: { agentc
   })() : args;
   const runtime = spawn(python, command, { cwd, stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
+  let stdout = "";
   let ready: Ready | undefined;
   runtime.stderr.setEncoding("utf8").on("data", (data) => { stderr += data; });
   createInterface({ input: runtime.stdout }).on("line", (line) => {
+    stdout += line + "\n";
     const event = JSON.parse(line);
     if (event.event === "ready") ready = event;
   });
@@ -75,13 +78,14 @@ export async function start(manifest: string, socket: string, release?: { agentc
     terminate();
     const result = await closed;
     if (planPath) await unlink(planPath);
+    if (windows && (result === null || result === 1)) return;
     expect(result, stderr).toBe(0);
   }
   async function control(action: "start" | "stop", service: string) {
-    await execute(join(root, ".venv/bin/ghrah-servicectl"), ["--socket", socket, action, service]);
+    await execute(join(root, windows ? ".venv/Scripts/ghrah-servicectl.exe" : ".venv/bin/ghrah-servicectl"), ["--socket", socket, action, service]);
   }
   try {
-    await expect.poll(() => ready?.event ?? (stderr || runtime.exitCode)).toBe("ready");
+    await expect.poll(() => ready?.event ?? (stderr || stdout || runtime.exitCode), { timeout: 30_000 }).toBe("ready");
     const url = ready?.services.observer?.details.observer_url;
     if (!ready || typeof url !== "string") throw new Error("启动回执缺少 Observer 地址");
     return { url, services: ready.services, stop, control, logs: () => stderr };

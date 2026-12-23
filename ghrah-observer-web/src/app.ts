@@ -1,15 +1,20 @@
 import type { Component, VNode } from "vue";
 import { createApp, h, markRaw, onUnmounted, shallowRef } from "vue";
-import type { DirectoryNode } from "./directory.ts";
+import type { DirectoryContribution, DirectoryNode } from "./directory.ts";
 import { decodeDirectory, nodeKey } from "./directory.ts";
 import { createHost } from "./host.ts";
-import type { ObserverConnectionState, ObserverHost } from "./host-contract.ts";
+import type {
+  ObserverConnectionState, ObserverHost, ObserverUi, ObserverUiContribution,
+} from "./host-contract.ts";
 
 type ActiveNode = DirectoryNode & { readonly key: string; readonly moduleKey: string };
 type ModuleState =
   | { readonly status: "loading" | "error" }
   | { readonly status: "loaded"; readonly component: Component };
 type RenderedNode = ActiveNode & { readonly state: ModuleState };
+type ContributionModuleState =
+  | { readonly status: "loading" | "error" }
+  | { readonly status: "loaded"; readonly exports: Record<string, unknown> };
 
 function isComponent(value: unknown): value is Component {
   return typeof value === "function"
@@ -44,7 +49,11 @@ createApp({
   setup() {
     const rendered = shallowRef<RenderedNode[]>([]);
     const modules = new Map<string, ModuleState>();
+    const contributionModules = new Map<string, ContributionModuleState>();
+    const uiListeners = new Set<(value: readonly ObserverUiContribution[]) => void>();
     let active: ActiveNode[] = [];
+    let activeContributions: DirectoryContribution[] = [];
+    let resolvedContributions: readonly ObserverUiContribution[] = Object.freeze([]);
     let source: EventSource | undefined;
     let status: ObserverConnectionState = "connecting";
     const listeners = new Set<(value: ObserverConnectionState) => void>();
@@ -55,6 +64,14 @@ createApp({
         for (const listener of listeners) listener(value);
       }
     }
+    const ui: ObserverUi = Object.freeze({
+      get contributions() { return resolvedContributions; },
+      subscribe(listener: (value: readonly ObserverUiContribution[]) => void) {
+        uiListeners.add(listener);
+        listener(resolvedContributions);
+        return () => { uiListeners.delete(listener); };
+      },
+    });
     const host = createHost({
       url,
       subscribe(listener) {
@@ -68,7 +85,7 @@ createApp({
         source = undefined;
         report("disconnected");
       },
-    });
+    }, ui);
 
     function renderActive() {
       rendered.value = active.map((node) => ({
@@ -95,6 +112,49 @@ createApp({
       }
     }
 
+    function publishContributions() {
+      resolvedContributions = Object.freeze(activeContributions.flatMap((entry) => {
+        const state = contributionModules.get(entry.module);
+        if (state?.status !== "loaded") return [];
+        const icon = state.exports[entry.icon];
+        const view = state.exports[entry.view];
+        if (!isComponent(icon) || !isComponent(view)) return [];
+        return [Object.freeze<ObserverUiContribution>({
+          point: entry.point,
+          id: entry.id,
+          label: entry.label,
+          order: entry.order,
+          owner: entry.owner,
+          module: entry.module,
+          icon: markRaw(icon),
+          view: markRaw(view),
+        })];
+      }));
+      for (const listener of [...uiListeners]) {
+        try {
+          listener(resolvedContributions);
+        } catch {
+          // 单个扩展的订阅异常不能阻止其他宿主接收更新。
+        }
+      }
+    }
+
+    async function loadContribution(moduleUrl: string) {
+      const loading: ContributionModuleState = { status: "loading" };
+      contributionModules.set(moduleUrl, loading);
+      let state: ContributionModuleState;
+      try {
+        const module: Record<string, unknown> = await import(moduleUrl);
+        state = { status: "loaded", exports: module };
+      } catch {
+        state = { status: "error" };
+      }
+      if (contributionModules.get(moduleUrl) === loading) {
+        contributionModules.set(moduleUrl, state);
+        publishContributions();
+      }
+    }
+
     function onMessage(event: MessageEvent<string>) {
       const directory = decodeDirectory(event.data);
       if (directory.status !== "ready") {
@@ -113,7 +173,16 @@ createApp({
       for (const node of active) {
         if (!modules.has(node.moduleKey)) void load(node);
       }
+      activeContributions = [...directory.contributions];
+      const contributionUrls = new Set(activeContributions.map((item) => item.module));
+      for (const url of contributionModules.keys()) {
+        if (!contributionUrls.has(url)) contributionModules.delete(url);
+      }
+      for (const url of contributionUrls) {
+        if (!contributionModules.has(url)) void loadContribution(url);
+      }
       renderActive();
+      publishContributions();
     }
     function connect() {
       if (source) return;
@@ -128,6 +197,8 @@ createApp({
       source?.close();
       listeners.clear();
       modules.clear();
+      uiListeners.clear();
+      contributionModules.clear();
     });
 
     return () => h("main", renderRoots(rendered.value, host));

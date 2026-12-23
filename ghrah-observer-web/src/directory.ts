@@ -9,9 +9,26 @@ export interface DirectoryNode extends NodeIdentity {
   readonly parent?: NodeIdentity;
 }
 
+export interface DirectoryContribution {
+  readonly point: string;
+  readonly id: string;
+  readonly label: string;
+  readonly order: number;
+  readonly icon: string;
+  readonly view: string;
+  readonly owner: string;
+  readonly module: string;
+}
+
 export type DirectoryResult =
-  | { readonly status: "ready"; readonly nodes: readonly DirectoryNode[] }
+  | {
+    readonly status: "ready";
+    readonly nodes: readonly DirectoryNode[];
+    readonly contributions: readonly DirectoryContribution[];
+  }
   | { readonly status: "invalid" | "unsupported" };
+
+const MODULE_PATH = /^\/components\/[a-z][a-z0-9-]*\/[a-zA-Z0-9_-]+\.js$/;
 
 function isRecord(input: unknown): input is Record<string, unknown> {
   return typeof input === "object" && input !== null && !Array.isArray(input);
@@ -27,8 +44,33 @@ function isNode(input: unknown): input is DirectoryNode {
   return isIdentity(input)
     && typeof input.slot === "string"
     && typeof input.module === "string"
-    && /^\/components\/[a-z][a-z0-9-]*\/[a-zA-Z0-9_-]+\.js$/.test(input.module)
+    && MODULE_PATH.test(input.module)
     && (!("parent" in input) || isIdentity(input.parent));
+}
+
+function isContribution(input: unknown): input is DirectoryContribution {
+  if (!isRecord(input)) return false;
+  const { point, id, label, order, icon, view, owner, module } = input;
+  return typeof point === "string" && /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/.test(point)
+    && point.length <= 80
+    && typeof id === "string" && /^[a-z][a-z0-9-]{0,63}$/.test(id)
+    && typeof label === "string" && label.trim().length > 0 && label.length <= 64
+    && typeof order === "number" && Number.isInteger(order) && order >= -10000 && order <= 10000
+    && typeof icon === "string" && /^[A-Za-z_$][A-Za-z0-9_$]{0,127}$/.test(icon)
+    && typeof view === "string" && /^[A-Za-z_$][A-Za-z0-9_$]{0,127}$/.test(view)
+    && typeof owner === "string" && owner.length > 0
+    && typeof module === "string" && MODULE_PATH.test(module);
+}
+
+function isContributionList(input: unknown[]): input is DirectoryContribution[] {
+  const keys = new Set<string>();
+  for (const item of input) {
+    if (!isContribution(item)) return false;
+    const key = JSON.stringify([item.point, item.id]);
+    if (keys.has(key)) return false;
+    keys.add(key);
+  }
+  return true;
 }
 
 export function nodeKey(node: NodeIdentity): string {
@@ -65,5 +107,9 @@ export function decodeDirectory(data: string): DirectoryResult {
   if (!Array.isArray(input.nodes) || !input.nodes.every(isNode) || !hasValidParentChains(input.nodes)) {
     return { status: "invalid" };
   }
-  return { status: "ready", nodes: input.nodes };
+  const contributions = "contributions" in input ? input.contributions : [];
+  if (!Array.isArray(contributions) || !isContributionList(contributions)) {
+    return { status: "invalid" };
+  }
+  return { status: "ready", nodes: input.nodes, contributions };
 }

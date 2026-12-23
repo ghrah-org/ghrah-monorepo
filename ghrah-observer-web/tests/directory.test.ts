@@ -6,9 +6,36 @@ const node = { id: "room.default", owner: "instance", slot: "main", module: "/co
 
 test("接纳已登记的同源构件目录", () => {
   assert.deepEqual(decodeDirectory(JSON.stringify({ schema: 1, nodes: [node] })), {
-    status: "ready", nodes: [node],
+    status: "ready", nodes: [node], contributions: [],
   });
-  assert.deepEqual(decodeDirectory('{"schema":1,"nodes":[]}'), { status: "ready", nodes: [] });
+  assert.deepEqual(decodeDirectory('{"schema":1,"nodes":[]}'), {
+    status: "ready", nodes: [], contributions: [],
+  });
+});
+
+const contribution = {
+  point: "instance.dock", id: "quality", label: "质检", order: 20, icon: "QualityIcon",
+  view: "QualityView", owner: "domain:1", module: "/components/quality/dock-abc.js",
+};
+
+test("接纳具名扩展贡献并保留缺省空列表", () => {
+  assert.deepEqual(decodeDirectory(JSON.stringify({ schema: 1, nodes: [], contributions: [contribution] })), {
+    status: "ready", nodes: [], contributions: [contribution],
+  });
+});
+
+test("拒绝损坏、重复或可执行地址的扩展贡献", () => {
+  const read = (contributions: unknown) =>
+    decodeDirectory(JSON.stringify({ schema: 1, nodes: [], contributions })).status;
+  assert.equal(read("not-a-list"), "invalid");
+  assert.equal(read([{ ...contribution, module: "/components/quality/../dock.js" }]), "invalid");
+  assert.equal(read([{ ...contribution, module: "https://example.invalid/dock.js" }]), "invalid");
+  assert.equal(read([{ ...contribution, icon: "not-an-export" }]), "invalid");
+  assert.equal(read([{ ...contribution, point: "dock" }]), "invalid");
+  assert.equal(read([{ ...contribution, label: "  " }]), "invalid");
+  assert.equal(read([{ ...contribution, order: 1.5 }]), "invalid");
+  assert.equal(read([{ ...contribution, order: true }]), "invalid");
+  assert.equal(read([contribution, contribution]), "invalid");
 });
 
 test("区分目录版本与损坏数据，拒绝其他地址的模块", () => {

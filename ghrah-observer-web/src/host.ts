@@ -1,4 +1,15 @@
-import type { ObserverConnection, ObserverHost, ObserverRequestError } from "./host-contract.ts";
+import type {
+  ObserverConnection, ObserverHost, ObserverRequestError, ObserverUi, ObserverUiContribution,
+} from "./host-contract.ts";
+
+const emptyContributions: readonly ObserverUiContribution[] = Object.freeze([]);
+const emptyUi: ObserverUi = Object.freeze({
+  contributions: emptyContributions,
+  subscribe(listener: (contributions: readonly ObserverUiContribution[]) => void) {
+    listener(emptyContributions);
+    return () => {};
+  },
+});
 
 function requestError(data: unknown, status: number): ObserverRequestError {
   const payload = data !== null && typeof data === "object" ? data : {};
@@ -9,9 +20,10 @@ function requestError(data: unknown, status: number): ObserverRequestError {
 }
 
 /** 同源构件路由的统一浏览器入口。 */
-export function createHost(connection: ObserverConnection): ObserverHost {
+export function createHost(connection: ObserverConnection, ui: ObserverUi = emptyUi): ObserverHost {
   return Object.freeze<ObserverHost>({
     connection,
+    ui,
     async request(path, method = "GET", { body, signal } = {}) {
       const response = await fetch(path, {
         method, signal, cache: "no-store",

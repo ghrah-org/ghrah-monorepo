@@ -50,7 +50,11 @@ def install_publications(
         if scheme["contract"] != REGISTRY or "register" not in scheme["actions"]:
             raise ValueError(f"Observer 登记绑定无效：{publisher}")
         descriptor = entry["descriptor"]
-        _fields(descriptor, {"component", "node", "module", "routes", "slots"}, {"target"})
+        _fields(
+            descriptor,
+            {"component", "node", "module", "routes", "slots"},
+            {"target", "contributions"},
+        )
         module = descriptor["module"]
         if descriptor["component"] != publisher or not re.fullmatch(r"[a-zA-Z0-9_-]+\.js", module):
             raise ValueError(f"Observer 登记描述身份或模块名无效：{publisher}")

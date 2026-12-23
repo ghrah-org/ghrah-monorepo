@@ -1,0 +1,25 @@
+schema = 1
+id = "test-broken-dock"
+version = "1"
+
+[build]
+
+[providers.broken]
+exec = { program = "node", entry = "main.mjs" }
+provider = "broken"
+kind = "broken-dock"
+requires_ready = ["names", "observer"]
+
+[providers.broken.schemes.broken]
+contract = "test.broken-dock/v1"
+actions = ["read"]
+
+[providers.broken.schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["ready", "publish"]
+
+[providers.broken.bindings.broken]
+path = "/broken"
+scheme = "broken"
+scope = "system"
+namespace = "system"

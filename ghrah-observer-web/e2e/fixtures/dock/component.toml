@@ -1,0 +1,25 @@
+schema = 1
+id = "test-dock"
+version = "1"
+
+[build]
+
+[providers.dock]
+exec = { program = "node", entry = "main.mjs" }
+provider = "dock"
+kind = "dock"
+requires_ready = ["names", "observer"]
+
+[providers.dock.schemes.dock]
+contract = "test.dock/v1"
+actions = ["read"]
+
+[providers.dock.schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["ready", "publish"]
+
+[providers.dock.bindings.dock]
+path = "/dock"
+scheme = "dock"
+scope = "system"
+namespace = "system"
