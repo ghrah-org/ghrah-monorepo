@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """将登记用例的变更结果映射到自有动作输出。"""
 
-from ...entity.context import CallContext, Effect
+from ...entity.context import CallContext, Effect, RegistryOutputError
 from ...entity.registry_dto import (
     AdmitInputDTO,
     AdmitOutputDTO,
@@ -16,6 +16,8 @@ from ...service.registration import Registrations
 
 
 def _effect(changed: bool) -> Effect:
+    if type(changed) is not bool:
+        raise RegistryOutputError
     return "EFFECT_OCCURRED" if changed else "NO_EFFECT"
 
 

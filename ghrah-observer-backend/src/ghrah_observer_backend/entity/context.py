@@ -21,3 +21,11 @@ class RegistryError(Exception):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+class RegistryOutputError(Exception):
+    """提供方结果有误，不能推断写入一定没有发生。"""
+
+    def __init__(self, effect: Effect | Literal["UNKNOWN"] = "UNKNOWN") -> None:
+        super().__init__("Observer 登记结果不符合契约")
+        self.effect = effect

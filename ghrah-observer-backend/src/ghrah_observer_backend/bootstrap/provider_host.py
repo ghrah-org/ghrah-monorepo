@@ -8,7 +8,7 @@ from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
-from ..entity.context import CallContext, RegistryError
+from ..entity.context import CallContext, RegistryError, RegistryOutputError
 from ..registration import MAX_REQUEST_BODY_BYTES
 from ..routing.actions import Action
 from ..routing.dispatch import dispatch
@@ -89,5 +89,12 @@ class ProviderHost:
             result = await dispatch(self._facade, spec, source, args, MAX_REQUEST_BODY_BYTES)
         except RegistryError as exc:
             raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
-        value = {k: v for k, v in asdict(result).items() if k != "effect" and v is not None}
-        return ProviderResult(value, result.effect)
+        except RegistryOutputError as exc:
+            raise ProviderFault("INTERNAL_ERROR", str(exc), effect=exc.effect) from exc
+        try:
+            value = {k: v for k, v in asdict(result).items() if k != "effect" and v is not None}
+            return ProviderResult(value, result.effect)
+        except (TypeError, ValueError, OverflowError, RecursionError) as exc:
+            raise ProviderFault(
+                "INTERNAL_ERROR", "Observer 登记结果编码失败", effect=result.effect
+            ) from exc

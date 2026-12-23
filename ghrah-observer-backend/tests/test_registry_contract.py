@@ -9,7 +9,14 @@ from uuid import UUID
 
 import pytest
 from ghrah_kernel.provider import ProviderFault, ProviderResult
+from ghrah_observer_backend.bootstrap import provider_host
 from ghrah_observer_backend.bootstrap.validation import declarations
+from ghrah_observer_backend.entity.registry_dto import (
+    AdmitOutputDTO,
+    ReadyOutputDTO,
+    RegisterOutputDTO,
+    WithdrawOutputDTO,
+)
 from ghrah_observer_backend.publication import publish_ui
 from ghrah_observer_backend.routing.actions import Action
 from ghrah_observer_backend.routing.routes import ROUTES, index
@@ -200,6 +207,80 @@ async def test_wire_results_and_manager_legacy_shape(tmp_path):
         assert await registry.host.invoke(
             APP, "register", ui | {"generation": 1}
         ) == ProviderResult({"registered": True, "changed": changed}, effect)
+
+
+@pytest.mark.parametrize("changed", ["false", 0, 1, None])
+@pytest.mark.parametrize(
+    "ctx,action,data",
+    [
+        (ADMIN, "admit", ADMISSION),
+        (ADMIN, "withdraw", ADMISSION),
+        (APP, "register", DESC),
+        (APP, "register", DESC | {"generation": 1}),
+    ],
+)
+async def test_invalid_change_is_never_interpreted_as_effect(
+    tmp_path, monkeypatch, changed, ctx, action, data
+):
+    registry = Registry(None, {"app": tmp_path})
+    operation = AsyncMock(return_value=changed)
+    monkeypatch.setattr(registry.registrations, action, operation)
+    with pytest.raises(ProviderFault) as error:
+        await registry.host.invoke(ctx, action, data)
+    assert (error.value.code, error.value.effect) == ("INTERNAL_ERROR", "UNKNOWN")
+    operation.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "action,data,output,effect",
+    [
+        ("ready", {}, ReadyOutputDTO(42, "NO_EFFECT"), "NO_EFFECT"),
+        ("ready", {}, ReadyOutputDTO("", "NO_EFFECT"), "NO_EFFECT"),
+        ("ready", {}, ReadyOutputDTO("http://test", "EFFECT_OCCURRED"), "NO_EFFECT"),
+        ("admit", ADMISSION, AdmitOutputDTO(True, "NO_EFFECT"), "UNKNOWN"),
+        ("admit", ADMISSION, AdmitOutputDTO(1, "EFFECT_OCCURRED"), "EFFECT_OCCURRED"),
+        ("withdraw", ADMISSION, WithdrawOutputDTO(False, "bad"), "UNKNOWN"),
+        ("withdraw", ADMISSION, AdmitOutputDTO(True, "EFFECT_OCCURRED"), "UNKNOWN"),
+        ("register", DESC, RegisterOutputDTO(True, True, "EFFECT_OCCURRED"), "EFFECT_OCCURRED"),
+        ("register", DESC, RegisterOutputDTO(False, None, "NO_EFFECT"), "UNKNOWN"),
+        (
+            "register",
+            DESC | {"generation": 1},
+            RegisterOutputDTO(True, None, "NO_EFFECT"),
+            "UNKNOWN",
+        ),
+        ("register", DESC | {"generation": 1}, RegisterOutputDTO(True, 0, "NO_EFFECT"), "UNKNOWN"),
+    ],
+)
+async def test_invalid_facade_result_never_reaches_wire(
+    tmp_path, monkeypatch, action, data, output, effect
+):
+    registry = Registry(None, {"app": tmp_path})
+    spec = replace(ROUTES[action], handler=AsyncMock(return_value=output))
+    monkeypatch.setattr(provider_host, "ROUTES", {action: spec})
+    with pytest.raises(ProviderFault) as error:
+        await registry.host.invoke(APP if action == "register" else ADMIN, action, data)
+    assert (error.value.code, error.value.effect) == ("INTERNAL_ERROR", effect)
+
+
+@pytest.mark.parametrize("repeat,effect", [(False, "EFFECT_OCCURRED"), (True, "NO_EFFECT")])
+async def test_projection_failure_preserves_committed_admission(
+    tmp_path, monkeypatch, repeat, effect
+):
+    registry = Registry(None, {"app": tmp_path})
+    if repeat:
+        assert await registry.admit("app", "d")
+
+    def broken_projection(_result):
+        raise TypeError("private")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(provider_host, "asdict", broken_projection)
+        with pytest.raises(ProviderFault) as error:
+            await registry.host.invoke(ADMIN, "admit", {"service": "app", "domain_id": "d"})
+    assert (error.value.code, error.value.effect) == ("INTERNAL_ERROR", effect)
+    assert "private" not in str(error.value)
+    assert not await registry.admit("app", "d")
 
 
 async def test_publish_ui_preserves_evidence_on_close_error():
