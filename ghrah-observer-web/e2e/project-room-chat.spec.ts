@@ -110,6 +110,19 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       project_id, request_id: "room", name: "工作讨论",
     });
     const scope = { project_id, room_id };
+    // 直接核对 HTTP 字节解码后的结果，避免由界面丢弃多余字段掩盖服务端泄露。
+    await execute(join(root, ".venv/bin/python"), ["-c", `
+import sqlite3, sys
+from contextlib import closing
+with closing(sqlite3.connect(sys.argv[1])) as db:
+    db.execute("ALTER TABLE rooms ADD COLUMN private_probe TEXT DEFAULT 'internal-room-value'")
+`, join(directory, "subject", "project.sqlite3")]);
+    for (const [action, args] of [
+      ["room-get", scope], ["room-list", { project_id }],
+    ] as const) {
+      const value = await call("subject/project/" + action, { ...args, include_member_summary: true });
+      expect(JSON.stringify(value)).not.toMatch(/private_probe|internal-room-value/);
+    }
     const secondRoom = await call("subject/project/room-create", {
       project_id, request_id: "second", name: "另室复盘",
     });
@@ -482,7 +495,14 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(source.locator("time")).toHaveAttribute("datetime", /T/);
     await expect(card.locator(".tc-reply ol")).toHaveCSS("list-style-type", "decimal");
     await expect(card.locator(".tc-reply h3")).toHaveCSS("font-weight", "600");
-    const durable = (await call("project-room/transcript", scope)).turns;
+    const raw = await call("project-room/transcript", scope);
+    expect(Object.keys(raw).sort()).toEqual(["archive_through", "attachments_enabled", "human_input_enabled",
+      "next_before", "project_id", "read_only", "room_id", "title", "turns"]);
+    expect(raw).toMatchObject(scope);
+    expect(JSON.stringify(raw)).not.toContain(secondRoom.room_id);
+    expect(JSON.stringify(raw)).not.toContain(secondRoomPrompt);
+    const durable = raw.turns;
+    expect(durable.every((turn: { room_id: string }) => turn.room_id === room_id)).toBe(true);
     expect(durable).toMatchObject([{
       turn_id: firstTurnId, message_id: receipt.message_id,
       state: "completed", branch_id: member.default_branch_id, reply: { text: firstReply },
@@ -602,8 +622,23 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const explicitPayload = (await firstAttempt).postDataJSON();
     expect(explicitPayload).toMatchObject({ ...scope, agent_id, branch_id: branch.branch_id, text: explicitText });
     await expect(room.getByRole("alert").filter({ hasText: "投递结果待确认" })).toBeVisible();
+    // 等待发送期间，即使新稿最终与原文相同，也不能用旧回执清空。
+    const intercepted = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route(roomSend, async (route) => {
+      intercepted.resolve();
+      await release.promise;
+      await route.continue();
+    }, { times: 1 });
     const retried = page.waitForResponse((response) => response.url().endsWith("/project-room/messages"));
     await editor.press("Enter");
+    await intercepted.promise;
+    try {
+      await editor.fill("下一条草稿");
+      await editor.fill(explicitText);
+    } finally {
+      release.resolve();
+    }
     const explicitResponse = await retried;
     expect(explicitResponse.request().postDataJSON()).toEqual(explicitPayload);
     expect(explicitResponse.ok(), await explicitResponse.text()).toBe(true);
@@ -611,7 +646,9 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     expect(explicitReceipt).toMatchObject({
       created: true, deliveries: [{ branch_id: branch.branch_id }],
     });
-    await expect(editor).toHaveValue("");
+    await expect(inputPanel).toHaveAttribute("aria-busy", "false");
+    await expect(editor).toHaveValue(explicitText);
+    await editor.fill("");
     const explicitTurn = {
       delivery_id: explicitReceipt.deliveries[0].delivery_id, branch_id: branch.branch_id, text: explicitText, state: "completed",
     };
@@ -776,6 +813,13 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await page.reload();
       await expect(more).toBeVisible();
       await expect(archivedMessage).toHaveCount(0);
+      await page.route("**/api/project-room/transcript", (route) =>
+        route.fulfill({ status: 403, json: { error: "ACCESS_DENIED" } }));
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(room.getByText("无权读取此 Room。")).toBeVisible();
+      await expect(room.locator("[data-room-delivery]")).toHaveCount(0);
+      await expect(room.locator(".project-room-composer")).toHaveCount(0);
+      await expect(more).toHaveCount(0);
     } finally {
       await controls.close();
     }

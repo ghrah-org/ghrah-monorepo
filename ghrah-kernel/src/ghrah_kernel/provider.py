@@ -41,7 +41,7 @@ from .rpc_payload import (
     reference_error,
 )
 from .rpc_requests import receive_request, request_capacity
-from .rpc_results import FrozenResults
+from .rpc_results import FrozenResults, write_result_error
 from .wire import MessageTooLarge
 
 type Effect = Literal["NO_EFFECT", "EFFECT_OCCURRED", "UNKNOWN"]
@@ -81,6 +81,12 @@ class ProviderFault(Exception):  # noqa: N818
         super().__init__(message)
         self.code = code
         self.effect = ProviderResult(None, effect).reported_effect
+
+
+def check_write_result(value: Any) -> None:
+    """在 invoke 提交前检查成功回执的硬上限。仅用于可回滚写入，不预留动态额度。"""
+    if code := write_result_error(len(encode_payload(value))):
+        raise ProviderFault(code, "写入回执超过当前传输上限", effect="NO_EFFECT")
 
 
 type InvokeHandler = Callable[
@@ -485,9 +491,10 @@ class Provider:
                 raise ProviderFault("TIMED_OUT", "请求解码已超时", effect="NO_EFFECT")
         else:
             arguments = decode_payload(request.opaque_payload)
-        result = self.invoke_handler(context, action, arguments)
-        if inspect.isawaitable(result):
-            result = await result
+        with self.results.bind_budget(request, self.endpoint.max_bytes):
+            result = self.invoke_handler(context, action, arguments)
+            if inspect.isawaitable(result):
+                result = await result
         if not isinstance(result, ProviderResult):
             raise TypeError("handler 必须显式返回 ProviderResult")
         return {"reported_effect": result.reported_effect}, encode_payload(result.value)

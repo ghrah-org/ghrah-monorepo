@@ -1,4 +1,4 @@
-"""通过 Core 和 Init 实现 Project Agent 创建、详情及启停。"""
+"""通过 Core 和 Init 实现 Project Agent 详情及启停。"""
 
 import asyncio
 import json
@@ -6,26 +6,27 @@ import os
 import sqlite3
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from dataclasses import fields
 
 from ghrah.project_runtime.manager_contract import (
-    BRANCH_DEFAULT,
     BRANCH_DIRECTORY,
     BRANCH_TRANSCRIPT,
     TURN_ADMISSION,
 )
-from ghrah_kernel.client import RemoteError
-from ghrah_kernel.kernel_client import KernelClient, closing_reference
+from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault, ProviderResult
-from ghrah_kernel.rpc_requests import RequestError
 
+from .adapters.kernel.agent_management import KernelAgentManagement
 from .agent_deletion import DELETE, AgentDeletions
 from .agent_manager import AgentManager
 from .agent_manager_contract import BRANCH_CREATE, MANAGER_ACTIONS
 from .agent_store import AgentStore
-from .entity.project_agents import ProjectAgentCreateDTO
-from .rooms import Rooms
-from .storage import SubjectError, Write
-from .validation import PAGE_SIZE, page, page_args, resource_id
+from .bootstrap.room_queries import RoomQueries
+from .entity.room_directory import RoomGetInputDTO
+from .entity.room_history import TurnStatus
+from .legacy_handlers import unique_handlers
+from .storage import SubjectError
+from .validation import PAGE_SIZE, page, page_args
 from .workspace_runs import WorkspaceRuns
 from .workspaces import Workspaces
 
@@ -51,6 +52,7 @@ ACTIONS = (
 )
 RUNTIME_PHASES = ("disabled", "ready", "failed", "unavailable", "starting", "stopping")
 STATUS_SCAN_PAGES = 5
+_STATUS_FIELDS = frozenset(field.name for field in fields(TurnStatus))
 
 
 class AgentControl:
@@ -110,13 +112,14 @@ class ProjectAgents:
         caller: KernelClient,
         target: str,
         control: AgentControl,
-        rooms: Rooms,
+        rooms: RoomQueries,
         *,
         human_input_enabled: bool = False,
         lookup_endpoint: Callable[[str], Awaitable[dict | None]] | None = None,
     ) -> None:
-        self._store, self._workspace, self._caller = store, workspace, caller
-        self._target, self._control, self._rooms = target, control, rooms
+        self._store, self._workspace = store, workspace
+        self._core = KernelAgentManagement(caller, target).call
+        self._control, self._rooms = control, rooms
         self._lookup_endpoint = lookup_endpoint
         self._manager = AgentManager(
             store,
@@ -128,142 +131,26 @@ class ProjectAgents:
 
     def handlers(self) -> dict:
         """返回 Project Scheme 的固定动作表。"""
-        methods = (
-            self.list,
-            self.create,
-            self.get,
-            self._store.update,
-            self._store.archive,
-            self.configure,
-            self.start,
-            self.stop,
-            self.usage,
+        return unique_handlers(
+            (
+                "ProjectAgents",
+                (
+                    ("project_agent_list", self.list),
+                    ("project_agent_get", self.get),
+                    ("project_agent_update", self._store.update),
+                    ("project_agent_archive", self._store.archive),
+                    ("project_agent_configure", self.configure),
+                    ("project_agent_start", self.start),
+                    ("project_agent_stop", self.stop),
+                    (USAGE, self.usage),
+                ),
+            ),
+            ("AgentManager", self._manager.handlers().items()),
         )
-        return {
-            **dict(zip((*COLLECTION, *MEMBER, USAGE), methods, strict=True)),
-            **self._manager.handlers(),
-        }
 
     def deletions(self, db: sqlite3.Connection, workspaces: Workspaces) -> AgentDeletions:
         """复用 Core 与 Init 控制通道协调删除。"""
         return AgentDeletions(db, self._store, workspaces, self._core, self._control.request)
-
-    async def _core(self, action: str, arguments: dict) -> dict:
-        try:
-            handle = await self._caller.open(self._target, actions=[action])
-            async with closing_reference(self._caller, handle):
-                result = await self._caller.call(handle, action, arguments)
-        except RequestError as exc:
-            await exc.abandon(self._caller.rpc)
-            raise ProviderFault(
-                exc.code,
-                "Core 请求交付失败",
-                effect="UNKNOWN" if exc.invocation_id else "NO_EFFECT",
-            ) from exc
-        except RemoteError as exc:
-            if exc.code.startswith("MAPPING_") or exc.code in {
-                "MESSAGE_TOO_LARGE",
-                "RESULT_EXPIRED",
-                "STALE_REFERENCE",
-                "EXPIRED",
-                "REVOKED",
-                "PROTOCOL_ERROR",
-                "TIMED_OUT",
-            }:
-                evidence = exc.receipt.effect_evidence if exc.receipt else "UNKNOWN"
-                effect = {
-                    "PROVIDER_REPORTED_NO_EFFECT": "NO_EFFECT",
-                    "PROVIDER_REPORTED_EFFECT": "EFFECT_OCCURRED",
-                }.get(evidence, "UNKNOWN")
-                raise ProviderFault(exc.code, "Core 结果交付失败", effect=effect) from exc
-            if exc.code in ("BRANCH_NOT_FOUND", "NODE_NOT_FOUND"):
-                raise SubjectError("NOT_FOUND", str(exc)) from exc
-            if exc.code in {
-                "INVALID_ARGUMENT",
-                "NOT_FOUND",
-                "AGENT_NOT_FOUND",
-                "AGENT_BUSY",
-                "AGENT_RETIRED",
-                "ABILITY_UNAVAILABLE",
-                "IDEMPOTENCY_CONFLICT",
-                "AGENT_CONFIG_CONFLICT",
-                "AGENT_EXECUTION_CONFLICT",
-                "ACCESS_DENIED",
-                "ABILITY_DENIED",
-                "TOOL_UNAVAILABLE",
-                "ABILITY_MEMBER_NOT_FOUND",
-                "TOOL_NAME_CONFLICT",
-                "INVALID_TOOL_NAME",
-                "INVALID_TOOL_SELECTION",
-                "SESSION_NAME_CONFLICT",
-                "BRANCH_NAME_CONFLICT",
-                "BRANCH_HEAD_CONFLICT",
-                "BRANCH_CONFIGURATION_CONFLICT",
-                "BRANCH_CHANGED",
-                "BRANCH_SCOPE_CONFLICT",
-                "BRANCH_ARCHIVED",
-                "BRANCH_DEFAULT",
-                "AGENT_STATE_UNAVAILABLE",
-                "BRANCH_FORK_UNAVAILABLE",
-                "ACTION_CHAIN_ARCHIVE_UNAVAILABLE",
-                "ACTION_CHAIN_CORRUPT",
-                "BRANCH_CONFIGURATION_UNAVAILABLE",
-                "CONTEXT_BUSY",
-                "CONTEXT_CONFLICT",
-                "STALE_AGENT_RUN",
-                "STALE_DELIVERY",
-                "TURN_NOT_FOUND",
-                "TURN_NOT_PAUSED",
-                "WAITING_HUMAN_INPUT",
-                "MODEL_UNAVAILABLE",
-            }:
-                raise SubjectError(exc.code, str(exc)) from exc
-            raise ProviderFault("CORE_UNAVAILABLE", "Core 请求结果未确认") from exc
-        except OSError as exc:
-            raise ProviderFault("CORE_UNAVAILABLE", "Core 请求结果未确认") from exc
-        if not isinstance(result, dict):
-            raise ProviderFault("CORE_UNAVAILABLE", "Core 请求结果格式无效")
-        return result
-
-    async def read_branch(self, agent_id: str, branch_id: str | None) -> str:
-        """向 Core 读取已有的可写分支，Room 仅保存其引用。"""
-        scope = {"agent_id": agent_id}
-        if branch_id is not None:
-            scope["branch_id"] = branch_id
-        receipt = await self._core(BRANCH_DEFAULT, scope)
-        if not isinstance(receipt.get("head_node_id"), str):
-            raise ProviderFault("CORE_UNAVAILABLE", "Core 分支回执缺少 Head")
-        try:
-            selected = resource_id(receipt.get("branch_id"))
-        except SubjectError as exc:
-            raise ProviderFault("CORE_UNAVAILABLE", "Core 分支回执无效") from exc
-        if branch_id is not None and selected != branch_id:
-            raise ProviderFault("CORE_UNAVAILABLE", "Core 返回了不同的分支")
-        return selected
-
-    async def create(self, dto: ProjectAgentCreateDTO) -> Write:
-        """接收创建数据实体，从指定模板修订创建或对账同一个 Agent。"""
-        payload, existing = self._store.prepare(
-            dto.principal,
-            dto.request_id,
-            dto.project_id,
-            dto.template_id,
-            dto.template_revision,
-            dto.name,
-            dto.description,
-            dto.abilities,
-        )
-        if existing:
-            return Write(self._store.get(project_id=dto.project_id, agent_id=existing), False)
-        try:
-            receipt = await self._core("agent_create", payload)
-        except ProviderFault as exc:
-            raise ProviderFault("CREATION_PENDING", "创建结果待确认，请用同一请求重试") from exc
-        if receipt.get("request_id") != payload["request_id"] or not isinstance(
-            receipt.get("agent_id"), str
-        ):
-            raise ProviderFault("CREATION_PENDING", "创建回执待核对，请用同一请求重试")
-        return self._store.finish(payload["request_id"], receipt["agent_id"])
 
     async def list(
         self,
@@ -344,15 +231,22 @@ class ProjectAgents:
         turn = core["turn_id"] if matching else None
         occupied = core.get("occupied_slots", int(turn is not None)) if matching else None
 
-        def runtime_turns(key: str) -> list[dict]:
-            if core is None:
+        def runtime_turns(key: str, visible: bool = True) -> list[dict]:
+            if core is None or key not in core:
                 return []
-            return [
-                {**turn, "room_id": self._rooms.turn_room(agent_id, turn)}
-                for turn in core.get(key, ())
-                if turn.get("turn_id") is not None
-            ]
+            statuses = []
+            items = []
+            for current in core[key]:
+                status = {k: v for k, v in current.items() if k in _STATUS_FIELDS}
+                statuses.append(status)
+                if visible and current.get("turn_id") is not None:
+                    room = self._rooms.origins.lookup(project_id, agent_id, current)
+                    items.append({**status, "room_id": room})
+            core[key] = statuses
+            return items
 
+        active = runtime_turns("active_turns", matching)
+        suspended = runtime_turns("suspended_turns")
         return {
             **row,
             "core": core,
@@ -368,8 +262,8 @@ class ProjectAgents:
                     if matching or (core and core.get("wait_reason") == "agent_offline")
                     else None
                 ),
-                "active_turns": runtime_turns("active_turns") if matching else [],
-                "suspended_turns": runtime_turns("suspended_turns"),
+                "active_turns": active,
+                "suspended_turns": suspended,
             },
             "workspace": self._workspace.get(project_id=project_id, agent_id=agent_id),
         }
@@ -380,13 +274,16 @@ class ProjectAgents:
         """读回 Agent 用量，并按项目归属显示已有模型回执的 Room。"""
         self._store.get(project_id=project_id, agent_id=agent_id)
         if room_id is not None:
-            self._rooms.get(project_id=project_id, room_id=room_id)
+            self._rooms.directory.get(RoomGetInputDTO(project_id, room_id))
         usage = await self._core(
             USAGE,
             {"agent_id": agent_id, "window": window, "room_id": room_id},
         )
         usage["rooms"] = [
-            {"room_id": key, "name": self._rooms.get(project_id=project_id, room_id=key)["name"]}
+            {
+                "room_id": key,
+                "name": self._rooms.directory.get(RoomGetInputDTO(project_id, key)).name,
+            }
             for key in usage["rooms"]
         ]
         return usage

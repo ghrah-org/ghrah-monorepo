@@ -49,6 +49,17 @@ class ManagedAgentService:
             raise CoreError("ACCESS_DENIED", "初始授权与能力快照需要能力授予权限")
         return _result(*self._runtime.create(caller.principal, **request.as_wire()))
 
+    def creation_get(
+        self, caller: AgentCaller, request: agent.AgentCreationGetDTO
+    ) -> ActionOutcome:
+        """只读查证原请求，拒绝越权和错配的请求号。"""
+        if "agent_creation_get" not in caller.permissions:
+            raise CoreError("ACCESS_DENIED", "缺少创建回执查询许可")
+        receipt = self._runtime.creation_receipt(caller.principal, request.request_id)
+        if not isinstance(receipt, dict) or receipt.get("request_id") != request.request_id:
+            raise CoreError("INTERNAL_ERROR", "创建回执与查询编号不符")
+        return ActionOutcome(receipt)
+
     def turn_completion(
         self, caller: AgentCaller, request: management.AgentTurnCompletionDTO
     ) -> ActionOutcome:

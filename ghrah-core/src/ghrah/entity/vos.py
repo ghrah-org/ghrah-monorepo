@@ -122,6 +122,16 @@ class AgentCreateVO(VO):
 
 
 @dataclass(frozen=True, slots=True)
+class AgentCreationGetVO(VO):
+    """仅在已提交时公开身份和当前退役状态。"""
+
+    request_id: str
+    state: str
+    agent_id: str | None = None
+    retirement_state: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class AgentGetVO(VO):
     """受管 Agent 的当前配置与运行状态。"""
 

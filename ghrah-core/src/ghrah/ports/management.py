@@ -8,6 +8,10 @@ from ghrah.legacy.communication.records import BranchTarget, DeliveryView, RoomA
 class ManagedAgentPort(Protocol):
     """只暴露身份、历史与运行操作，隔离模型客户端及存储。"""
 
+    def creation_receipt(self, principal: str, request_id: str) -> dict:
+        """读取指定主体的创建回执与退役状态。"""
+        ...
+
     def require_owner(self, principal: str, agent_id: str) -> None:
         """核对持久身份的创建主体。"""
         ...

@@ -1,9 +1,21 @@
 import type { ObserverHost } from "@ghrah/observer-web/host";
 import { object } from "./attachment-data.ts";
 import type { ProjectRoomAddress } from "./composer-slot.ts";
-import { isTurnData, type TurnData } from "./turn-data.ts";
+import { isTurnData, sameTurn, type TurnData } from "./turn-data.ts";
 
 export async function readTurnDetail(
+  host: ObserverHost, room: ProjectRoomAddress, turn: TurnData, signal: AbortSignal,
+): Promise<TurnData> {
+  try {
+    return await readVersion(host, room, turn, signal);
+  } catch (error) {
+    if (signal.aborted || !object(error) || error.code !== "STALE_REFERENCE") throw error;
+    // 旧版本字节和解码器一起丢弃。持续变化时交还手动重试，避免无限请求。
+    return readVersion(host, room, turn, signal);
+  }
+}
+
+async function readVersion(
   host: ObserverHost, room: ProjectRoomAddress, turn: TurnData, signal: AbortSignal,
 ): Promise<TurnData> {
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -11,6 +23,7 @@ export async function readTurnDetail(
   let offset = 0;
   let version: string | null = null;
   while (true) {
+    signal.throwIfAborted();
     const result = await host.request("/api/project-room/transcript", "POST", {
       body: {
         project_id: room.projectId, room_id: room.roomId,
@@ -18,8 +31,9 @@ export async function readTurnDetail(
       },
       signal,
     });
+    signal.throwIfAborted();
     if (!object(result) || typeof result.data !== "string" || result.offset !== offset
-        || typeof result.version !== "string" || (version !== null && result.version !== version)) {
+        || typeof result.version !== "string" || !result.version || (version !== null && result.version !== version)) {
       throw new TypeError("无效的 Room 轮次详情");
     }
     version = result.version;
@@ -32,7 +46,8 @@ export async function readTurnDetail(
     offset += bytes.length;
   }
   const detail: unknown = JSON.parse(chunks.join(""));
-  if (!isTurnData(detail) || detail.delivery_id !== turn.delivery_id || detail.agent_id !== turn.agent_id)
+  if (!isTurnData(detail) || detail.room_id !== room.roomId || !sameTurn(detail, turn)
+      || detail.state !== turn.state || detail.reply?.message_id !== turn.reply?.message_id)
     throw new TypeError("轮次详情与所请求的记录不符");
   return detail;
 }

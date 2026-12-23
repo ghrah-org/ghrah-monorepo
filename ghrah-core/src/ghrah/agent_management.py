@@ -44,6 +44,7 @@ TURN_CONTROLS = {
 }
 ACTIONS = (
     "agent_create",
+    "agent_creation_get",
     "agent_get",
     "agent_configure",
     "agent_execution_configure",

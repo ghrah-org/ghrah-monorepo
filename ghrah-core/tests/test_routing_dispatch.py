@@ -192,6 +192,14 @@ def test_every_action_declares_unique_output_dto_and_roundtrips_wire() -> None:
             continue
         assert all(item.name not in {"value", "payload"} for item in fields(declared))
         raw = {"future_field": {"nested": True}}
+        if action is Action.AGENT_CREATION_GET:
+            raw = {"request_id": "req", "state": "absent"}
+            with pytest.raises(RoutingError) as invalid:
+                decode_vo(action, {**raw, "future_field": True})
+            assert invalid.value.code == "INTERNAL_ERROR"
+            with pytest.raises(RoutingError) as invalid:
+                decode_vo(action, declared("req", "committed", "bad", "live"))
+            assert invalid.value.code == "INTERNAL_ERROR"
         result = decode_vo(action, raw)
         assert isinstance(result, declared)
         assert isinstance(result.value if hasattr(result, "value") else result, declared)

@@ -4,10 +4,11 @@ import json
 import sqlite3
 import sys
 from contextlib import closing
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from aiohttp import web
+from aiohttp import ClientSession, web
 from ghrah.legacy.ability.records import encode_payload_json
 from ghrah.legacy.persistence.payload_files import saved_limit
 from ghrah_kernel.provider import ProviderFault
@@ -20,6 +21,176 @@ from test_project_managed_tools import _function
 from test_project_workspace_write import _REF, _RESPOND, _WORKSPACE
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux memfd")
+
+
+@pytest.mark.parametrize("size", [40_000, 80_000])
+async def test_large_template_list_and_archive_delivery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size: int
+) -> None:
+    """列表、历史只传摘要，创建使用原修订，归档及点查交付完整结果。"""
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING_LEGACY", "0")
+    async with _edition(model_edition(tmp_path, 1), {}) as call:
+        text = "a" * size
+        path = "agent-templates/"
+        create = {
+            "request_id": "large-template",
+            "config": {
+                "metadata": {"namespace": "demo", "name": "writer"},
+                "prompt": {"system_prompt": text},
+            },
+        }
+        first = await call(path + "create", create)
+        ref = {"template_id": first["template_id"]}
+        assert (await call(path + "get", ref))["prompt"]["system_prompt"] == text
+        latest = "新" + text
+        changed = await call(
+            path + "update",
+            {**ref, "expected_revision": 1, "config": {"prompt": {"system_prompt": latest}}},
+        )
+        assert changed["revision"] == 2
+        for action, args, expected in [("list", {}, [2]), ("revisions", ref, [2, 1])]:
+            page = await call(path + action, args)
+            assert [row["revision"] for row in page["items"]] == expected
+            assert page["next_cursor"] is None
+            assert all("prompt" not in row for row in page["items"])
+        project = await call("project/project-create", {"request_id": "p", "name": "项目"})
+        agent = await call(
+            _AGENT + "create",
+            {
+                **ref,
+                "project_id": project["project_id"],
+                "template_revision": 1,
+                "name": "历史修订",
+                "request_id": "a",
+                "abilities": [],
+            },
+        )
+        detail = await call(
+            _AGENT + "get", {"project_id": project["project_id"], "agent_id": agent["agent_id"]}
+        )
+        assert detail["core"]["system_prompt"] == text
+        archive = {**ref, "expected_revision": 2}
+        receipt = await call(path + "archive", archive)
+        assert receipt["archived_at"] and receipt["prompt"]["system_prompt"] == latest
+        assert await call(path + "archive", archive) == receipt
+        saved = await call(path + "get", ref)
+        assert saved["archived_at"] and saved["revision"] == 2
+        assert saved == receipt
+        assert (await call(path + "get", {**ref, "revision": 1}))["prompt"]["system_prompt"] == text
+        assert await call(path + "create", create) == first
+        with closing(sqlite3.connect(tmp_path / "subject/project.sqlite3")) as db:
+            assert db.execute(
+                "SELECT agent_id, template_revision FROM project_agents"
+            ).fetchall() == [(agent["agent_id"], 1)]
+            assert db.execute(
+                "SELECT revision FROM agent_templates WHERE template_id=? "
+                "AND archived_at IS NOT NULL ORDER BY revision",
+                (ref["template_id"],),
+            ).fetchall() == [(1,), (2,)]
+        with closing(sqlite3.connect(tmp_path / "core/core.sqlite3")) as db:
+            assert db.execute("SELECT agent_id FROM agent_creations").fetchall() == [
+                (agent["agent_id"],)
+            ]
+
+
+async def test_template_writes_without_large_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """在重启前写入大模板，重启关闭映射后小请求不能提交不可交付的变更。"""
+    manifest = model_edition(tmp_path, 1)
+    path = "agent-templates/"
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING_LEGACY", "0")
+    async with _edition(manifest, {}) as call:
+        first = await call(
+            path + "create",
+            {
+                "request_id": "original",
+                "config": {
+                    "metadata": {"namespace": "test", "name": "large"},
+                    "prompt": {"system_prompt": "a" * 80_000},
+                },
+            },
+        )
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING", "0")
+    ref = {"template_id": first["template_id"], "expected_revision": 1}
+    runtime = {}
+    async with _edition(manifest, {}, runtime=runtime) as call:
+        base = runtime["services"]["observer"]["details"]["observer_url"]
+        async with ClientSession(base_url=base + "/api/subject/agent-templates/") as session:
+            for action, body in [
+                ("update", {**ref, "config": {"title": "改名"}}),
+                ("archive", ref),
+            ]:
+                async with session.post(action, json=body) as response:
+                    error = await response.json()
+                    assert response.status == 413, error
+                    assert error["error"] == "MESSAGE_TOO_LARGE"
+                    assert error["effect"] == "PROVIDER_REPORTED_NO_EFFECT"
+        assert (await call(path + "list", {}))["items"][0]["revision"] == 1
+        too_large = await call(
+            path + "create",
+            {
+                "request_id": "oversize",
+                "config": {
+                    "metadata": {"namespace": "test", "name": "another"},
+                    "prompt": {"system_prompt": "a" * 80_000},
+                },
+            },
+            expected_error="TOO_LARGE",
+        )
+        assert too_large["effect"] == "NOT_DISPATCHED"
+        with closing(sqlite3.connect(tmp_path / "subject/project.sqlite3")) as db:
+            assert db.execute(
+                "SELECT revision, is_latest, archived_at FROM agent_templates"
+            ).fetchall() == [(1, 1, None)]
+
+
+async def test_large_template_summary_and_members(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """极端摘要、最大成员集合经过真实 HTTP 和共享映射传输。"""
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING_LEGACY", "0")
+    async with _edition(model_edition(tmp_path, 1), {}) as call:
+        path = "agent-templates/"
+        members = [
+            {
+                "namespace": "test",
+                "name": "sample",
+                "type": "operation",
+                "member": "test.sample." + "b" * 110 + f"{i:03}",
+                "version": "1.0.0",
+            }
+            for i in range(300)
+        ]
+        tags = [str(i).zfill(2) + chr(1) * 126 for i in range(48)]
+        metadata = dict(namespace="a" * 100, name="b" * 100, title=chr(1) * 160, tags=tags)
+        first = await call(
+            path + "create",
+            {
+                "request_id": "max",
+                "config": {
+                    "metadata": metadata,
+                    "available_members": members,
+                },
+            },
+        )
+        ref = {"template_id": first["template_id"]}
+        await call(
+            path + "update", {**ref, "expected_revision": 1, "config": {"title": chr(2) * 160}}
+        )
+        for action, args in [("list", {"include_history": True}), ("revisions", ref)]:
+            page = await call(path + action, args)
+            assert len(page["items"]) == 1 and page["items"][0]["metadata"]["tags"] == tags
+            assert len(json.dumps(page, ensure_ascii=False).encode()) > 38000
+            assert page["next_cursor"] == {**ref, "revision": 2}
+            second = await call(path + action, {**args, "cursor": page["next_cursor"]})
+            assert second["next_cursor"] is None and second["items"][0]["revision"] == 1
+        receipt = await call(path + "archive", {**ref, "expected_revision": 2})
+        assert receipt["available_members"] == first["available_members"]
+        assert len(receipt["available_members"]) == 300
 
 
 async def test_template_create_update_get_and_apply(tmp_path, monkeypatch):

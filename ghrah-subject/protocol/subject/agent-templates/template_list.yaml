@@ -1,0 +1,100 @@
+format: ghrah-action/v1
+service: subject
+scheme: agent-templates
+contract: ghrah.agent-templates/v1
+action: template_list
+kind: query
+description: 分页读取模板摘要。
+semantics: 按模板身份升序、修订降序返回摘要，默认只列未归档的当前修订。
+input:
+  $defs:
+    TemplateCursor:
+      properties:
+        template_id: {title: Template Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        revision: {title: Revision, type: integer, minimum: 1, maximum: 9007199254740991}
+      required: [template_id, revision]
+      title: TemplateCursor
+      type: object
+      additionalProperties: false
+  description: 按筛选条件列出模板摘要。
+  properties:
+    cursor:
+      anyOf:
+      - {$ref: '#/$defs/TemplateCursor'}
+      - {type: 'null'}
+      default: null
+    include_archived: {default: false, title: Include Archived, type: boolean}
+    include_history: {default: false, title: Include History, type: boolean}
+    query: {default: '', title: Query, type: string}
+    template_id:
+      anyOf:
+      - {type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+      - {type: 'null'}
+      default: null
+      title: Template Id
+  title: TemplateListInputDTO
+  type: object
+  additionalProperties: false
+constraints: [主体与资源由句柄确定。, 首次省略 cursor，后续使用上页的 next_cursor，直到其为 null。]
+http: []
+example: {}
+output:
+  $defs:
+    SummaryMetadata:
+      properties:
+        namespace: {title: Namespace, type: string}
+        name: {title: Name, type: string}
+        title: {title: Title, type: string}
+        tags:
+          items: {type: string}
+          title: Tags
+          type: array
+        deprecated: {title: Deprecated, type: boolean}
+      required: [namespace, name, title, tags, deprecated]
+      title: SummaryMetadata
+      type: object
+      additionalProperties: false
+    TemplateCursor:
+      properties:
+        template_id: {title: Template Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        revision: {title: Revision, type: integer, minimum: 1, maximum: 9007199254740991}
+      required: [template_id, revision]
+      title: TemplateCursor
+      type: object
+      additionalProperties: false
+    TemplateSummary:
+      properties:
+        template_id: {title: Template Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        revision: {title: Revision, type: integer, minimum: 1, maximum: 9007199254740991}
+        is_latest: {title: Is Latest, type: boolean}
+        format: {title: Format, type: string}
+        reference_count: {title: Reference Count, type: integer}
+        created_at: {title: Created At, type: string}
+        updated_at: {title: Updated At, type: string}
+        archived_at:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Archived At
+        metadata: {$ref: '#/$defs/SummaryMetadata'}
+      required: [template_id, revision, is_latest, format, reference_count, created_at, updated_at, archived_at,
+        metadata]
+      title: TemplateSummary
+      type: object
+      additionalProperties: false
+  description: 模板摘要页。
+  properties:
+    items:
+      items: {$ref: '#/$defs/TemplateSummary'}
+      title: Items
+      type: array
+    next_cursor:
+      anyOf:
+      - {$ref: '#/$defs/TemplateCursor'}
+      - {type: 'null'}
+  required: [items, next_cursor]
+  title: TemplateListOutputDTO
+  type: object
+  additionalProperties: false
+errors: {INVALID_ARGUMENT: 查询参数无效。, ACCESS_DENIED: 没有读取权限。, STORAGE_UNAVAILABLE: 模板存储不可用。, RECORD_TOO_LARGE: 模板摘要过大。}
+retry: 可以重新读取，结果反映查询时的状态。

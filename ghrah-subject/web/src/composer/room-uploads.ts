@@ -1,8 +1,8 @@
 import { readDraft, writeDraft } from "./draft.ts";
 import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { Attachment } from "../room/attachment-data.ts";
-import { attachmentId, attachmentScope, isAttachment, MAX_ATTACHMENT_BYTES, MAX_ROOM_BLOCKS, object } from "../room/attachment-data.ts";
-import type { ProjectComposerScope } from "../room/composer-slot.ts";
+import { attachmentId, attachmentScope, isAttachment, MAX_ATTACHMENT_BYTES, MAX_ROOM_BLOCKS, object, readPart } from "../room/attachment-data.ts";
+import type { ProjectComposerScope, ProjectRoomAddress } from "../room/composer-slot.ts";
 import type { ShallowRef } from "vue";
 import { reactive, shallowRef } from "vue";
 
@@ -11,6 +11,7 @@ interface UploadItem {
   readonly filename: string;
   file?: File;
   transfer?: AbortController;
+  pending?: { readonly id: string; readonly scope: ProjectRoomAddress };
   attachment?: Attachment;
   progress: number;
   status: "uploading" | "failed" | "ready";
@@ -34,8 +35,28 @@ function restore(host: ObserverHost, key: string): readonly UploadItem[] {
   }
 }
 
+function codeOf(error: unknown) {
+  return object(error) ? error.code : undefined;
+}
+
+async function confirmUpload(
+  host: ObserverHost, item: UploadItem, file: File, signal: AbortSignal,
+): Promise<Attachment | undefined> {
+  const pending = item.pending;
+  if (!pending) return;
+  try {
+    const { attachment_id, filename, size, mime } = await readPart(host, pending.scope, pending.id, 0, signal);
+    if (size !== file.size || filename !== file.name.trim()) throw new Error("附件与原文件不符");
+    return { attachment_id, filename, size, mime };
+  } catch (error) {
+    if (codeOf(error) !== "NOT_FOUND") throw error;
+    return;
+  }
+}
+
 export function useRoomUploads(host: ObserverHost, scope: ProjectComposerScope, draftKey: string) {
   const key = `${draftKey}:attachments`;
+  const address = { projectId: scope.projectId, roomId: scope.roomId };
   const drafts: Uploads = byHost.get(host) ?? new Map();
   byHost.set(host, drafts);
   const items = drafts.get(key) ?? shallowRef<readonly UploadItem[]>(restore(host, key));
@@ -59,17 +80,35 @@ export function useRoomUploads(host: ObserverHost, scope: ProjectComposerScope, 
     item.progress = 0;
     item.error = "";
     try {
-      const receipt = await host.request("/api/project-room/attachment-reserve", "POST", {
-        signal: signal.signal, body: attachmentScope(scope),
-      });
-      if (!object(receipt) || !attachmentId(receipt.upload_token)) throw new Error("上传令牌无效");
-      const result = await host.upload(
-        `/api/project-room/attachment-upload?upload_token=${receipt.upload_token}`, item.file, {
-          signal: signal.signal, onProgress: (ratio) => { item.progress = ratio; },
-        },
-      );
-      if (signal.signal.aborted) return;
-      if (!isAttachment(result)) throw new Error("附件上传回执无效");
+      const file = item.file;
+      // 手动重试也先查原编号。只有明确未找到成品才重新预留。
+      let result = await confirmUpload(host, item, file, signal.signal);
+      if (!result && !signal.signal.aborted) {
+        item.pending = undefined;
+        const receipt = await host.request("/api/project-room/attachment-reserve", "POST", {
+          signal: signal.signal, body: attachmentScope(address),
+        });
+        if (!object(receipt) || !attachmentId(receipt.upload_token)) throw new Error("上传令牌无效");
+        if (signal.signal.aborted) return;
+        const id = receipt.upload_token;
+        item.pending = { id, scope: address };
+        try {
+          const reply = await host.upload(
+            `/api/project-room/attachment-upload?upload_token=${id}`, file, {
+              signal: signal.signal, onProgress: (ratio) => { item.progress = ratio; },
+            },
+          );
+          if (!isAttachment(reply) || reply.attachment_id !== id || reply.size !== file.size
+              || reply.filename !== file.name.trim()) throw new Error("附件上传回执无效");
+          result = reply;
+        } catch (error) {
+          if (signal.signal.aborted) return;
+          result = await confirmUpload(host, item, file, signal.signal);
+          if (!result) throw error;
+        }
+      }
+      if (!result || signal.signal.aborted) return;
+      item.pending = undefined;
       item.attachment = result;
       item.file = undefined;
       item.status = "ready";
@@ -77,7 +116,7 @@ export function useRoomUploads(host: ObserverHost, scope: ProjectComposerScope, 
     } catch (error) {
       if (signal.signal.aborted) return;
       item.status = "failed";
-      const code = error instanceof Error && "code" in error ? error.code : undefined;
+      const code = codeOf(error);
       item.error = code === "ROOM_READ_ONLY" || code === "PROJECT_ARCHIVED"
         ? "此 Room 已归档。" : "上传失败，可重试。";
     } finally {

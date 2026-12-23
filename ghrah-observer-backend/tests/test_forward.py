@@ -136,3 +136,35 @@ async def test_submission_failure_respects_reference(reference):
     assert exc.value.effect == ("UNKNOWN" if reference else "NOT_DISPATCHED")
     assert caller.rpc.exchange.await_count == int(reference is not None)
     caller.wait.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "code,status,visible",
+    [
+        ("CREATION_PAUSED", 409, False),
+        ("CREATION_PENDING", 503, True),
+        ("TEMPLATE_CONFIG_UNSUPPORTED", 422, True),
+        ("UNKNOWN_PROVIDER_CODE", 503, False),
+    ],
+)
+@pytest.mark.parametrize("action", ["project_agent_create", "room_create"])
+async def test_creation_error_visibility(action, code, status, visible):
+    import json
+
+    from ghrah_observer_backend.http_errors import failure
+
+    caller = AsyncMock()
+    caller.invoke.return_value = "i"
+    caller.wait.return_value = CallResult(
+        "i", "FAILED", "DISPATCHED", "UNKNOWN", None, ErrorRecord(code, "受限消息"), "DELIVERED"
+    )
+    with pytest.raises(ForwardError) as caught:
+        await invoke(caller, "h", action, {}, timeout_ms=3000)
+    response = failure(caught.value)
+    assert response.status == status
+    payload = json.loads(response.body)
+    assert payload.get("message") == (
+        "受限消息" if visible and action == "project_agent_create" else None
+    )
+    assert payload["effect"] == "UNKNOWN"
+    caller.close.assert_awaited_once()

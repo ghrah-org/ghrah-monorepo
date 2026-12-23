@@ -1,5 +1,6 @@
 """路由层唯一的入参解码器：原始映射 → 分动作 DTO。"""
 
+import re
 import types
 import typing
 from collections.abc import Mapping
@@ -186,6 +187,28 @@ def _coerce_resolved(annotation: str, value: Any, path: str) -> Any:
     return _coerce(resolved, value, path)
 
 
+def _check_creation_receipt(value: object) -> None:
+    """创建回执采用封闭字段集，不沿用旧动作的扩展字段回写。"""
+    if (
+        isinstance(value, Mapping)
+        and type(value.get("request_id")) is str
+        and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", value["request_id"])
+        and type(value.get("state")) is str
+    ):
+        if value.keys() == {"request_id", "state"} and value["state"] == "absent":
+            return
+        if (
+            value.keys() == {"request_id", "state", "agent_id", "retirement_state"}
+            and value["state"] == "committed"
+            and type(value["agent_id"]) is str
+            and re.fullmatch(r"[0-9a-f]{32}", value["agent_id"])
+            and type(value["retirement_state"]) is str
+            and value["retirement_state"] in ("live", "retiring", "retired")
+        ):
+            return
+    raise RoutingError("INTERNAL_ERROR", "创建回执不符合查询契约")
+
+
 def decode_vo(action: Action, value: object) -> object:
     """把下游原始结果转换为动作声明的输出 VO，并保留扩展字段用于线上回写。"""
     from ghrah_kernel.mapping import MappingWindow
@@ -193,6 +216,8 @@ def decode_vo(action: Action, value: object) -> object:
     output_type = VO_TYPES[action]
     if output_type is MappingWindow:
         return value
+    if action is Action.AGENT_CREATION_GET:
+        _check_creation_receipt(value.as_wire() if isinstance(value, output_type) else value)
     if isinstance(value, output_type):
         return value
     if not isinstance(value, Mapping):

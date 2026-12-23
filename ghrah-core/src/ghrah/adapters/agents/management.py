@@ -31,6 +31,10 @@ class ManagedAgentAdapter:
         self._model = model
         self._model_name = model_name
 
+    def creation_receipt(self, principal: str, request_id: str) -> dict:
+        """读取指定主体的创建回执与退役状态。"""
+        return self._core.agents.creation_receipt(principal, request_id)
+
     def require_owner(self, principal: str, agent_id: str) -> None:
         """核对持久身份的创建主体。"""
         self._core.agents.require_owner(principal, agent_id)

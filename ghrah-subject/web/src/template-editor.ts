@@ -1,7 +1,9 @@
-import type { ObserverHost, ObserverJson, ObserverSettingsPageScope } from "@ghrah/observer-web/host";
+import type { ObserverHost, ObserverSettingsPageScope } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
-import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useId, watch } from "vue";
+import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, shallowReactive, ref, shallowRef, useId, watch } from "vue";
+import { changeOption, optionFields, optionValue, preview } from "./template-policy.ts";
 import TemplateAbilities from "./template-abilities.ts";
+import { updateTemplate } from "./template-receipts.ts";
 import type { Template, TemplateContent, TemplateMember, TemplatePackageOptions } from "./template-client.ts";
 import { distinctMembers, errorMessage, templatesApi } from "./template-client.ts";
 
@@ -31,16 +33,17 @@ function draft(template: Template | null) {
     max_iterations: String(template?.max_iterations ?? -1),
     communication_timeout: String(template?.communication_timeout ?? 300),
     available_members: template?.available_members.slice() ?? [],
-    model_overrides: (template?.model_overrides ?? null) as unknown,
-    window: (template?.window ?? null) as unknown,
-    overrides: (template?.overrides ?? null) as unknown,
+    model_overrides: template?.model_overrides ?? null,
+    window: template?.window ?? null,
+    overrides: template?.overrides ?? null,
+    removeDenied: false,
   };
 }
 
 export default defineComponent({
   props: {
     host: { type: Object as PropType<ObserverHost>, required: true },
-    scope: { type: Object as PropType<ObserverSettingsPageScope>, required: true },
+    scope: { type: Object as PropType<ObserverSettingsPageScope>, default: undefined },
     template: { type: Object as PropType<Template | null>, default: null },
   },
   emits: {
@@ -51,7 +54,11 @@ export default defineComponent({
     const api = templatesApi(props.host);
     const formId = useId();
     const endpointId = formId + "-endpoint";
-    const form = reactive(draft(props.template));
+    const form = shallowReactive(draft(props.template));
+    const policy = computed(() => preview({
+      window: form.window, overrides: form.overrides, model_overrides: form.model_overrides,
+      path_request: props.template?.path_request ?? [],
+    }));
     const baseline = ref(JSON.stringify(form));
     const dirty = computed(() => JSON.stringify(form) !== baseline.value);
     const pending = ref(false);
@@ -72,18 +79,18 @@ export default defineComponent({
 
     const canSubmit = computed(() => {
       if (!props.template && (form.namespace.trim() === "" || form.name.trim() === "")) return false;
-      if (form.endpoint_name.trim() === "") return false;
+      if (form.endpoint_name.trim() === "" && (!props.template || props.template.endpoint_name !== null)) return false;
       if (!choicesReady.value || choicesLoading.value || choiceFailure.value !== "") return false;
       return true;
     });
 
-    watch(dirty, (value) => props.scope.setDirty(value), { flush: "sync" });
-    watch(pending, (value) => props.scope.setPending(value), { flush: "sync" });
+    watch(dirty, (value) => props.scope?.setDirty(value), { flush: "sync" });
+    watch(pending, (value) => props.scope?.setPending(value), { flush: "sync" });
     onBeforeUnmount(() => {
       life.abort();
       optionsRequest?.abort();
-      props.scope.setDirty(false);
-      props.scope.setPending(false);
+      props.scope?.setDirty(false);
+      props.scope?.setPending(false);
     });
 
     async function readEndpoints() {
@@ -161,15 +168,16 @@ export default defineComponent({
         endpoint_name: form.endpoint_name || null, system_prompt: form.system_prompt,
         max_iterations: Number(form.max_iterations), communication_timeout: Number(form.communication_timeout),
         available_members: distinctMembers(form.available_members),
-        model_overrides: form.model_overrides as ObserverJson | null, window: form.window as ObserverJson | null,
-        overrides: form.overrides as ObserverJson | null,
+        model_overrides: form.model_overrides, window: form.window, overrides: form.overrides,
+        ...(form.removeDenied && props.template?.path_request
+          ? { path_request: props.template.path_request.filter((item) => !item.deny) } : {}),
       };
       pending.value = true;
       failure.value = "";
       try {
         let result;
         if (props.template) {
-          result = await api.update(props.template, config, life.signal);
+          result = await updateTemplate(api, props.template, config, life.signal);
         } else {
           const body = { ...config, namespace: form.namespace.trim(), name: form.name.trim() };
           const payload = JSON.stringify(body);
@@ -177,17 +185,18 @@ export default defineComponent({
           result = await api.create(createKey.id, body, life.signal);
         }
         if (!life.signal.aborted) {
-          props.scope.setDirty(false);
+          props.scope?.setDirty(false);
           emit("saved", result);
         }
       } catch (error) {
-        if (!life.signal.aborted) failure.value = errorMessage(error, "保存模板失败，请重试。");
+        if (!life.signal.aborted) failure.value = errorMessage(error,
+          "保存结果尚未确认，草稿已保留。请核对模板列表。");
       } finally {
         if (!life.signal.aborted) pending.value = false;
       }
     }
 
-    type Field = Exclude<keyof typeof form, "available_members" | "deprecated" | "model_overrides" | "window" | "overrides">;
+    type Field = Exclude<keyof typeof form, "available_members" | "deprecated" | "model_overrides" | "window" | "overrides" | "removeDenied">;
     function field(name: Field, label: string, attrs: Record<string, unknown> = {}, hint?: string, multiline = false) {
       const id = formId + "-" + name;
       return h("div", { class: "template-form-field" }, [
@@ -254,7 +263,7 @@ export default defineComponent({
                 h("label", { for: endpointId }, "模型端点"),
                 h("select", {
                   id: endpointId, "aria-describedby": endpointId + "-hint",
-                  value: endpointMode.value, required: true,
+                  value: endpointMode.value, required: props.template?.endpoint_name !== null,
                   onChange: (event: Event) => {
                     if (event.currentTarget instanceof HTMLSelectElement) {
                       endpointMode.value = event.currentTarget.value;
@@ -280,6 +289,39 @@ export default defineComponent({
               field("communication_timeout", "通信超时（秒）", {
                 type: "number", min: -1, step: "any", required: true,
               }, "单次模型调用最长等待多久，超过即中止。"),
+            ]),
+            h("fieldset", { class: "template-form-group" }, [
+              h("legend", "模型参数"),
+              h("p", { class: "template-form-hint" },
+                "留空沿用端点默认值。Top K 仅适用于 Messages。Messages 的温度最大为 1，且不能同时设置温度和 Top P。"),
+              h("div", { class: "template-option-grid" }, optionFields.map(([key, name, min, max]) => {
+                const value = optionValue(form.model_overrides, key);
+                return h("label", { class: "template-form-field" }, [
+                  name, h("input", {
+                    title: min + " 至 " + max + (min === 1 ? " 的整数" : ""),
+                    type: "number", step: "any", placeholder: "端点默认",
+                    value: typeof value === "number" ? String(value) : "",
+                    onInput: (event: Event) => {
+                      form.model_overrides = changeOption(form.model_overrides, key, (event.target as HTMLInputElement).value);
+                    },
+                  }),
+                ]);
+              })),
+              policy.value.invalid.length > 0 && h("div", { class: "templates-alert" }, [
+                h("p", "无法应用的模型字段包括 " + policy.value.invalid.join("、") + "。请修改或清空后重新填写。"),
+                h("button", { type: "button", onClick: () => { form.model_overrides = null; } }, "清空模型覆盖参数"),
+              ]),
+              h("p", { class: "template-form-hint" }, "审批申请和正向路径申请仅作记录，不会授予权限。"),
+              policy.value.window && h("button", { type: "button", onClick: () => { form.window = null; } },
+                "清除无法执行的窗口设置（context_policy.window）"),
+              policy.value.overrides && h("button", { type: "button", onClick: () => { form.overrides = null; } },
+                "清除无法执行的上下文覆盖（context_policy.overrides）"),
+              policy.value.denied.length > 0 && h("label", { class: "template-form-check" }, [
+                h("input", { type: "checkbox", checked: form.removeDenied, onChange: (event: Event) => {
+                  form.removeDenied = (event.target as HTMLInputElement).checked;
+                } }),
+                "从新修订移除 " + policy.value.denied.length + " 条无法执行的路径拒绝规则。需要这些限制时请保留，暂不创建。",
+              ]),
             ]),
             h(TemplateAbilities, {
               options: choices.value, selected: form.available_members, loading: choicesLoading.value,

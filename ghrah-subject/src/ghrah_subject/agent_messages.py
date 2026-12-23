@@ -10,7 +10,7 @@ from ghrah_kernel.provider import ProviderResult
 from .agent_access import ProjectAgentAccess
 from .agent_store import AgentStore
 from .message_port import call_message_port
-from .rooms import Rooms
+from .service.room_directory.queries import RoomDirectoryQueries
 from .storage import SubjectError
 from .validation import resource_id
 
@@ -28,7 +28,7 @@ class AgentMessages:
         caller: KernelClient,
         access: ProjectAgentAccess,
         agents: AgentStore,
-        rooms: Rooms,
+        rooms: RoomDirectoryQueries,
     ) -> None:
         self._caller, self._access, self._agents = caller, access, agents
         self._rooms = rooms
@@ -82,8 +82,8 @@ class AgentMessages:
         project_id = instance.project_id
         self._agents.writable(project_id, target)
         if room_id is not None:
-            room = self._rooms.agent_room_delivery(project_id, sender, resource_id(room_id))
-            if room is None or room["archived"] or not room["active"]:
+            room = self._rooms.delivery(project_id, sender, resource_id(room_id))
+            if room is None or room.archived or not room.active:
                 raise SubjectError("ROOM_READ_ONLY", "发件 Room 已归档或移除该 Agent")
         return await call_message_port(
             self._caller,

@@ -16,6 +16,7 @@ from ghrah.entity.agent import (
     AgentCaller,
     AgentConfigureDTO,
     AgentCreateDTO,
+    AgentCreationGetDTO,
     AgentExecutionConfigureDTO,
     AgentGetDTO,
     AgentRetireDTO,
@@ -78,6 +79,7 @@ class AgentFacade:
                 Action.AGENT_TURN_RESUME, management.AgentTurnResumeDTO, self.agent_turn_resume
             ),
             RouteSpec(Action.AGENT_CREATE, AgentCreateDTO, self.agent_create),
+            RouteSpec(Action.AGENT_CREATION_GET, AgentCreationGetDTO, self.agent_creation_get),
             RouteSpec(Action.AGENT_GET, AgentGetDTO, self.agent_get),
             RouteSpec(Action.AGENT_CONFIGURE, AgentConfigureDTO, self.agent_configure),
             RouteSpec(
@@ -111,6 +113,15 @@ class AgentFacade:
         """创建一个受管 Agent。"""
         return as_outcome(
             self._managed_agents.create(self._caller(context), arguments), Action.AGENT_CREATE
+        )
+
+    async def agent_creation_get(
+        self, context: CallContext, arguments: AgentCreationGetDTO
+    ) -> ActionOutcome:
+        """在调用主体的命名空间查询创建回执。"""
+        return as_outcome(
+            self._managed_agents.creation_get(self._caller(context), arguments),
+            Action.AGENT_CREATION_GET,
         )
 
     async def agent_get(self, context: CallContext, arguments: AgentGetDTO) -> ActionOutcome:

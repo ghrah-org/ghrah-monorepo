@@ -1,0 +1,31 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: room_attachment_reserve
+kind: command
+description: 为可写 Room 预留上传令牌。
+semantics: 为可写 Room 预留上传令牌。
+input:
+  properties:
+    project_id: {title: Project Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    room_id: {title: Room Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+  required: [project_id, room_id]
+  title: RoomAttachmentReserveInputDTO
+  type: object
+  additionalProperties: false
+constraints: [仅浏览器入口。同时最多 64 项，有效期 300 秒。]
+http:
+- {feature: abilities, route: room-attachment-reserve, resource: /browser, method: POST, path: /api/project-room/attachment-reserve,
+  action: room_attachment_reserve}
+example: {project_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, room_id: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}
+output:
+  properties:
+    upload_token: {title: Upload Token, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+  required: [upload_token]
+  title: Reservation
+  type: object
+  additionalProperties: false
+errors: {INVALID_ARGUMENT: 附件参数无效。, ACCESS_DENIED: 入口或动作未获授权。, NOT_FOUND: 原室、附件或上传不存在或已过期。, STORAGE_UNAVAILABLE: 临时文件或存储不可用。,
+  PROJECT_ARCHIVED: 项目已归档。, ROOM_READ_ONLY: Room 已归档。, BUSY: 并行上传已达上限。}
+retry: 等待已有上传结束或过期后再预留。

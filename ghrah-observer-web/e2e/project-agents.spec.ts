@@ -1,6 +1,7 @@
 import { templateMember } from "./template-member.ts";
 import { expect, test } from "@playwright/test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { root, start, writeAgentconfManifest } from "./observer-runtime.ts";
@@ -61,19 +62,73 @@ test("按指定模板修订创建 Project Agent，受管启停保持 Workspace �
     await page.getByRole("button", { name: "迁移项目", exact: true }).click();
     await page.getByRole("button", { name: "Agent 管理", exact: true }).click();
     await page.getByRole("button", { name: "新建 Agent" }).click();
+    // 暂留默认的 v2 详情，等用户选定 v1 并输入名称后再交付。
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const delivered = Promise.withResolvers<void>();
+    await page.route("**/api/subject/agent-templates/get", async (route) => {
+      if (route.request().postDataJSON().revision !== 2) return route.continue();
+      const response = await route.fetch();
+      held.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+      delivered.resolve();
+    }, { times: 1 });
+    const history = page.waitForResponse("**/api/subject/agent-templates/revisions");
     await page.getByLabel("Agent 模板").selectOption(template.template_id);
+    const revisions = (await (await history).json()).items;
+    expect(revisions.map((row: { revision: number }) => row.revision)).toEqual([2, 1]);
+    for (const row of revisions) expect(row).not.toHaveProperty("available_members");
+    await held.promise;
+    const selected = page.waitForResponse((response) => response.url().endsWith("/agent-templates/get")
+      && response.request().postDataJSON().revision === 1);
     await page.getByLabel("模板修订").selectOption("1");
+    expect(await (await selected).json()).toMatchObject({
+      template_id: template.template_id, revision: 1, prompt: { system_prompt: "历史提示词" },
+    });
     await page.getByLabel("Agent 名称").fill("历史实例");
+    release.resolve();
+    await delivered.promise;
+    await expect(page.getByLabel("模板修订")).toHaveValue("1");
     await expect(page.getByRole("checkbox", { name: /conversation/ })).toBeChecked();
     await expect(page.getByRole("checkbox", { name: /end_task/ })).toBeChecked();
     await page.getByRole("checkbox", { name: /end_task/ }).uncheck();
     await expect(page.getByLabel("Agent 名称")).toHaveValue("历史实例");
-    await page.getByRole("button", { name: "创建 Agent", exact: true }).click();
+    // 服务端已提交，浏览器丢失首次回包。用户明确重试时复用同号。
+    const createUrl = "**/api/subject/project/project-agent-create";
+    const lost = Promise.withResolvers<{ request_id: string; agent_id: string }>();
+    await page.route(createUrl, async (route) => {
+      const response = await route.fetch();
+      const { agent_id } = await response.json();
+      lost.resolve({ request_id: route.request().postDataJSON().request_id, agent_id });
+      await route.abort();
+    }, { times: 1 });
+    const submit = page.getByRole("button", { name: "创建 Agent", exact: true });
+    await submit.click();
+    const original = await lost.promise;
+    await expect(page.getByText(/创建结果待确认/)).toBeVisible();
+    const replay = page.waitForResponse(createUrl);
+    await page.getByRole("button", { name: "按原请求重试" }).click();
+    const reply = await replay;
+    expect(reply.request().postDataJSON().request_id).toBe(original.request_id);
+    expect(await reply.json()).toMatchObject({ agent_id: original.agent_id, project_id, template_revision: 1 });
     await expect(page.getByRole("textbox", { name: "分支系统提示词", exact: true })).toHaveValue("历史提示词");
     await expect(page.getByText("模板修订 v1")).toBeVisible();
     const rows = await project("project-agent-list", { project_id });
     expect(rows.items).toHaveLength(1);
     const agent_id = rows.items[0].agent_id;
+    expect(agent_id).toBe(original.agent_id);
+    const subjectDb = new DatabaseSync(join(directory, "subject", "project.sqlite3"), { readOnly: true });
+    const coreDb = new DatabaseSync(join(directory, "core", "core.sqlite3"), { readOnly: true });
+    try {
+      const intents = subjectDb.prepare("SELECT request_id,core_request_id,agent_id FROM agent_creations").all();
+      expect(intents).toEqual([{ ...original, core_request_id: expect.any(String) }]);
+      expect(coreDb.prepare("SELECT request_id,agent_id FROM agent_creations").all())
+        .toEqual([{ request_id: intents[0]!.core_request_id, agent_id }]);
+    } finally {
+      subjectDb.close();
+      coreDb.close();
+    }
     const scope = { project_id, agent_id };
 
     async function inspect(ref: typeof converse, agent = agent_id) {
@@ -408,6 +463,142 @@ test("Observer 缺少完整授权时，AgentManager 隐藏 ActionChain 并保留
     await expect(sessions.getByText("ActionChain", { exact: true })).toHaveCount(0);
     await expect(sessions.getByRole("button", { name: "新建上下文" })).toHaveCount(0);
     await expect(sessions.getByRole("button", { name: "压缩上下文" })).toHaveCount(0);
+  } finally {
+    if (runtime) await runtime.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("登记中断后关闭页面，后台只读补登，重开后按原身份读取", async ({ page, context, request }) => {
+  const directory = await mkdtemp(join(tmpdir(), "ghrah-creation-recovery-"));
+  let runtime: Awaited<ReturnType<typeof start>> | undefined;
+  try {
+    const manifest = await writeAgentconfManifest(directory, join(directory, "agentconf.db"));
+    runtime = await start(manifest, join(directory, "control.sock"));
+    const url = runtime.url;
+    async function post(path: string, data: object) {
+      const response = await request.post(url + "/api/subject/" + path, { data });
+      expect(response.ok(), await response.text()).toBe(true);
+      return response.json();
+    }
+    const { project_id } = await post("project/project-create", { name: "恢复项目", request_id: "p" });
+    const { template_id } = await post("agent-templates/create", {
+      request_id: "t", config: { metadata: { namespace: "test", name: "recover" } },
+    });
+    async function openManager(view: typeof page) {
+      await view.goto(url);
+      await view.getByRole("button", { name: "恢复项目", exact: true }).click();
+      await view.getByRole("button", { name: "Agent 管理", exact: true }).click();
+    }
+    await openManager(page);
+    await page.getByRole("button", { name: "新建 Agent" }).click();
+    await page.getByLabel("Agent 模板").selectOption(template_id);
+    await page.getByLabel("Agent 名称").fill("恢复实例");
+    const subject = new DatabaseSync(join(directory, "subject", "project.sqlite3"));
+    const core = new DatabaseSync(join(directory, "core", "core.sqlite3"), { readOnly: true });
+    try {
+      subject.exec("CREATE TRIGGER interrupt BEFORE UPDATE OF agent_id ON agent_creations " +
+        "BEGIN SELECT RAISE(ABORT, 'interrupt'); END");
+      const response = page.waitForResponse("**/api/subject/project/project-agent-create");
+      await page.getByRole("button", { name: "创建 Agent", exact: true }).click();
+      expect(await (await response).json()).toMatchObject({
+        error: "CREATION_PENDING", effect: "PROVIDER_REPORTED_EFFECT",
+      });
+      await expect(page.getByText(/创建结果待确认.*登记结果待确认/)).toBeVisible();
+      const receipts = core.prepare("SELECT request_id,agent_id FROM agent_creations").all();
+      expect(receipts).toHaveLength(1);
+      const agent = String(receipts[0]!.agent_id);
+      const read = () => subject.prepare("SELECT core_request_id,agent_id FROM agent_creations").all();
+      expect(read()).toEqual([{ core_request_id: receipts[0]!.request_id, agent_id: null }]);
+      await page.close();
+      subject.exec("DROP TRIGGER interrupt");
+      await expect.poll(read, { timeout: 12_000 }).toEqual([
+        { core_request_id: receipts[0]!.request_id, agent_id: agent },
+      ]);
+      const reopened = await context.newPage();
+      await openManager(reopened);
+      const card = reopened.getByRole("button", { name: "恢复实例", exact: true });
+      await expect(card).toContainText(agent);
+      const details = reopened.waitForResponse("**/api/subject/project/project-agent-get");
+      await card.click();
+      expect(await (await details).json()).toMatchObject({
+        agent_id: agent, project_id, template_id, template_revision: 1, core: { instance_id: null },
+      });
+      expect(core.prepare("SELECT request_id,agent_id FROM agent_creations").all()).toEqual(receipts);
+    } finally {
+      subject.close();
+      core.close();
+    }
+  } finally {
+    if (runtime) await runtime.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("旧修订未受理时提示具体字段，修订后由用户明确切换再创建", async ({ page, request }) => {
+  const directory = await mkdtemp(join(tmpdir(), "ghrah-template-policy-"));
+  let runtime: Awaited<ReturnType<typeof start>> | undefined;
+  try {
+    const manifest = await writeAgentconfManifest(directory, join(directory, "agentconf.db"));
+    runtime = await start(manifest, join(directory, "control.sock"));
+    const url = runtime.url;
+    async function post(path: string, data: object) {
+      const response = await request.post(url + "/api/subject/" + path, { data });
+      expect(response.ok(), await response.text()).toBe(true);
+      return response.json();
+    }
+    const { project_id } = await post("project/project-create", { name: "配置项目", request_id: "p" });
+    const path = { scope: "agent", workspace_role: "default", access: "read" };
+    const { template_id } = await post("agent-templates/create", { request_id: "t", config: {
+      metadata: { namespace: "test", name: "writer" },
+      model: { model_overrides: { temperature: 0, max_tokens: 64 } },
+      context_policy: { window: { size: 256 }, overrides: { include_turn_number: true } },
+      permission_request: { auto_approve: ["sample"] },
+      path_request: [{ ...path, deny: true, subpath: "tmp" }, { ...path, deny: false, subpath: "docs" }],
+    } });
+    await page.goto(url);
+    await page.getByRole("button", { name: "配置项目", exact: true }).click();
+    await page.getByRole("button", { name: "Agent 管理", exact: true }).click();
+    await page.getByRole("button", { name: "新建 Agent" }).click();
+    await page.getByLabel("Agent 模板").selectOption(template_id);
+    const policy = page.getByRole("region", { name: "修订配置" });
+    await expect(policy).toContainText("温度 0");
+    await expect(policy).toContainText("1 条正向路径申请仅作记录");
+    await expect(policy).toContainText("context_policy.window");
+    const create = page.getByRole("button", { name: "创建 Agent", exact: true });
+    const rejected = page.waitForResponse("**/api/subject/project/project-agent-create");
+    await create.click();
+    expect(await (await rejected).json()).toMatchObject({
+      error: "TEMPLATE_CONFIG_UNSUPPORTED", effect: "PROVIDER_REPORTED_NO_EFFECT",
+    });
+    await expect(page.getByText(/path_request\[\d+\].deny/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "按原请求重试" })).toHaveCount(0);
+    await policy.getByRole("button", { name: "编辑模板最新修订" }).click();
+    const editor = page.getByRole("dialog", { name: "编辑 Agent 模板" });
+    await expect(editor.getByLabel("最大输出 Token 数")).toHaveValue("64");
+    await editor.getByRole("button", { name: /清除无法执行的窗口/ }).click();
+    await editor.getByRole("button", { name: /清除无法执行的上下文/ }).click();
+    await editor.getByLabel(/从新修订移除/).check();
+    await editor.getByRole("button", { name: "保存模板" }).click();
+    await expect(editor).toBeHidden();
+    await expect(page.getByLabel("模板修订")).toHaveValue("1");
+    await policy.getByRole("button", { name: "切换到已保存的 v2" }).click();
+    await expect(policy).toContainText("v2");
+    const second = await post("agent-templates/get", { template_id, revision: 2 });
+    expect(second).toMatchObject({ permission_request: { auto_approve: ["sample"] },
+      path_request: [{ deny: false, subpath: "docs" }], model: { model_overrides: { temperature: 0, max_tokens: 64 } } });
+    const created = page.waitForResponse("**/api/subject/project/project-agent-create");
+    await create.click();
+    const { agent_id } = await (await created).json();
+    expect(await post("project/project-agent-get", { project_id, agent_id })).toMatchObject({
+      template_revision: 2, core: { model_options: { temperature: 0, max_output_tokens: 64 } },
+    });
+    const db = new DatabaseSync(join(directory, "subject", "project.sqlite3"), { readOnly: true });
+    try {
+      expect(db.prepare("SELECT agent_id FROM agent_creations").all()).toEqual([{ agent_id }]);
+    } finally {
+      db.close();
+    }
   } finally {
     if (runtime) await runtime.stop();
     await rm(directory, { recursive: true, force: true });

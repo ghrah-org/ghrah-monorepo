@@ -197,6 +197,21 @@ function agent(value: unknown): ProjectAgent {
   };
 }
 
+/** 只接受指向本次项目和精确模板修订的稳定关系。 */
+export function createdAgent(value: unknown, input: Arguments): ProjectAgent {
+  const item = agent(value);
+  const id = /^[0-9a-f]{32}$/;
+  if (!id.test(item.agent_id) || !id.test(item.project_id) || item.project_id !== input.project_id ||
+      !item.template_id || !id.test(item.template_id) || item.template_id !== input.template_id ||
+      item.template_revision < 1 || item.template_revision !== input.template_revision) {
+    throw new TypeError("创建回执与请求不符");
+  }
+  const state = record(value).deletion_state;
+  if (state === undefined) return item;
+  if (state !== "deleting" && state !== "deleted") throw new TypeError("删除状态无效");
+  return { ...item, deletion_state: state };
+}
+
 function memberSummary(value: unknown): RoomMemberSummary {
   const summary = record(value);
   if (!Array.isArray(summary.preview)) throw new TypeError("房间成员摘要无效");
@@ -267,12 +282,20 @@ export function managementApi(host: ObserverHost) {
     templateMemberOptions: (signal: AbortSignal) => templatesApi(host).memberOptions(signal),
     projects: async (cursor: string | null, signal: AbortSignal) =>
       page(await call("project-list", { cursor, include_archived: true }, signal), project),
-    rooms: async (project_id: string, cursor: string | null, signal: AbortSignal) =>
-      page(await call("room-list", {
+    rooms: async (project_id: string, cursor: string | null, signal: AbortSignal) => {
+      const result = page(await call("room-list", {
         project_id, cursor, include_archived: true, include_member_summary: true,
-      }, signal), room),
-    room: async (project_id: string, room_id: string, signal: AbortSignal) =>
-      room(await call("room-get", { project_id, room_id, include_member_summary: true }, signal)),
+      }, signal), room);
+      signal.throwIfAborted();
+      if (result.items.some((item) => item.project_id !== project_id)) throw new TypeError("Room 项目不匹配");
+      return result;
+    },
+    room: async (project_id: string, room_id: string, signal: AbortSignal) => {
+      const result = room(await call("room-get", { project_id, room_id, include_member_summary: true }, signal));
+      signal.throwIfAborted();
+      if (result.project_id !== project_id || result.room_id !== room_id) throw new TypeError("Room 归属不匹配");
+      return result;
+    },
     roomMembers: async (project_id: string, room_id: string, cursor: string | null, signal: AbortSignal) =>
       page(await call("room-member-list", { project_id, room_id, cursor }, signal), roomMember),
     workspaces: async (project_id: string, cursor: string | null, signal: AbortSignal) =>

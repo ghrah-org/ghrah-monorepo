@@ -4,6 +4,7 @@ import { defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, shallowR
 import type { Template, TemplateCursor, TemplateSummary } from "./template-client.ts";
 import { errorMessage, identity, memberKey, templatesApi } from "./template-client.ts";
 import TemplateEditor from "./template-editor.ts";
+import { archiveTemplate } from "./template-receipts.ts";
 import { templateStyles } from "./template-styles.ts";
 
 function key(ref: TemplateCursor) {
@@ -110,6 +111,8 @@ export default defineComponent({
     }
 
     function openArchive(row: TemplateSummary) {
+      detailRequest?.abort();
+      notice.value = "";
       archiveOrigin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       archiveTarget.value = row;
       void nextTick(() => archiveCancel.value?.focus());
@@ -128,7 +131,7 @@ export default defineComponent({
       failure.value = "";
       writing.value = true;
       try {
-        await api.archive(row, life.signal);
+        await archiveTemplate(api, row, life.signal);
         if (life.signal.aborted) return;
         archiveTarget.value = null;
         notice.value = "已归档 " + identity(row);
@@ -141,7 +144,7 @@ export default defineComponent({
       } catch (error) {
         if (!life.signal.aborted) {
           archiveTarget.value = null;
-          failure.value = errorMessage(error, "归档模板失败。");
+          failure.value = errorMessage(error, "归档结果尚未确认，请刷新并查看已归档模板。");
           void nextTick(() => archiveOrigin?.focus());
         }
       } finally {

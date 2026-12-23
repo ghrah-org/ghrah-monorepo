@@ -64,6 +64,10 @@ async def invoke(
         raise ForwardError(getattr(exc, "code", "PROVIDER_UNAVAILABLE"), "UNKNOWN") from exc
     if result.error is not None or result.delivery_status != "DELIVERED":
         code = result.error.code if result.error else result.delivery_status
-        message = result.error.message if result.error and code == "TOOL_NAME_CONFLICT" else None
+        visible = code == "TOOL_NAME_CONFLICT" or (
+            action == "project_agent_create"
+            and code in {"CREATION_PENDING", "TEMPLATE_CONFIG_UNSUPPORTED"}
+        )
+        message = result.error.message if result.error and visible else None
         raise ForwardError(code, result.effect_evidence, message)
     return CallOutcome(result.value, result.effect_evidence)

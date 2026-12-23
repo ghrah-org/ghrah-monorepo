@@ -43,6 +43,7 @@ export const RoomMembersEditor = defineComponent({
       const current = new Set(
         members.data.value.items.map(({ agent_id }) => agent_id),
       );
+      if (agents.error.value || members.error.value) return [];
       return agents.data.value.items.filter(
         (agent) => !agent.archived && !current.has(agent.agent_id),
       );
@@ -58,7 +59,7 @@ export const RoomMembersEditor = defineComponent({
         project_id, room_id, agent_id: agentId, expected_revision: revision,
         ...(branchId ? { branch_id: branchId } : {}),
       }, () => {
-        if (action === "room-member-add") {
+        if (action === "room-member-add" && candidate.value === agentId) {
           candidate.value = "";
           joinChoice.value = "";
         }
@@ -68,6 +69,7 @@ export const RoomMembersEditor = defineComponent({
     function selectAgent(event: Event) {
       candidate.value = (event.target as HTMLSelectElement).value;
       joinChoice.value = "";
+      join.data.value = { items: [], next: null, revision: null };
       if (candidate.value) void join.read();
     }
 
@@ -90,7 +92,7 @@ export const RoomMembersEditor = defineComponent({
         h(
           "ul",
           { class: "project-records", "aria-label": "当前成员" },
-          members.data.value.items.map((member) =>
+          !members.error.value && members.data.value.items.map((member) =>
             h("li", { key: member.agent_id }, [
               h("span", member.name),
               member.archived && h("span", "已归档"),
@@ -140,7 +142,7 @@ export const RoomMembersEditor = defineComponent({
                 onChange: (event: Event) => { joinChoice.value = (event.target as HTMLSelectElement).value; },
               }, [
                 h("option", { value: "" }, "使用 Agent 默认分支"),
-                ...(!join.loading.value ? join.data.value.items : []).map((branch) => h("option", {
+                ...(!join.loading.value && !join.error.value ? join.data.value.items : []).map((branch) => h("option", {
                   key: branch.branch_id, value: branch.branch_id,
                 }, branch.name)),
               ])]),

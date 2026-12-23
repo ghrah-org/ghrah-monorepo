@@ -8,6 +8,7 @@ import asyncio
 import hashlib
 import time
 from contextlib import suppress
+from contextvars import ContextVar, Token
 from dataclasses import dataclass, replace
 from uuid import uuid4
 
@@ -25,6 +26,34 @@ from .rpc_payload import (
     representation,
     valid_versioned_ref,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class _ResultBudget:
+    request_id: int
+    frame: int
+    downstream: int
+    mapped: int | None
+
+
+_result_budget = ContextVar[_ResultBudget]("provider_result_budget")
+
+
+def write_result_error(size: int) -> str | None:
+    """只排除必然超限的写回执。实时占用和实际交付仍由发送路径检查。"""
+    budget = _result_budget.get()
+    reply = Envelope("response", budget.request_id, {"reported_effect": "EFFECT_OCCURRED"})
+    mode = representation(
+        size,
+        inline_budget(reply, budget.frame),
+        budget.downstream,
+        mapped=budget.mapped is not None,
+    )
+    if mode == "MESSAGE_TOO_LARGE":
+        return mode
+    if mode == "reference" and budget.mapped is not None and size > budget.mapped:
+        return "MAPPING_QUOTA_EXCEEDED"
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +80,18 @@ class FrozenResults:
         self.limits = Limits.load()
         self.items: dict[str, Snapshot] = {}
         self.used = 0
+
+    def bind_budget(self, request: Envelope, limit: int) -> Token[_ResultBudget]:
+        """在当前调用内提供已核验的预算，不保留请求正文或使用业务参数。"""
+        limits = request.meta.get(RPC_PAYLOAD, {})
+        return _result_budget.set(
+            _ResultBudget(
+                request.req_id,
+                limit,
+                limits.get("result", limit),
+                self.limits.size if "admission_generation" in limits else None,
+            )
+        )
 
     def prepare(self, request: Envelope, reply: Envelope, limit: int) -> Envelope:
         """按两跳预算选择表示，超额拒绝仍保留效果报告。"""

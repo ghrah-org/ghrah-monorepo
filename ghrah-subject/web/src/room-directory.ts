@@ -69,6 +69,11 @@ export function useRoomDirectory(api: ManagementApi) {
       pages.set(projectId, { ids: [...ids].sort(), next, paged: append || previous.paged, loading: false, error: "" });
     } catch (failure) {
       if (!request.signal.aborted) {
+        if (failure instanceof Error && "code" in failure
+            && (failure.code === "ACCESS_DENIED" || failure.code === "NOT_FOUND")) {
+          for (const [id, room] of records) if (room.project_id === projectId) records.delete(id);
+          pages.delete(projectId);
+        }
         pages.set(projectId, {
           ...(pages.get(projectId) ?? empty), loading: false,
           error: errorText(failure, "无法读取 Room 列表。"),

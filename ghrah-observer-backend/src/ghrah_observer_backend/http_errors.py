@@ -46,6 +46,8 @@ INPUT_ERRORS = {
     "WAITING_HUMAN_INPUT": 409,
     "PROJECT_ARCHIVED": 409,
     "TEMPLATE_ARCHIVED": 409,
+    "CREATION_PAUSED": 409,
+    "TEMPLATE_CONFIG_UNSUPPORTED": 422,
     "TEMPLATE_VERSION_CONFLICT": 409,
     "TOO_LARGE": 413,
     "MESSAGE_TOO_LARGE": 413,
@@ -76,7 +78,10 @@ def error(code: str, status: int) -> web.Response:
 def failure(exc: ForwardError) -> web.Response:
     """保留提供方的稳定错误码，只有允许展示的消息可以越过网关。"""
     payload = {"error": exc.code, "effect": exc.effect}
-    if exc.code == "TOOL_NAME_CONFLICT" and exc.message is not None:
+    if (
+        exc.code in {"TOOL_NAME_CONFLICT", "CREATION_PENDING", "TEMPLATE_CONFIG_UNSUPPORTED"}
+        and exc.message is not None
+    ):
         payload["message"] = exc.message
     if exc.stage is not None:
         payload["stage"] = exc.stage

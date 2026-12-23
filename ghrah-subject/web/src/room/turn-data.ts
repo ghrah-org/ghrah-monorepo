@@ -67,6 +67,19 @@ export function turnSequence(input: unknown): input is string {
   return typeof input === "string" && /^[1-9][0-9]{0,18}$/.test(input);
 }
 
+/** 同一轮次可能有多条补充投递，重新领取后也不能复用上一次的回执。 */
+export function sameExecution(left: TurnControlTarget | TurnData, right: TurnControlTarget | TurnData): boolean {
+  return left.room_id === right.room_id && left.agent_id === right.agent_id
+    && left.branch_id === right.branch_id && left.delivery_id === right.delivery_id
+    && left.turn_id === right.turn_id && left.generation === right.generation
+    && left.instance_id === right.instance_id;
+}
+
+export function sameTurn(left: TurnData, right: TurnData): boolean {
+  return sameExecution(left, right) && left.sequence === right.sequence
+    && left.message_id === right.message_id && left.client_request_id === right.client_request_id;
+}
+
 export function isTurnControlTarget(input: unknown): input is TurnControlTarget {
   return object(input) && typeof input.turn_id === "string"
     && (input.position === undefined || input.position === 0) && validAddress(input);

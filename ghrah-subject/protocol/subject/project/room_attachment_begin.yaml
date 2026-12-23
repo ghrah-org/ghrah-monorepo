@@ -1,0 +1,38 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: room_attachment_begin
+kind: command
+description: 以预留令牌和文件名开启临时上传。
+semantics: 以预留令牌和文件名开启临时上传。
+input:
+  properties:
+    upload_token: {title: Upload Token, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    filename: {title: Filename, type: string}
+  required: [upload_token, filename]
+  title: RoomAttachmentBeginInputDTO
+  type: object
+  additionalProperties: false
+constraints: [由 Observer 转交单文件和令牌，文件名最多 255 个 UTF-8 字节，不含路径。]
+http:
+- feature: abilities
+  route: room-attachment-begin
+  resource: /browser
+  method: POST
+  path: /api/project-room/attachment-upload
+  action: room_attachment_begin
+  upload: {append: room_attachment_append, finish: room_attachment_finish, abort: room_attachment_abort,
+    max_bytes: 8388608, requires_upload_token: true}
+  step: begin
+example: {upload_token: cccccccccccccccccccccccccccccccc, filename: 说明.txt}
+output:
+  properties:
+    upload_id: {title: Upload Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+  required: [upload_id]
+  title: UploadStarted
+  type: object
+  additionalProperties: false
+errors: {INVALID_ARGUMENT: 附件参数无效。, ACCESS_DENIED: 入口或动作未获授权。, NOT_FOUND: 原室、附件或上传不存在或已过期。, STORAGE_UNAVAILABLE: 临时文件或存储不可用。,
+  PROJECT_ARCHIVED: 项目已归档。, ROOM_READ_ONLY: Room 已归档。, CONFLICT: 该令牌已经开始上传。}
+retry: 取消后重新预留。

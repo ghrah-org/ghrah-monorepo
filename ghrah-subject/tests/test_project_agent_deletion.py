@@ -30,6 +30,25 @@ async def test_agent_deletion_recovers_after_core_cleanup_and_keeps_history(tmp_
             agent, ((room, history), (other, other_history)) = await _create_agent(call, workspace)
             target = {**agent, "room_id": room.room_id}
             archived = {**agent, "room_id": other.room_id}
+            third = await call(
+                "project/room-create",
+                {"project_id": room.project_id, "name": "已退出", "request_id": "third"},
+            )
+            exited = {**agent, "room_id": third["room_id"]}
+            await call("project/room-member-add", {**exited, "expected_revision": 0})
+            await call("project/room-member-remove", {**exited, "expected_revision": 1})
+
+            async def revisions() -> list[int]:
+                return [
+                    (
+                        await call(
+                            "project/room-get",
+                            {"project_id": room.project_id, "room_id": scope["room_id"]},
+                        )
+                    )["revision"]
+                    for scope in (target, archived, exited)
+                ]
+
             workspace_config = await call("project/workspace-agent-get", agent)
             await call(
                 "project/workspace-agent-configure",
@@ -80,6 +99,9 @@ async def test_agent_deletion_recovers_after_core_cleanup_and_keeps_history(tmp_
                     (room.room_id, pending["deliveries"][0]["turn_id"], pending["message_id"])
                 ]
             await call(delete_route, delete, expected_error="AGENT_BUSY")
+            assert await revisions() == [2, 1, 2]
+            with closing(sqlite3.connect(tmp_path / "subject/project.sqlite3")) as db:
+                assert not db.execute("SELECT 1 FROM agent_deletions").fetchall()
             await call("project/project-agent-start", agent)
             turn_id = await _wait_delivery(
                 core, pending["deliveries"][0]["delivery_id"], "completed"
@@ -91,6 +113,7 @@ async def test_agent_deletion_recovers_after_core_cleanup_and_keeps_history(tmp_
                 {"project_id": other.project_id, "room_id": other.room_id, "expected_revision": 1},
             )
 
+            assert await revisions() == [2, 2, 2]
             workspace_db = (
                 tmp_path / "subject/projects" / agent["project_id"] / ".ghrah-workspaces.sqlite3"
             )
@@ -136,6 +159,7 @@ async def test_agent_deletion_recovers_after_core_cleanup_and_keeps_history(tmp_
                     if info.get("deletion_state") == "deleted":
                         break
                     await asyncio.sleep(0.05)
+            assert await revisions() == [3, 3, 2]
             assert info["runtime"]["desired_state"] == "stopped"
             assert info["core"]["model_endpoint"] is None
             with closing(sqlite3.connect(workspace_db)) as db:
@@ -144,7 +168,8 @@ async def test_agent_deletion_recovers_after_core_cleanup_and_keeps_history(tmp_
                 "agent_id": agent["agent_id"],
                 "deleted": True,
             }
-            for scope in (target, archived):
+            assert await revisions() == [3, 3, 2]
+            for scope in (target, archived, exited):
                 members = {key: scope[key] for key in ("project_id", "room_id")}
                 members["include_removed"] = True
                 assert (await call("project/room-member-list", members))["items"] == []

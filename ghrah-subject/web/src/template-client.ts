@@ -33,6 +33,8 @@ export type TemplateContent = {
   communication_timeout: number;
   window: ObserverJson | null;
   overrides: ObserverJson | null;
+  path_request?: (Record<string, ObserverJson> & { deny: boolean })[];
+  permission_request?: Record<string, ObserverJson>;
   available_members: TemplateMember[];
 };
 export type Template = TemplateSummary & TemplateContent;
@@ -122,8 +124,7 @@ function nullableString(value: unknown): string | null {
 }
 
 function nullableJson(value: unknown): ObserverJson | null {
-  if (value === undefined || value === null) return null;
-  return value as ObserverJson;
+  return value === null ? null : record(value) as ObserverJson;
 }
 
 function array<T>(value: unknown, decode: (item: unknown) => T): T[] {
@@ -133,7 +134,10 @@ function array<T>(value: unknown, decode: (item: unknown) => T): T[] {
 
 function cursor(value: unknown): TemplateCursor {
   const item = record(value);
-  return { template_id: string(item.template_id), revision: number(item.revision) };
+  const template_id = string(item.template_id);
+  const revision = number(item.revision);
+  if (!template_id || !Number.isSafeInteger(revision) || revision < 1) throw new TypeError("模板修订无效");
+  return { template_id, revision };
 }
 
 function memberType(value: unknown): MemberType {
@@ -229,6 +233,11 @@ function template(value: unknown): Template {
     endpoint_name: nullableString(model.endpoint_name), model_overrides: nullableJson(model.model_overrides),
     system_prompt: string(prompt.system_prompt), max_iterations: number(policy.max_iterations),
     communication_timeout: number(policy.communication_timeout), window: nullableJson(policy.window),
+    permission_request: record(item.permission_request) as Record<string, ObserverJson>,
+    path_request: array(item.path_request, (value) => {
+      const path = record(value);
+      return { ...path as Record<string, ObserverJson>, deny: boolean(path.deny) };
+    }),
     overrides: nullableJson(policy.overrides), available_members: array(item.available_members, member),
   };
 }
@@ -245,7 +254,7 @@ function page<T, C>(value: unknown, item: (value: unknown) => T, next: (value: u
   return { items: array(data.items, item), next: data.next_cursor === null ? null : next(data.next_cursor) };
 }
 
-async function allPages<T, C>(
+export async function allPages<T, C>(
   read: (next: C | null) => Promise<{ items: T[]; next: C | null }>,
 ): Promise<T[]> {
   const items: T[] = [];
@@ -264,19 +273,43 @@ async function allPages<T, C>(
   return items;
 }
 
+function summaryPage(value: unknown, previous: TemplateCursor | null, id?: string) {
+  const result = page(value, summary, cursor);
+  const last = result.items.at(-1);
+  const next = result.next;
+  if (id && result.items.some((row) => row.template_id !== id)) throw new TypeError("模板历史归属不一致");
+  if (next && (!last || last.template_id !== next.template_id || last.revision !== next.revision ||
+    (previous?.template_id === next.template_id && previous.revision <= next.revision))) {
+    throw new TypeError("模板分页游标无效");
+  }
+  return result;
+}
+
+function detail(value: unknown, id: string, revision?: number) {
+  const item = template(value);
+  if (item.template_id !== id || (revision === undefined ? !item.is_latest : item.revision !== revision)) {
+    throw new TypeError("模板回执与所选修订不符");
+  }
+  return item;
+}
+
 export function templatesApi(host: ObserverHost) {
   const call = (action: string, body: ObserverJson, signal: AbortSignal) =>
     host.request("/api/subject/agent-templates/" + action, "POST", { body, signal });
+  const get = async (ref: { template_id: string; revision?: number }, signal: AbortSignal) => {
+    const { template_id, revision } = ref;
+    const body: ObserverJson = { template_id, ...(revision === undefined ? {} : { revision }) };
+    return detail(await call("get", body, signal), template_id, revision);
+  };
   return {
     list: async (query: string, include_archived: boolean, include_history: boolean, next: TemplateCursor | null, signal: AbortSignal) =>
-      page(await call("list", { query, include_archived, include_history, cursor: next }, signal), summary, cursor),
-    get: async (ref: TemplateCursor, signal: AbortSignal) =>
-      template(await call("get", ref, signal)),
+      summaryPage(await call("list", { query, include_archived, include_history, cursor: next }, signal), next),
+    get,
     members: async (ref: TemplateCursor, signal: AbortSignal) =>
       memberSnapshot(await call("members", ref, signal)),
     revisions: (template_id: string, signal: AbortSignal) =>
       allPages<TemplateSummary, TemplateCursor>(async (next) =>
-        page(await call("revisions", { template_id, cursor: next }, signal), summary, cursor)),
+        summaryPage(await call("revisions", { template_id, cursor: next }, signal), next, template_id)),
     create: async (request_id: string, config: TemplateContent & { namespace: string; name: string }, signal: AbortSignal) =>
       template(await call("create", {
         request_id,
@@ -292,25 +325,39 @@ export function templatesApi(host: ObserverHost) {
             window: config.window, overrides: config.overrides,
           },
           available_members: config.available_members,
+          ...(config.path_request === undefined ? {} : { path_request: config.path_request }),
         },
       }, signal)),
-    update: async (ref: TemplateCursor, config: TemplateContent, signal: AbortSignal) =>
-      template(await call("update", {
+    update: async (ref: TemplateCursor | Template, config: TemplateContent, signal: AbortSignal) =>
+      detail(await call("update", {
         template_id: ref.template_id, expected_revision: ref.revision,
         config: {
           title: config.title, description: config.description, tags: config.tags, icon: config.icon,
           deprecated: config.deprecated,
-          model: { endpoint_name: config.endpoint_name, model_overrides: config.model_overrides },
+          ...("model_overrides" in ref && config.endpoint_name === ref.endpoint_name &&
+            JSON.stringify(config.model_overrides) === JSON.stringify(ref.model_overrides) ? {} : {
+            model: { endpoint_name: config.endpoint_name, model_overrides: config.model_overrides },
+          }),
           prompt: { system_prompt: config.system_prompt },
-          context_policy: {
-            max_iterations: config.max_iterations, communication_timeout: config.communication_timeout,
-            window: config.window, overrides: config.overrides,
-          },
+          ...("window" in ref && config.max_iterations === ref.max_iterations &&
+            config.communication_timeout === ref.communication_timeout &&
+            JSON.stringify([config.window, config.overrides]) === JSON.stringify([ref.window, ref.overrides]) ? {} : {
+            context_policy: {
+              max_iterations: config.max_iterations, communication_timeout: config.communication_timeout,
+              window: config.window, overrides: config.overrides,
+            },
+          }),
           available_members: config.available_members,
+          ...(config.path_request === undefined ? {} : { path_request: config.path_request }),
         },
-      }, signal)),
-    archive: async (ref: TemplateCursor, signal: AbortSignal) =>
-      template(await call("archive", { template_id: ref.template_id, expected_revision: ref.revision }, signal)),
+      }, signal), ref.template_id, ref.revision + 1),
+    archive: async (ref: TemplateCursor, signal: AbortSignal) => {
+      const saved = detail(await call("archive", {
+        template_id: ref.template_id, expected_revision: ref.revision,
+      }, signal), ref.template_id, ref.revision);
+      if (!saved.archived_at) throw new TypeError("归档回执缺少归档时间");
+      return saved;
+    },
     endpoints: (signal: AbortSignal) => allPages<string, string>(async (next) =>
       page(await call("endpoints", { cursor: next }, signal), string, string)),
     /** 只经过 Subject 读取模板专属的包、版本和成员选项；不直连 Core 目录。 */
@@ -328,9 +375,15 @@ export function templatesApi(host: ObserverHost) {
 
 export function errorMessage(error: unknown, fallback: string) {
   const code = error instanceof Error && "code" in error ? error.code : undefined;
+  if (error instanceof Error && "effect" in error && error.effect === "PROVIDER_REPORTED_EFFECT") {
+    return "服务端已写入，暂时无法核对详情。请刷新查看，勿重复提交。";
+  }
   switch (code) {
     case "CONFLICT": return "此模板名称已使用，或模板已经归档。";
-    case "REVISION_CONFLICT": return "模板已有更新，请刷新后重试。";
+    case "REVISION_CONFLICT": return "模板已有更新，草稿已保留。请复制需要保留的内容，再查看最新修订。";
+    case "TOO_LARGE":
+    case "MESSAGE_TOO_LARGE": return "模板超过当前传输上限，请核对当前修订。";
+    case "MAPPING_QUOTA_EXCEEDED": return "当前传输额度不足，请核对模板状态。";
     case "IDEMPOTENCY_CONFLICT": return "上一次创建可能已完成，请刷新模板列表确认。";
     case "TEMPLATE_VERSION_CONFLICT": return "同一能力包只能选择一个版本，请移除重复选择。";
     case "MEMBER_UNAVAILABLE": return "模板引用的成员当前不可用，请重新选择。";

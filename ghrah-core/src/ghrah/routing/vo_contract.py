@@ -25,6 +25,7 @@ VO_TYPES: MappingProxyType[Action, type[Any]] = MappingProxyType(
         Action.AGENT_BRANCH_CREATE: vos.AgentBranchCreateVO,
         Action.AGENT_CONFIGURE: vos.AgentConfigureVO,
         Action.AGENT_CREATE: vos.AgentCreateVO,
+        Action.AGENT_CREATION_GET: vos.AgentCreationGetVO,
         Action.AGENT_EXECUTION_CONFIGURE: vos.AgentExecutionConfigureVO,
         Action.AGENT_GET: vos.AgentGetVO,
         Action.AGENT_HISTORY_EVENTS: vos.AgentHistoryEventsVO,

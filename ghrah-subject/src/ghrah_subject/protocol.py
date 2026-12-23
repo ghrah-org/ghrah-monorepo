@@ -4,7 +4,6 @@ import asyncio
 import re
 import sqlite3
 from collections.abc import Awaitable, Callable
-from dataclasses import is_dataclass
 from inspect import Signature, isawaitable, signature
 from pathlib import Path
 
@@ -19,12 +18,11 @@ from ghrah.project_runtime.manager_contract import (
     CHAIN_FORK,
     TURN_ADMISSION,
 )
-from ghrah_kernel.channel_endpoint import DataEndpoint
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
-from ghrah_kernel.provider import DownloadSource, ProviderResult
+from ghrah_kernel.provider import ProviderResult
 
-from . import agent_messages, appearance, room_attachments
+from . import agent_messages, appearance
 from .agent_access import ProjectAgentAccess
 from .agent_deletion import DELETE, AgentDeletions
 from .agent_manager_contract import (
@@ -34,14 +32,21 @@ from .agent_manager_contract import (
     TURN_ACTIONS,
 )
 from .agent_store import AgentStore
+from .bootstrap import room_attachments
+from .bootstrap.provider_host import invoke_project
+from .bootstrap.room_chat import ACTIONS as CHAT_ACTIONS
+from .bootstrap.room_chat import ARCHIVE, RESPOND, SEND, SET_DEFAULT
+from .bootstrap.room_queries import RoomQueries, room_queries
+from .bootstrap.rooms import attachment_commands, directory_dispatcher
+from .entity.common import CallContext
+from .entity.room_directory import RoomGetInputDTO
+from .legacy_handlers import unique_handlers
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import COLLECTION, MEMBER, USAGE, AgentControl, ProjectAgents
 from .projects import Projects
-from .room_chat import ACTIONS as CHAT_ACTIONS
-from .room_chat import ARCHIVE, READ, RESPOND, SEND, SET_DEFAULT, RoomChat
-from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
-from .room_members import RoomMembers
-from .rooms import Rooms
+from .routing.actions import Action
+from .routing.dispatch import Dispatcher
+from .service.room_attachments.commands import RoomAttachmentCommands
 from .storage import SubjectError, Write
 from .workspace_effects import DEFAULT_TIMEOUT, WorkspaceEffects
 from .workspace_runs import WorkspaceRuns
@@ -53,6 +58,19 @@ PATH_ID = r"[0-9a-f]{32}"
 PROJECT = rf"/projects/(?P<project_id>{PATH_ID})"
 BINDING = PROJECT + r"/agents/(?P<agent_id>[A-Za-z0-9_-]{1,128})/workspace"
 WORKSPACE_CONFIG = ("workspace_agent_get", "workspace_agent_configure")
+# 这三个动作由项目管理入口发布，切换默认分支仍受聊天入口许可约束。
+ROOM_MEMBER_ACTIONS = (
+    Action.ROOM_MEMBER_LIST.value,
+    Action.ROOM_MEMBER_ADD.value,
+    Action.ROOM_MEMBER_REMOVE.value,
+)
+ROOM_COLLECTION = (Action.ROOM_LIST.value, Action.ROOM_CREATE.value)
+ROOM_ITEM = (
+    Action.ROOM_GET.value,
+    Action.ROOM_UPDATE.value,
+    Action.ROOM_ARCHIVE.value,
+    Action.ROOM_RESTORE.value,
+)
 SCOPES = (
     (r"/", ("project_list", "project_create", agent_messages.MANAGED_SEND, TURN_ADMISSION)),
     (
@@ -66,14 +84,11 @@ SCOPES = (
             agent_messages.GET,
         ),
     ),
-    (PROJECT + r"/rooms", ("room_list", "room_create")),
+    (PROJECT + r"/rooms", ROOM_COLLECTION),
     (
         PROJECT + rf"/rooms/(?P<room_id>{PATH_ID})",
         (
-            "room_get",
-            "room_update",
-            "room_archive",
-            "room_restore",
+            *ROOM_ITEM,
             *ROOM_MEMBER_ACTIONS,
             *CHAT_ACTIONS,
             room_attachments.READ,
@@ -114,9 +129,13 @@ SCOPES += (
         ),
     ),
 )
-REQUEST_ACTIONS = frozenset(
-    {"project_create", "room_create", "workspace_attach", "project_agent_create"}
+AGENT_REQUIRED = (
+    *PROJECT_AGENT_ACTIONS,
+    *ROOM_MEMBER_ACTIONS,
+    *CHAT_ACTIONS,
+    *agent_messages.ACTIONS,
 )
+REQUEST_ACTIONS = frozenset({"project_create", "workspace_attach"})
 
 ADMISSION_WRITES = frozenset(
     (
@@ -176,15 +195,22 @@ class ProjectProtocol:
         shell_timeout: float = DEFAULT_TIMEOUT,
         data_dir: Path,
         project_data_root: Path | None = None,
-        attachments_enabled: bool = False,
         human_input_enabled: bool = False,
         lookup_endpoint: Callable[[str], Awaitable[dict | None]] | None = None,
+        dispatcher: Dispatcher | None = None,
+        queries: RoomQueries | None = None,
+        uploads: RoomAttachmentCommands | None = None,
         agent_management: tuple[KernelClient, str, dict] | None = None,
     ) -> None:
+        if agent_management and (
+            dispatcher is None or not dispatcher.enabled(Action.PROJECT_AGENT_CREATE)
+        ):
+            raise ValueError("project_agent_create 缺少受管创建服务")
         self._admission = asyncio.Lock()
         self._projects = Projects(db)
-        self._rooms = Rooms(db)
-        self.attachments = room_attachments.RoomAttachments(db, data_dir)
+        queries = queries or room_queries(db)
+        self._directory = queries.directory
+        self.attachments = uploads or attachment_commands(db, data_dir)
         self.appearance = appearance.Appearance(db)
         self.workspaces = Workspaces(db, protected, project_data_root=project_data_root)
         runs = WorkspaceRuns(self.workspaces)
@@ -193,25 +219,25 @@ class ProjectProtocol:
         self._agents = AgentStore(db)
         self.agent_deletions: AgentDeletions | None = None
         self.agent_access = ProjectAgentAccess(self._agents)
-        candidates = {
-            **self.attachments.handlers(),
-            **self.appearance.handlers(),
-            **self._projects.handlers(),
-            "room_list": self._rooms.list,
-            "room_create": self._rooms.create,
-            "room_get": self._rooms.get,
-            "room_update": self._rooms.update,
-            "room_archive": self._rooms.archive,
-            "room_restore": self._rooms.restore,
-            "workspace_list": self.workspaces.list,
-            "workspace_get": self.workspaces.get,
-            "workspace_attach": self.workspaces.attach,
-            "workspace_update": self.workspaces.update,
-            "workspace_set_default": self.workspaces.set_default,
-            "workspace_detach": self.workspaces.detach,
-            "workspace_agent_get": runs.get,
-            "workspace_agent_configure": runs.configure,
-        }
+        groups = [
+            ("Appearance", self.appearance.handlers().items()),
+            ("Projects", self._projects.handlers().items()),
+            (
+                "Workspaces",
+                (
+                    ("workspace_list", self.workspaces.list),
+                    ("workspace_get", self.workspaces.get),
+                    ("workspace_attach", self.workspaces.attach),
+                    ("workspace_update", self.workspaces.update),
+                    ("workspace_set_default", self.workspaces.set_default),
+                    ("workspace_detach", self.workspaces.detach),
+                    ("workspace_agent_get", runs.get),
+                    ("workspace_agent_configure", runs.configure),
+                ),
+            ),
+        ]
+        self._dispatcher = dispatcher or directory_dispatcher(db, queries, self.attachments)
+        self._agent_enabled = agent_management is not None
         if agent_management:
             caller, target, control = agent_management
             agents = ProjectAgents(
@@ -220,101 +246,110 @@ class ProjectProtocol:
                 caller,
                 target,
                 AgentControl(control),
-                self._rooms,
+                queries,
                 human_input_enabled=human_input_enabled,
                 lookup_endpoint=lookup_endpoint,
             )
-            candidates.update(agents.handlers())
+            groups.append(("ProjectAgents", agents.handlers().items()))
             self.agent_deletions = agents.deletions(db, self.workspaces)
-            candidates[DELETE] = self.agent_deletions.delete
-            members = RoomMembers(db, self._rooms, self._agents, agents.read_branch)
-            candidates.update(members.handlers())
-            chat = RoomChat(
-                caller,
-                self._projects.queries,
-                self._rooms,
-                members,
-                self._agents,
-                self.attachments,
-                attachments_enabled=attachments_enabled,
-                human_input_enabled=human_input_enabled,
-            )
+            groups.append(("AgentDeletions", [(DELETE, self.agent_deletions.delete)]))
             messages = agent_messages.AgentMessages(
                 caller,
                 self.agent_access,
                 self._agents,
-                self._rooms,
+                self._directory,
             )
-            candidates.update(
-                {
-                    SEND: chat.send,
-                    READ: chat.read,
-                    ARCHIVE: chat.archive,
-                    RESPOND: chat.respond,
-                    SET_DEFAULT: chat.set_default_branch,
-                    agent_messages.SEND: messages.send,
-                    agent_messages.GET: messages.get,
-                    agent_messages.MANAGED_SEND: messages.send_managed,
-                }
+            groups.append(
+                (
+                    "AgentMessages",
+                    (
+                        (agent_messages.SEND, messages.send),
+                        (agent_messages.GET, messages.get),
+                        (agent_messages.MANAGED_SEND, messages.send_managed),
+                    ),
+                )
             )
+        candidates = unique_handlers(*groups)
+        if duplicates := self._dispatcher.routes.keys() & candidates.keys():
+            raise ValueError(f"新旧分派重复动作 {sorted(duplicates)}")
         self._handlers: dict[str, tuple[Callable, Signature]] = {}
-        self._dto_handlers: dict[str, tuple[str, type]] = {}
         for action, handler in candidates.items():
-            handler_signature = signature(handler)
-            self._handlers[action] = (handler, handler_signature)
-            parameters = tuple(handler_signature.parameters.values())
-            if (
-                len(parameters) == 1
-                and isinstance(parameters[0].annotation, type)
-                and is_dataclass(parameters[0].annotation)
-            ):
-                self._dto_handlers[action] = (parameters[0].name, parameters[0].annotation)
+            self._handlers[action] = (handler, signature(handler))
+
+    def _enabled(self, action: str) -> bool:
+        if action in self._dispatcher.routes:
+            return self._dispatcher.enabled(action) and (
+                self._agent_enabled or action not in AGENT_REQUIRED
+            )
+        return action in self._handlers
+
+    @property
+    def legacy_actions(self) -> frozenset[str]:
+        """仅旧处理器，供启动时核对新旧分派的完整性。"""
+        return frozenset(self._handlers)
+
+    @property
+    def actions(self) -> frozenset[str]:
+        """装配后实际可通过项目资源调用的动作，尚未与调用者许可取交集。"""
+        _, browser = _resource(BROWSER)
+        scoped = {action for _, actions in SCOPES for action in actions}
+        return frozenset(a for a in scoped.union(browser) if self._enabled(a))
 
     def open(self, path: str, granted: list[str]) -> list[str]:
         """打开已存在的业务资源，返回入口许可和资源动作的交集。"""
         scope, actions = _resource(path)
-        allowed = [action for action in actions if action in granted and action in self._handlers]
+        allowed = [action for action in actions if action in granted and self._enabled(action)]
         if not allowed:
             raise SubjectError("ACCESS_DENIED", "调用者没有此资源的动作许可")
+        self._require_resource(scope, path)
+        return allowed
+
+    def _require_resource(self, scope: dict[str, str], path: str) -> None:
         if "room_id" in scope:
-            self._rooms.get(**scope)
+            self._directory.get(RoomGetInputDTO(**scope))
         elif "workspace_id" in scope:
             self.workspaces.get(**scope)
         elif "agent_id" in scope and path.endswith(scope["agent_id"]):
             self._agents.get(**scope)
         elif "project_id" in scope:
             self._projects.queries.status(scope["project_id"])
-        return allowed
 
-    def download_attachment(self, path: str, arguments: dict) -> DownloadSource:
-        """用已打开的 Room 资源授权读取指定附件。"""
+    def attachment_scope(self, path: str) -> dict[str, str]:
+        """下载和分块读取共用单室句柄及已装配的读权限。"""
         scope, actions = _resource(path)
-        if room_attachments.READ not in actions or scope.keys() != {"project_id", "room_id"}:
+        if (
+            room_attachments.READ not in actions
+            or not self._enabled(room_attachments.READ)
+            or scope.keys() != {"project_id", "room_id"}
+        ):
             raise SubjectError("ACCESS_DENIED", "附件下载需要 Room 资源")
-        if arguments.keys() != {"attachment_id"}:
-            raise SubjectError("INVALID_ARGUMENT", "附件下载只接受附件标识")
-        metadata, chunks = self.attachments.content(
-            **scope, attachment_id=arguments["attachment_id"]
-        )
-
-        async def send(endpoint: DataEndpoint) -> None:
-            for chunk in chunks:
-                await endpoint.write(chunk)
-
-        return DownloadSource(metadata, send)
+        return scope
 
     async def invoke(
         self, path: str, context: ProviderContext, action: str, arguments: dict
     ) -> dict | Write | ProviderResult:
         """按资源句柄限定输入并交给对应领域服务。"""
         scope, actions = _resource(path)
-        if action not in actions or action not in self._handlers:
+        if action not in actions or not self._enabled(action):
             raise SubjectError("ACCESS_DENIED", "动作不属于此管理资源")
         if not isinstance(arguments, dict) or any(
             key in arguments and arguments[key] != value for key, value in scope.items()
         ):
             raise SubjectError("INVALID_ARGUMENT", "请求与资源句柄的归属不一致")
+        if scope and ("room_id" in scope or action in ROOM_COLLECTION):
+            self._require_resource(scope, path)
         parameters = {**arguments, **scope}
+        if action in ADMISSION_WRITES:
+            async with self._admission:
+                return await self._dispatch(path, context, action, parameters)
+        return await self._dispatch(path, context, action, parameters)
+
+    async def _dispatch(
+        self, path: str, context: ProviderContext, action: str, parameters: dict
+    ) -> dict | Write | ProviderResult:
+        if action in self._dispatcher.routes:
+            ctx = CallContext(context.principal, path, context.invocation_id, context.deadline)
+            return await invoke_project(self._dispatcher, ctx, action, parameters)
         if action == TURN_ADMISSION:
             if context.principal != agent_messages.CORE_PRINCIPAL:
                 raise SubjectError("ACCESS_DENIED", "轮次准入仅供 Core 查询")
@@ -325,44 +360,28 @@ class ProjectProtocol:
             )
             parameters["project_id"] = instance.project_id
         handler, handler_signature = self._handlers[action]
-        if action in self._dto_handlers:
-            # 单参数数据实体由协议层把已认证主体和具名请求参数一起装配。
-            _, entity_type = self._dto_handlers[action]
-            try:
-                entity = (
-                    entity_type(principal=context.principal, **parameters)
-                    if action in REQUEST_ACTIONS
-                    else entity_type(**parameters)
-                )
-                handler_signature.bind(entity)
-            except TypeError as exc:
-                raise SubjectError("INVALID_ARGUMENT", "管理动作的参数不完整或多余") from exc
-            positional: tuple = (entity,)
-            keyword_parameters: dict = {}
-        else:
-            positional = (
-                (context.principal,)
-                if action in REQUEST_ACTIONS
-                else (context,)
-                if action in (*CHAT_ACTIONS, *agent_messages.ACTIONS)
-                else ()
-            )
-            try:
-                handler_signature.bind(*positional, **parameters)
-            except TypeError as exc:
-                raise SubjectError("INVALID_ARGUMENT", "管理动作的参数不完整或多余") from exc
-            keyword_parameters = parameters
+        positional = (
+            (context.principal,)
+            if action in REQUEST_ACTIONS
+            else (context,)
+            if action in agent_messages.ACTIONS
+            else ()
+        )
+        try:
+            handler_signature.bind(*positional, **parameters)
+        except TypeError as exc:
+            raise SubjectError("INVALID_ARGUMENT", "管理动作的参数不完整或多余") from exc
         if path == BROWSER and action == "workspace_agent_get":
             self._agents.get(project_id=parameters["project_id"], agent_id=parameters["agent_id"])
-        if action in ADMISSION_WRITES:
-            async with self._admission:
-                if action == "workspace_agent_configure":
-                    if path == BROWSER:
-                        self._agents.writable(parameters["project_id"], parameters["agent_id"])
-                    else:
-                        self._agents.require_not_retired(parameters["agent_id"])
-                return await self._dispatch(handler, positional, keyword_parameters)
-        return await self._dispatch(handler, positional, keyword_parameters)
+        if action == "workspace_agent_configure":
+            if path == BROWSER:
+                self._agents.writable(parameters["project_id"], parameters["agent_id"])
+            else:
+                self._agents.require_not_retired(parameters["agent_id"])
+        result = handler(*positional, **parameters)
+        if isawaitable(result):
+            return await result
+        return result
 
     async def recover(self) -> None:
         """与正常写动作串行恢复 Agent 删除。"""
@@ -372,12 +391,3 @@ class ProjectProtocol:
             await asyncio.sleep(1)
             async with self._admission:
                 await self.agent_deletions.recover_next()
-
-    @staticmethod
-    async def _dispatch(
-        handler: Callable, positional: tuple, parameters: dict
-    ) -> dict | Write | ProviderResult:
-        result = handler(*positional, **parameters)
-        if isawaitable(result):
-            return await result
-        return result

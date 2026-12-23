@@ -184,6 +184,8 @@ async def test_agent_executor_and_lifecycle_facades_preserve_action_and_permissi
         def record(caller, request):
             assert caller == AgentCaller("root", frozenset({"agent_get"}), "test-domain")
             calls.append(("managed", action, caller.permissions, request.as_wire()))
+            if action == "agent_creation_get":
+                return ActionOutcome({"request_id": request.request_id, "state": "absent"})
             return ActionOutcome({"changed": True}, "EFFECT_OCCURRED")
 
         async def stop(caller, request):
@@ -224,8 +226,12 @@ async def test_agent_executor_and_lifecycle_facades_preserve_action_and_permissi
         wire = dto.as_wire()
         calls.clear()
         result = await spec.handler(context, dto)
-        assert result.effect == "EFFECT_OCCURRED"
-        assert result.value.as_wire() == {"changed": True}
+        if spec.action is Action.AGENT_CREATION_GET:
+            assert result.effect == "NO_EFFECT"
+            assert result.value.as_wire() == {**wire, "state": "absent"}
+        else:
+            assert result.effect == "EFFECT_OCCURRED"
+            assert result.value.as_wire() == {"changed": True}
         if spec.action in CONTROL_ACTIONS:
             assert calls == [(spec.action.value, wire)]
         else:

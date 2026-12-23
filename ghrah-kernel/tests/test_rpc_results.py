@@ -22,10 +22,57 @@ from ghrah_kernel.kernel.tables import Invocation, KernelFault, ObjectRecord, Sc
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.mapping_contract import offer
 from ghrah_kernel.protocol import Envelope
-from ghrah_kernel.provider import Provider, ProviderResult
+from ghrah_kernel.provider import Provider, ProviderResult, check_write_result
 from ghrah_kernel.rpc_payload import REFERENCE, RESULTS, RPC_PAYLOAD, inline_budget
 
 SAMPLE = json.loads((ASSETS / "results.json").read_text())
+
+
+async def test_write_result_budget_is_per_invocation_and_preserves_late_effects() -> None:
+    """同一 Provider 按单次协商预检。提交后临时额度耗尽仍须报告已生效。"""
+    writes = []
+    value = "字" * 2000
+
+    async def write(context, action, arguments):
+        await asyncio.sleep(0)
+        check_write_result(value)
+        writes.append(context.invocation_id)
+        return ProviderResult(value, "EFFECT_OCCURRED")
+
+    provider = Provider(
+        Endpoint(),
+        "secret",
+        SCHEMES,
+        open_handler=lambda *_: {},
+        invoke_handler=write,
+        rpc_payload_actions={"test": {"run": ["result"]}},
+    )
+    await bind(provider)
+    mapped = invocation(2)
+    mapped.meta[RPC_PAYLOAD] = SAMPLE["provider_hint"]
+    await asyncio.gather(provider._answer(invocation(1)), provider._answer(mapped))
+    replies = {}
+    for _ in range(2):
+        reply = await provider.endpoint.outgoing.get()
+        replies[reply.req_id] = reply
+    assert replies[1].error.code == "MESSAGE_TOO_LARGE"
+    assert replies[1].meta["reported_effect"] == "NO_EFFECT"
+    assert REFERENCE in replies[2].meta and writes == ["i2"]
+    provider.results.limits = replace(provider.results.limits, size=1000)
+    over = invocation(3)
+    over.meta[RPC_PAYLOAD] = SAMPLE["provider_hint"]
+    await provider._answer(over)
+    rejected = await provider.endpoint.outgoing.get()
+    assert rejected.error.code == "MAPPING_QUOTA_EXCEEDED"
+    assert rejected.meta["reported_effect"] == "NO_EFFECT" and writes == ["i2"]
+    provider.results.limits = replace(provider.results.limits, size=9000)
+    late = invocation(4)
+    late.meta[RPC_PAYLOAD] = SAMPLE["provider_hint"]
+    await provider._answer(late)
+    failed = await provider.endpoint.outgoing.get()
+    assert failed.meta["rpc_result_error"] == "MAPPING_QUOTA_EXCEEDED"
+    assert failed.meta["reported_effect"] == "EFFECT_OCCURRED" and writes == ["i2", "i4"]
+    provider.results.clear()
 
 
 async def test_provider_freezes_only_outside_both_hop_budgets():

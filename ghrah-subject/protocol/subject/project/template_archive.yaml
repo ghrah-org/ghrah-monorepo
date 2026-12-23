@@ -1,0 +1,218 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: template_archive
+kind: command
+description: 按预期修订归档模板。
+semantics: 归档全部修订，返回最新详情。匹配修订重复归档不再写入。
+input:
+  properties:
+    template_id: {title: Template Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    expected_revision: {title: Expected Revision, type: integer, minimum: 0}
+  required: [template_id, expected_revision]
+  title: TemplateArchiveInputDTO
+  type: object
+  additionalProperties: false
+constraints: [主体与资源由句柄确定。]
+http:
+- {feature: abilities, route: template-archive, resource: /browser, method: POST, path: /api/subject/agent-templates/archive,
+  action: template_archive}
+example: {template_id: 0123456789abcdef0123456789abcdef, expected_revision: 1}
+output:
+  $defs:
+    ContextPolicy:
+      properties:
+        max_iterations: {title: Max Iterations, type: integer}
+        communication_timeout: {title: Communication Timeout, type: number}
+        window:
+          anyOf:
+          - {$ref: '#/$defs/JsonObject'}
+          - {type: 'null'}
+        overrides:
+          anyOf:
+          - {$ref: '#/$defs/Overrides'}
+          - {type: 'null'}
+      required: [max_iterations, communication_timeout, window, overrides]
+      title: ContextPolicy
+      type: object
+      additionalProperties: false
+    JsonObject: {type: object, additionalProperties: true}
+    Member:
+      properties:
+        namespace: {title: Namespace, type: string}
+        name: {title: Name, type: string}
+        member: {title: Member, type: string}
+        type:
+          enum: [operation, skill, mcp]
+          title: Type
+          type: string
+        version: {title: Version, type: string}
+        ability_type:
+          enum: [kernel, external]
+          title: Ability Type
+          type: string
+      required: [namespace, name, member, type, version, ability_type]
+      title: Member
+      type: object
+      additionalProperties: false
+    Metadata:
+      properties:
+        namespace: {title: Namespace, type: string}
+        name: {title: Name, type: string}
+        title: {title: Title, type: string}
+        tags:
+          items: {type: string}
+          title: Tags
+          type: array
+        deprecated: {title: Deprecated, type: boolean}
+        description: {title: Description, type: string}
+        icon: {title: Icon, type: string}
+      required: [namespace, name, title, tags, deprecated, description, icon]
+      title: Metadata
+      type: object
+      additionalProperties: false
+    Model:
+      properties:
+        endpoint_name:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Endpoint Name
+        model_overrides:
+          anyOf:
+          - {$ref: '#/$defs/JsonObject'}
+          - {type: 'null'}
+      required: [endpoint_name, model_overrides]
+      title: Model
+      type: object
+      additionalProperties: false
+    Overrides:
+      properties:
+        current_time_at:
+          anyOf:
+          - {const: user_turn_start, type: string}
+          - {type: 'null'}
+          title: Current Time At
+        include_turn_number: {title: Include Turn Number, type: boolean}
+        persistence:
+          anyOf:
+          - {$ref: '#/$defs/Persistence'}
+          - {type: 'null'}
+      required: [current_time_at, include_turn_number, persistence]
+      title: Overrides
+      type: object
+      additionalProperties: false
+    PathRequest:
+      properties:
+        scope:
+          enum: [agent, package]
+          title: Scope
+          type: string
+        package:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Package
+        workspace_role: {title: Workspace Role, type: string}
+        subpath: {title: Subpath, type: string}
+        access:
+          enum: [read, write]
+          title: Access
+          type: string
+        deny: {title: Deny, type: boolean}
+      required: [scope, package, workspace_role, subpath, access, deny]
+      title: PathRequest
+      type: object
+      additionalProperties: false
+    PermissionRequest:
+      properties:
+        auto_approve:
+          items: {type: string}
+          title: Auto Approve
+          type: array
+        require_approval_by_default: {title: Require Approval By Default, type: boolean}
+        safe_extra_commands:
+          items: {type: string}
+          title: Safe Extra Commands
+          type: array
+        safe_extra_sub_commands:
+          anyOf:
+          - items:
+              maxItems: 2
+              minItems: 2
+              prefixItems:
+              - {type: string}
+              - items: {type: string}
+                type: array
+              type: array
+            type: array
+          - {type: 'null'}
+          title: Safe Extra Sub Commands
+      required: [auto_approve, require_approval_by_default, safe_extra_commands, safe_extra_sub_commands]
+      title: PermissionRequest
+      type: object
+      additionalProperties: false
+    Persistence:
+      properties:
+        type:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Type
+        compress:
+          anyOf:
+          - {type: boolean}
+          - {type: 'null'}
+          title: Compress
+        auto_persist:
+          anyOf:
+          - {type: boolean}
+          - {type: 'null'}
+          title: Auto Persist
+      required: [type, compress, auto_persist]
+      title: Persistence
+      type: object
+      additionalProperties: false
+    Prompt:
+      properties:
+        system_prompt: {title: System Prompt, type: string}
+      required: [system_prompt]
+      title: Prompt
+      type: object
+      additionalProperties: false
+  properties:
+    template_id: {title: Template Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    revision: {title: Revision, type: integer, minimum: 1, maximum: 9007199254740991}
+    is_latest: {title: Is Latest, type: boolean}
+    format: {title: Format, type: string}
+    reference_count: {title: Reference Count, type: integer}
+    created_at: {title: Created At, type: string}
+    updated_at: {title: Updated At, type: string}
+    archived_at:
+      anyOf:
+      - {type: string}
+      - {type: 'null'}
+      title: Archived At
+    metadata: {$ref: '#/$defs/Metadata'}
+    model: {$ref: '#/$defs/Model'}
+    prompt: {$ref: '#/$defs/Prompt'}
+    context_policy: {$ref: '#/$defs/ContextPolicy'}
+    available_members:
+      items: {$ref: '#/$defs/Member'}
+      title: Available Members
+      type: array
+    permission_request: {$ref: '#/$defs/PermissionRequest'}
+    path_request:
+      items: {$ref: '#/$defs/PathRequest'}
+      title: Path Request
+      type: array
+  required: [template_id, revision, is_latest, format, reference_count, created_at, updated_at, archived_at,
+    metadata, model, prompt, context_policy, available_members, permission_request, path_request]
+  title: TemplateDetail
+  type: object
+  additionalProperties: false
+errors: {INVALID_ARGUMENT: 模板身份、配置、修订或请求号无效。, ACCESS_DENIED: 没有该模板动作的许可。, NOT_FOUND: 模板或修订不存在。, STORAGE_UNAVAILABLE: 存储操作失败，请核对提交结果。,
+  MESSAGE_TOO_LARGE: 请求或结果超过消息上限。, MAPPING_QUOTA_EXCEEDED: 回执超过可用映射额度。, REVISION_CONFLICT: 预期修订与最新修订不一致。}
+idempotency: 预期修订匹配时重复归档无新效果。
+retry: 结果未知时先调用 template_get 核对当前修订与归档状态。

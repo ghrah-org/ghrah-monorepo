@@ -22,6 +22,7 @@ class Action(StrEnum):
     AGENT_BRANCH_CREATE = "agent_branch_create"
     AGENT_CONFIGURE = "agent_configure"
     AGENT_CREATE = "agent_create"
+    AGENT_CREATION_GET = "agent_creation_get"
     AGENT_EXECUTION_CONFIGURE = "agent_execution_configure"
     AGENT_GET = "agent_get"
     AGENT_HISTORY_EVENTS = "agent_history_events"

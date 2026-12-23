@@ -1,12 +1,18 @@
 import json
+import sqlite3
 from contextlib import closing
+from pathlib import Path
 from sqlite3 import connect
 
 import pytest
 from agentconf import AgentsConfig
+from ghrah_subject.adapters.persistence import template_reader
+from ghrah_subject.bootstrap.composition import compose_templates
+from ghrah_subject.bootstrap.provider_host import invoke_template
+from ghrah_subject.entity.common import CallContext
 from ghrah_subject.storage import APPLICATION_ID, SCHEMA_VERSION, SubjectError, open_database
-from ghrah_subject.template_protocol import TemplateProtocol
-from ghrah_subject.template_store import Templates
+from ghrah_subject.validation import PAGE_BYTES, PAGE_SIZE
+from template_fixture import TemplateFixture
 
 MEMBER = {
     "namespace": "example",
@@ -39,7 +45,7 @@ def test_current_database_persists_resources_and_template_revisions(tmp_path):
         assert db.execute("SELECT on_restart FROM projects").fetchone()[0] == "resume"
         assert db.execute("SELECT name FROM rooms").fetchone()[0] == "房间"
         assert db.execute("SELECT name FROM project_workspaces").fetchone()[0] == "工作区"
-        store = Templates(db)
+        store = TemplateFixture(db)
         config = _config(available_members=[MEMBER], path_request=[])
         first = store.create("observer", request_id="create", config=config)
         template_id = first.value["template_id"]
@@ -129,7 +135,7 @@ def test_current_database_persists_resources_and_template_revisions(tmp_path):
         assert rows[0]["archived_at"] is not None
 
     with open_database(path) as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         assert [item["revision"] for item in store.revisions(template_id=template_id)["items"]] == [
             2,
             1,
@@ -178,7 +184,7 @@ def test_template_normalizes_members_tags_and_paths(tmp_path):
         },
     ]
     with open_database(tmp_path / "project.sqlite3") as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         value = store.create(
             "observer",
             request_id="normalized",
@@ -231,7 +237,7 @@ def test_template_normalizes_members_tags_and_paths(tmp_path):
 def test_template_rejects_two_versions_of_one_package_but_keeps_explicit_members(tmp_path):
     newer = {**MEMBER, "version": "2.0.0", "member": "example.report.other"}
     with open_database(tmp_path / "project.sqlite3") as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         with pytest.raises(SubjectError) as conflict:
             store.create(
                 "observer",
@@ -268,7 +274,7 @@ def test_template_records_explicit_kernel_versions_and_rejects_mixed_versions(tm
         "member": "ghrah.core.run_script",
     }
     with open_database(tmp_path / "project.sqlite3") as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         saved = store.create(
             "observer",
             request_id="kernel_version",
@@ -293,9 +299,134 @@ def test_template_records_explicit_kernel_versions_and_rejects_mixed_versions(tm
         assert conflict.value.code == "TEMPLATE_VERSION_CONFLICT"
 
 
+def test_summary_projection_never_reads_template_body(tmp_path: Path) -> None:
+    """限制 SQLite 读取列，确保历史存在性、游标和查询均不依赖正文。"""
+    path = tmp_path / "project.sqlite3"
+    with open_database(path) as db:
+        store = TemplateFixture(db)
+        first = store.create(
+            "observer",
+            request_id="one",
+            config=_config(
+                metadata={
+                    "namespace": "demo",
+                    "name": "sample",
+                    "title": "中文\x00标题",
+                    "tags": ["示例"],
+                }
+            ),
+        ).value
+        other = store.create("observer", request_id="two", config=_config()).value
+        db.execute("ALTER TABLE agent_templates ADD COLUMN private TEXT DEFAULT '不应泄漏'")
+        db.execute("PRAGMA query_only=ON")
+        allowed = {
+            "template_id",
+            "revision",
+            "is_latest",
+            "format",
+            "metadata",
+            "created_at",
+            "updated_at",
+            "archived_at",
+            "reference_count",
+        }
+
+        def authorize(action, table, column, database, trigger):
+            if (
+                action == sqlite3.SQLITE_READ
+                and table == "agent_templates"
+                and column not in allowed
+            ):
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        db.set_authorizer(authorize)
+        ref = {"template_id": first["template_id"]}
+        history = store.revisions(**ref)
+        assert history == store.list(query="示例")
+        (row,) = history["items"]
+        assert row.keys() == allowed
+        assert row["metadata"]["title"] == "中文\x00标题"
+        assert (
+            store.list(cursor={**ref, "revision": 1})["items"][0]["template_id"]
+            == other["template_id"]
+        )
+        for bad in [0, True, 2, 2**53]:
+            with pytest.raises(SubjectError) as failure:
+                store.list(cursor={**ref, "revision": bad})
+            assert failure.value.code == "INVALID_ARGUMENT"
+        with pytest.raises(SubjectError, match="游标"):
+            store.revisions(**ref, cursor={"template_id": other["template_id"], "revision": 1})
+        with pytest.raises(SubjectError) as missing:
+            store.revisions(template_id="0" * 32)
+        assert missing.value.code == "NOT_FOUND"
+
+
+def test_summary_pages_include_cursor_and_escaped_singletons(tmp_path: Path) -> None:
+    """满页、超预算中间项、尾项与相邻普通项均恰好一次，标签不截断。"""
+    tags = [chr(i) + chr(1) * 127 for i in range(1, 9)]
+    tags += [chr(i) + chr(1) * 127 for i in range(14, 28)]
+    tags += [str(i).zfill(2) + chr(1) * 126 for i in range(26)]
+    with open_database(tmp_path / "project.sqlite3") as db:
+        store = TemplateFixture(db)
+        expected = []
+        for i in range(25):
+            large = i in (21, 24)
+            metadata = {
+                "namespace": "a" * 100,
+                "name": "b" * 98 + str(i).zfill(2),
+                "title": chr(1) * 160 if large else "中文",
+                "tags": tags if large else [],
+            }
+            value = store.create("observer", request_id=str(i), config={"metadata": metadata}).value
+            expected.append(value["template_id"])
+        actual = []
+        lengths = []
+        cursor = None
+        for _ in expected:
+            page = store.list(cursor=cursor)
+            items = page["items"]
+            lengths.append(len(items))
+            actual.extend(item["template_id"] for item in items)
+            size = len(json.dumps(page, ensure_ascii=False).encode())
+            if size > PAGE_BYTES:
+                assert len(items) == 1 and size <= 40 * 1024
+                assert items[0]["metadata"]["tags"] == sorted(tags)
+            cursor = page["next_cursor"]
+            if cursor is None:
+                break
+            assert cursor == {"template_id": actual[-1], "revision": 1}
+        assert cursor is None and actual == expected
+        assert lengths == [PAGE_SIZE, 1, 1, 2, 1]
+
+
+def test_page_budget_includes_utf8_envelope_and_last_cursor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """正好容纳两条时保留两条，缩小一个字节就从第一条后续读。"""
+    with open_database(tmp_path / "project.sqlite3") as db:
+        store = TemplateFixture(db)
+        first = store.create("observer", request_id="one", config=_config()).value
+        ref = {"template_id": first["template_id"]}
+        for revision in (1, 2):
+            store.update(**ref, expected_revision=revision, config={"title": "中文" * 60})
+        rows = store.revisions(**ref)["items"]
+        two = {"items": rows[:2], "next_cursor": {**ref, "revision": 2}}
+        exact = len(json.dumps(two, ensure_ascii=False).encode())
+        monkeypatch.setattr(template_reader, "PAGE_BYTES", exact)
+        assert store.revisions(**ref) == two
+        monkeypatch.setattr(template_reader, "PAGE_BYTES", exact - 1)
+        first_page = store.revisions(**ref)
+        assert first_page == {"items": rows[:1], "next_cursor": {**ref, "revision": 3}}
+        assert store.revisions(**ref, cursor=first_page["next_cursor"]) == {
+            "items": rows[1:],
+            "next_cursor": None,
+        }
+
+
 def test_templates_paginates_multiple_revisions_of_same_identity(tmp_path):
     with open_database(tmp_path / "project.sqlite3") as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         value = store.create("observer", request_id="first", config=_config()).value
         template_id = value["template_id"]
         for number in range(1, 24):
@@ -310,38 +441,45 @@ def test_templates_paginates_multiple_revisions_of_same_identity(tmp_path):
         assert second["next_cursor"] is None
 
 
-def test_template_protocol_queries_members_of_latest_or_specified_revision(tmp_path):
+async def test_template_protocol_queries_members_of_latest_or_specified_revision(tmp_path):
     with open_database(tmp_path / "project.sqlite3") as db:
-        store = Templates(db)
+        store = TemplateFixture(db)
         created = store.create(
             "observer", request_id="members", config=_config(available_members=[MEMBER])
         ).value
         template_id = created["template_id"]
         store.update(template_id=template_id, expected_revision=1, config={"available_members": []})
-        conn = TemplateProtocol(store, None)
-        assert conn.invoke(
-            "observer", "template_members", {"template_id": template_id, "revision": 1}
-        ) == {
+        conn = compose_templates(
+            db, None, database=None, agentconf=None, formats=None, abilities=None
+        )
+        ctx = CallContext("observer", "agent-templates", None, None)
+        assert (
+            await invoke_template(
+                conn, ctx, "template_members", {"template_id": template_id, "revision": 1}
+            )
+        ).value == {
             "template_id": template_id,
             "revision": 1,
             "is_latest": False,
             "available_members": [MEMBER],
         }
-        assert conn.invoke("observer", "template_members", {"template_id": template_id}) == {
+        assert (
+            await invoke_template(conn, ctx, "template_members", {"template_id": template_id})
+        ).value == {
             "template_id": template_id,
             "revision": 2,
             "is_latest": True,
             "available_members": [],
         }
         with pytest.raises(SubjectError) as missing:
-            conn.invoke("observer", "template_members", {"template_id": template_id, "revision": 3})
+            await conn.invoke(ctx, "template_members", {"template_id": template_id, "revision": 3})
         assert missing.value.code == "NOT_FOUND"
         with pytest.raises(SubjectError) as invalid:
-            conn.invoke("observer", "template_members", {"template_id": template_id, "extra": True})
+            await conn.invoke(ctx, "template_members", {"template_id": template_id, "extra": True})
         assert invalid.value.code == "INVALID_ARGUMENT"
 
 
-def test_agentconf_port_only_returns_llm_endpoint_names(tmp_path):
+async def test_agentconf_port_only_returns_llm_endpoint_names(tmp_path):
     path = tmp_path / "agentconf.sqlite3"
     alias = " " + "用" * 254 + " "
     with AgentsConfig(path) as config:
@@ -353,15 +491,33 @@ def test_agentconf_port_only_returns_llm_endpoint_names(tmp_path):
             "fixture", "vector", "embedding", "openai", model_type="embedding"
         )
     with open_database(tmp_path / "project.sqlite3") as db:
-        store = Templates(db)
-        conn = TemplateProtocol(store, path)
-        assert conn.invoke("observer", "template_endpoints", {}) == {
+        store = TemplateFixture(db)
+        conn = compose_templates(
+            db, None, database=path, agentconf=None, formats=None, abilities=None
+        )
+        ctx = CallContext("observer", "agent-templates", None, None)
+        assert (await invoke_template(conn, ctx, "template_endpoints", {})).value == {
             "items": [alias, "default"],
             "next_cursor": None,
         }
-        assert conn.endpoints(cursor=alias) == {"items": ["default"], "next_cursor": None}
-        filtered = TemplateProtocol(store, path, ["openai.chat_completions"])
-        assert filtered.endpoints() == {"items": [alias], "next_cursor": None}
+        assert (
+            await invoke_template(conn, ctx, "template_endpoints", {"cursor": alias})
+        ).value == {
+            "items": ["default"],
+            "next_cursor": None,
+        }
+        filtered = compose_templates(
+            db,
+            None,
+            database=path,
+            agentconf=None,
+            formats=["openai.chat_completions"],
+            abilities=None,
+        )
+        assert (await invoke_template(filtered, ctx, "template_endpoints", {})).value == {
+            "items": [alias],
+            "next_cursor": None,
+        }
         saved = store.create(
             "observer", request_id="alias", config=_config(model={"endpoint_name": alias})
         ).value

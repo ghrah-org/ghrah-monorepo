@@ -1,80 +1,16 @@
 """Project Agent 归属、模板快照和幂等创建进度。"""
 
-import json
 import sqlite3
-from collections.abc import Sequence
-from uuid import uuid4
 
+from .adapters.persistence.creation_store import RELATIONS, relation
 from .projects import require_project
+from .serialization import encode
 from .storage import SubjectError, Write, transaction
-from .template_models import ability_package
-from .template_store import Templates
-from .validation import PAGE_SIZE, page, page_args, request_key, resource_id, revision, text
-
-_NEW_MEMBER_KEYS = {"namespace", "name", "member", "type", "version", "ability_type"}
-
-
-def _grant_member(item: dict) -> dict | None:
-    """把模板成员或实例选择映射为 Core 的精确能力授予引用。"""
-    if isinstance(item, dict) and item.keys() == _NEW_MEMBER_KEYS:
-        if item.get("ability_type") not in {"kernel", "external"}:
-            return None
-        version = item["version"]
-        if version is not None and (not isinstance(version, str) or not version.strip()):
-            return None
-        package = ability_package(item["namespace"], item["name"])
-        full = item["member"]
-        if not isinstance(full, str) or not full.startswith(package + "."):
-            return None
-        return {
-            "package": package,
-            # 仅旧修订会保存内核成员 version=null；实际启动一直使用 0.1.0。
-            "version": version if version is not None else "0.1.0",
-            "member": full[len(package) + 1 :],
-            "kind": item["type"],
-        }
-    if (
-        isinstance(item, dict)
-        and item.keys() == {"package", "version", "member", "kind"}
-        and all(isinstance(item[key], str) for key in ("package", "version", "member", "kind"))
-        and item["kind"] in {"operation", "skill", "mcp"}
-        and item["package"]
-        and item["version"]
-        and item["member"]
-    ):
-        return dict(item)
-    return None
-
-
-def _selected_members(template: list, request: Sequence[dict] | None) -> list[dict]:
-    """按模板可用成员核对实例选择，只生成 Core 的精确授予引用。"""
-    available: dict[tuple[str, str, str, str], dict] = {}
-    for entry in template:
-        grant = _grant_member(entry)
-        if grant is None:
-            raise SubjectError("INVALID_ARGUMENT", "模板成员定义无效")
-        key = grant["package"], grant["version"], grant["member"], grant["kind"]
-        available[key] = grant
-    items = available.values() if request is None else tuple(request)
-    choices = {}
-    for raw in items:
-        item = _grant_member(raw)
-        if item is None:
-            raise SubjectError("INVALID_ARGUMENT", "能力成员引用无效")
-        key = item["package"], item["version"], item["member"], item["kind"]
-        if key not in available:
-            raise SubjectError("INVALID_ARGUMENT", "所选能力不属于该模板修订")
-        if key in choices:
-            raise SubjectError("INVALID_ARGUMENT", "能力成员不能重复")
-        choices[key] = dict(available[key])
-    return [choices[key] for key in sorted(choices)]
+from .validation import PAGE_SIZE, page, page_args, resource_id, revision, text
 
 
 def _view(row: sqlite3.Row) -> dict:
-    result = {**dict(row), "archived": bool(row["archived"])}
-    if result.get("deletion_state") is None:
-        result.pop("deletion_state", None)
-    return result
+    return encode(relation(row))
 
 
 class AgentStore:
@@ -83,15 +19,11 @@ class AgentStore:
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
         db.create_function("ghrah_casefold", 1, str.casefold, deterministic=True)
-        self._templates = Templates(db)
 
     def get(self, *, project_id: str, agent_id: str) -> dict:
         """校验项目归属，读取本地记录。"""
         row = self._db.execute(
-            """SELECT a.*, CASE d.finished WHEN 0 THEN 'deleting' WHEN 1 THEN 'deleted' END
-                   AS deletion_state
-               FROM project_agents a LEFT JOIN agent_deletions d USING (agent_id)
-               WHERE a.project_id = ? AND a.agent_id = ?""",
+            RELATIONS + " WHERE a.project_id=? AND a.agent_id=?",
             (resource_id(project_id), resource_id(agent_id)),
         ).fetchone()
         if row is None:
@@ -117,12 +49,13 @@ class AgentStore:
         all_states = archive_state == "all" or (archive_state is None and include_archived)
         needle = text(query, 320, empty=True).casefold()
         rows = self._db.execute(
-            """SELECT * FROM project_agents WHERE project_id = :project AND agent_id > :after
-            AND agent_id NOT IN (SELECT agent_id FROM agent_deletions WHERE finished = 1)
+            RELATIONS
+            + """ WHERE a.project_id = :project AND a.agent_id > :after
+            AND coalesce(d.finished,0)=0
             AND (:all_states OR archived = :archive)
             AND (:needle = '' OR instr(ghrah_casefold(name), :needle)
-                 OR instr(ghrah_casefold(description), :needle) OR instr(agent_id, :needle))
-            ORDER BY agent_id LIMIT :count""",
+                 OR instr(ghrah_casefold(description), :needle) OR instr(a.agent_id, :needle))
+            ORDER BY a.agent_id LIMIT :count""",
             {
                 "project": project_id,
                 "after": after,
@@ -155,107 +88,6 @@ class AgentStore:
         """读取当前 Agent 归属所允许的项目开机恢复策略。"""
         self.writable(project, agent)
         return require_project(self._db, project)["on_restart"]
-
-    def prepare(
-        self,
-        principal: str,
-        request_id: str,
-        project_id: str,
-        template_id: str,
-        template_revision: int,
-        name: str,
-        description: str,
-        abilities: Sequence[dict] | None,
-    ) -> tuple[dict, str | None]:
-        """保存一次不可变创建输入，重试继续原有核心请求。"""
-        key = principal, request_key(request_id)
-        resource_id(project_id)
-        resource_id(template_id)
-        name, description = text(name, 160), text(description, 1600, empty=True)
-        if (
-            type(template_revision) is not int
-            or not 0 < template_revision <= 2**53 - 1
-            or (abilities is not None and (not isinstance(abilities, list) or len(abilities) > 300))
-        ):
-            raise SubjectError("INVALID_ARGUMENT", "请指定模板修订及明确选择的能力成员")
-        with transaction(self._db):
-            old = self._db.execute(
-                "SELECT * FROM agent_creations WHERE principal = ? AND request_id = ?", key
-            ).fetchone()
-            if old is None or old["agent_id"] is None:
-                require_project(self._db, project_id, writable=True)
-            snapshot = self._templates.get(template_id=template_id, revision=template_revision)
-            selected = _selected_members(snapshot["available_members"], abilities)
-            visible = _selected_members(snapshot["available_members"], None)
-            identity = {
-                "project_id": project_id,
-                "template_id": template_id,
-                "template_revision": template_revision,
-                "name": name,
-                "description": description,
-                "abilities": selected,
-            }
-            serialized = json.dumps(identity, ensure_ascii=False, sort_keys=True)
-            if old:
-                if old["input"] != serialized:
-                    raise SubjectError("IDEMPOTENCY_CONFLICT", "请求编号已用于不同创建参数")
-                return json.loads(old["payload"]), old["agent_id"]
-            if snapshot["archived_at"] is not None:
-                raise SubjectError("TEMPLATE_ARCHIVED", "请先启用模板再创建 Agent")
-            core_request = uuid4().hex
-            # 项目展示名可重名、可修改，Core 内使用本次创建的稳定名称。
-            payload = {
-                "request_id": core_request,
-                "name": f"agent-{core_request}",
-                "model_endpoint": snapshot["model"]["endpoint_name"],
-                "system_prompt": snapshot["prompt"]["system_prompt"],
-                "max_iterations": snapshot["context_policy"]["max_iterations"],
-                "communication_timeout": snapshot["context_policy"]["communication_timeout"],
-                "abilities": selected,
-                "visible_abilities": visible,
-            }
-            self._db.execute(
-                "INSERT INTO agent_creations VALUES (?, ?, ?, ?, ?, NULL)",
-                (*key, serialized, payload["request_id"], json.dumps(payload, ensure_ascii=False)),
-            )
-            return payload, None
-
-    def finish(self, core_request: str, agent_id: str) -> Write:
-        """将 Core 的稳定回执与 Project 关系一同提交。"""
-        with transaction(self._db):
-            row = self._db.execute(
-                "SELECT input, agent_id FROM agent_creations WHERE core_request_id = ?",
-                (core_request,),
-            ).fetchone()
-            assert row is not None
-            body = json.loads(row["input"])
-            project_id = body["project_id"]
-            if row["agent_id"] is not None:
-                if row["agent_id"] != agent_id:
-                    raise SubjectError("CREATION_PENDING", "Core 创建回执与已登记的 Agent 不一致")
-                return Write(self.get(project_id=project_id, agent_id=agent_id), False)
-            require_project(self._db, project_id, writable=True)
-            self._db.execute(
-                """
-                INSERT INTO project_agents (
-                    agent_id, project_id, template_id, template_revision, name, description
-                )
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    resource_id(agent_id),
-                    project_id,
-                    body["template_id"],
-                    body["template_revision"],
-                    body["name"],
-                    body["description"],
-                ),
-            )
-            self._db.execute(
-                "UPDATE agent_creations SET agent_id = ? WHERE core_request_id = ?",
-                (agent_id, core_request),
-            )
-            return Write(self.get(project_id=project_id, agent_id=agent_id), True)
 
     def update(
         self, *, project_id: str, agent_id: str, expected_revision: int, name: str, description: str

@@ -1,0 +1,557 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: room_chat_read
+kind: query
+description: 按项目和 Room 读取历史页、摘要或详情块。
+semantics: 按项目和 Room 读取普通页、摘要页或指定投递的版本化详情块。
+input:
+  $defs:
+    DeliveryDetail:
+      properties:
+        agent_id: {title: Agent Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        delivery_id: {title: Delivery Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        offset: {title: Offset, type: integer, minimum: 0}
+        version:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          default: null
+          title: Version
+      required: [agent_id, delivery_id, offset]
+      title: DeliveryDetail
+      type: object
+      additionalProperties: false
+      if:
+        properties:
+          offset: {minimum: 1}
+      then:
+        required: [version]
+        properties:
+          version: {type: string, minLength: 1}
+    TurnDetail:
+      properties:
+        agent_id: {title: Agent Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        turn_id: {title: Turn Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        offset: {title: Offset, type: integer, minimum: 0}
+        version:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          default: null
+          title: Version
+      required: [agent_id, turn_id, offset]
+      title: TurnDetail
+      type: object
+      additionalProperties: false
+      if:
+        properties:
+          offset: {minimum: 1}
+      then:
+        required: [version]
+        properties:
+          version: {type: string, minLength: 1}
+  properties:
+    project_id: {title: Project Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    room_id: {title: Room Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    before:
+      anyOf:
+      - {type: string}
+      - {type: 'null'}
+      default: null
+      title: Before
+      pattern: ^[0-9]{1,19}$
+    summary: {default: false, title: Summary, type: boolean}
+    detail:
+      anyOf:
+      - {$ref: '#/$defs/DeliveryDetail'}
+      - {$ref: '#/$defs/TurnDetail'}
+      - {type: 'null'}
+      default: null
+      title: Detail
+  required: [project_id, room_id]
+  title: RoomChatReadInputDTO
+  type: object
+  additionalProperties: false
+  if:
+    required: [detail]
+    properties:
+      detail: {type: object}
+  then:
+    properties:
+      summary: {const: false}
+      before: {type: 'null'}
+constraints: [单室句柄可省略路径标识。游标和归档边界为十进制字符串，保留原页顺序。, 详情不与分页或摘要混用。指定 Agent 与轮次号或投递号之一，非首块沿用原版本和字节偏移。, 查询不建立新的投递或轮次关联。]
+http:
+- {feature: abilities, route: room-chat-read, resource: /browser, method: POST, path: /api/project-room/transcript,
+  action: room_chat_read}
+example: {project_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, room_id: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, summary: true}
+output:
+  $defs:
+    Ask:
+      properties:
+        request_id: {title: Request Id, type: string}
+        expires_at: {title: Expires At, type: integer}
+        questions:
+          items: {$ref: '#/$defs/Question'}
+          title: Questions
+          type: array
+      required: [request_id, expires_at, questions]
+      title: Ask
+      type: object
+      additionalProperties: false
+    AttachmentBlock:
+      properties:
+        type:
+          enum: [image, file]
+          title: Type
+          type: string
+        attachment_id: {title: Attachment Id, type: string}
+      required: [type, attachment_id]
+      title: AttachmentBlock
+      type: object
+      additionalProperties: false
+    DetailBlock:
+      properties:
+        version: {title: Version, type: string}
+        offset: {title: Offset, type: integer, minimum: 0}
+        next_offset:
+          anyOf:
+          - {type: integer}
+          - {type: 'null'}
+          title: Next Offset
+        data: {title: Data, type: string, contentEncoding: base64, minLength: 4, maxLength: 32768}
+      required: [version, offset, next_offset, data]
+      title: DetailBlock
+      type: object
+      additionalProperties: false
+    HistoryPage:
+      properties:
+        project_id: {title: Project Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        room_id: {title: Room Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        title: {title: Title, type: string}
+        read_only: {title: Read Only, type: boolean}
+        attachments_enabled: {title: Attachments Enabled, type: boolean}
+        human_input_enabled: {title: Human Input Enabled, type: boolean}
+        next_before:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Next Before
+          pattern: ^[0-9]{1,19}$
+        archive_through: {title: Archive Through, type: string, pattern: '^[0-9]{1,19}$'}
+        turns:
+          items:
+            anyOf:
+            - {$ref: '#/$defs/HistoryTurn'}
+            - {$ref: '#/$defs/TurnSummary'}
+          title: Turns
+          type: array
+      required: [project_id, room_id, title, read_only, attachments_enabled, human_input_enabled, next_before,
+        archive_through, turns]
+      title: HistoryPage
+      type: object
+      additionalProperties: false
+    HistoryTurn:
+      properties:
+        turn_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Turn Id
+          pattern: ^[0-9a-f]{32}$
+          maxLength: 32
+        delivery_id: {title: Delivery Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        agent_id: {title: Agent Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        branch_id: {title: Branch Id, type: string}
+        instance_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Instance Id
+        generation: {title: Generation, type: integer}
+        purpose: {title: Purpose, type: string}
+        target_turn_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Target Turn Id
+        iteration:
+          anyOf:
+          - {type: integer}
+          - {type: 'null'}
+          title: Iteration
+        position:
+          anyOf:
+          - {type: integer}
+          - {type: 'null'}
+          title: Position
+        state: {title: State, type: string}
+        pause_mode:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Pause Mode
+        error:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Error
+        sequence: {title: Sequence, type: string, pattern: '^[0-9]{1,19}$'}
+        message_id: {title: Message Id, type: string}
+        client_request_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Client Request Id
+        text: {title: Text, type: string}
+        submitted_at:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Submitted At
+        started_at:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Started At
+        finished_at:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Finished At
+        reply:
+          anyOf:
+          - {$ref: '#/$defs/Reply'}
+          - {type: 'null'}
+        sender_branch_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Sender Branch Id
+        sender_turn_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Sender Turn Id
+        blocks:
+          items:
+            anyOf:
+            - {$ref: '#/$defs/TextBlock'}
+            - {$ref: '#/$defs/AttachmentBlock'}
+          title: Blocks
+          type: array
+        room_id: {title: Room Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        agent_name: {title: Agent Name, type: string}
+        tool_calls:
+          anyOf:
+          - items: {$ref: '#/$defs/ToolStatus'}
+            type: array
+          - {type: 'null'}
+          default: null
+          title: Tool Calls
+        human_input:
+          anyOf:
+          - {$ref: '#/$defs/Ask'}
+          - {$ref: '#/$defs/WriteApproval'}
+          - {$ref: '#/$defs/ShellApproval'}
+          - {$ref: '#/$defs/OperationApproval'}
+          - {type: 'null'}
+          default: null
+          title: Human Input
+      required: [turn_id, delivery_id, agent_id, branch_id, instance_id, generation, purpose, target_turn_id,
+        iteration, position, state, pause_mode, error, sequence, message_id, client_request_id, text,
+        submitted_at, started_at, finished_at, reply, sender_branch_id, sender_turn_id, blocks, room_id,
+        agent_name]
+      title: HistoryTurn
+      type: object
+      additionalProperties: false
+    OperationApproval:
+      properties:
+        kind: {const: operation_request, title: Kind, type: string}
+        principal: {title: Principal, type: string}
+        operation: {title: Operation, type: string}
+        effects:
+          items: {type: string}
+          title: Effects
+          type: array
+        target: {title: Target, type: string}
+        impact: {title: Impact, type: string}
+        request_id: {title: Request Id, type: string}
+        expires_at: {title: Expires At, type: integer}
+        request_reason:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          default: null
+          title: Request Reason
+        reason:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          default: null
+          title: Reason
+      required: [kind, principal, operation, effects, target, impact, request_id, expires_at]
+      title: OperationApproval
+      type: object
+      additionalProperties: false
+    Option:
+      properties:
+        label: {title: Label, type: string}
+        value: {title: Value, type: string}
+        description:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          default: null
+          title: Description
+      required: [label, value]
+      title: Option
+      type: object
+      additionalProperties: false
+    Question:
+      properties:
+        id: {title: Id, type: string}
+        kind:
+          enum: [text, choice]
+          title: Kind
+          type: string
+        prompt: {title: Prompt, type: string}
+        options:
+          anyOf:
+          - items: {$ref: '#/$defs/Option'}
+            type: array
+          - {type: 'null'}
+          default: null
+          title: Options
+        multiple:
+          anyOf:
+          - {type: boolean}
+          - {type: 'null'}
+          default: null
+          title: Multiple
+        allow_other:
+          anyOf:
+          - {type: boolean}
+          - {type: 'null'}
+          default: null
+          title: Allow Other
+      required: [id, kind, prompt]
+      title: Question
+      type: object
+      additionalProperties: false
+    Reply:
+      properties:
+        message_id: {title: Message Id, type: string}
+        text: {title: Text, type: string}
+      required: [message_id, text]
+      title: Reply
+      type: object
+      additionalProperties: false
+    ShellApproval:
+      properties:
+        kind: {const: workspace_shell, title: Kind, type: string}
+        command: {title: Command, type: string}
+        cwd: {title: Cwd, type: string}
+        read_roots:
+          items: {type: string}
+          title: Read Roots
+          type: array
+        write_roots:
+          items: {type: string}
+          title: Write Roots
+          type: array
+        timeout_ms: {title: Timeout Ms, type: integer}
+        request_id: {title: Request Id, type: string}
+        expires_at: {title: Expires At, type: integer}
+        request_reason:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          default: null
+          title: Request Reason
+        reason:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          default: null
+          title: Reason
+      required: [kind, command, cwd, read_roots, write_roots, timeout_ms, request_id, expires_at]
+      title: ShellApproval
+      type: object
+      additionalProperties: false
+    SummaryPage:
+      properties:
+        project_id: {title: Project Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        room_id: {title: Room Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        title: {title: Title, type: string}
+        read_only: {title: Read Only, type: boolean}
+        attachments_enabled: {title: Attachments Enabled, type: boolean}
+        human_input_enabled: {title: Human Input Enabled, type: boolean}
+        next_before:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Next Before
+          pattern: ^[0-9]{1,19}$
+        archive_through: {title: Archive Through, type: string, pattern: '^[0-9]{1,19}$'}
+        turns:
+          items: {$ref: '#/$defs/TurnSummary'}
+          title: Turns
+          type: array
+      required: [project_id, room_id, title, read_only, attachments_enabled, human_input_enabled, next_before,
+        archive_through, turns]
+      title: SummaryPage
+      type: object
+      additionalProperties: false
+    TextBlock:
+      properties:
+        type: {const: text, title: Type, type: string}
+        text: {title: Text, type: string}
+      required: [type, text]
+      title: TextBlock
+      type: object
+      additionalProperties: false
+    ToolStatus:
+      properties:
+        call_id: {title: Call Id, type: string}
+        name: {title: Name, type: string}
+        state: {title: State, type: string}
+        error:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Error
+        target_ref:
+          anyOf:
+          - {$ref: '#/$defs/ToolTarget'}
+          - {type: 'null'}
+          default: null
+      required: [call_id, name, state, error]
+      title: ToolStatus
+      type: object
+      additionalProperties: false
+    ToolTarget:
+      properties:
+        package: {title: Package, type: string}
+        version: {title: Version, type: string}
+        member: {title: Member, type: string}
+      required: [package, version, member]
+      title: ToolTarget
+      type: object
+      additionalProperties: false
+    TurnSummary:
+      properties:
+        turn_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Turn Id
+          pattern: ^[0-9a-f]{32}$
+          maxLength: 32
+        delivery_id: {title: Delivery Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        agent_id: {title: Agent Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        branch_id: {title: Branch Id, type: string}
+        instance_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Instance Id
+        generation: {title: Generation, type: integer}
+        purpose: {title: Purpose, type: string}
+        target_turn_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Target Turn Id
+        iteration:
+          anyOf:
+          - {type: integer}
+          - {type: 'null'}
+          title: Iteration
+        position:
+          anyOf:
+          - {type: integer}
+          - {type: 'null'}
+          title: Position
+        state: {title: State, type: string}
+        pause_mode:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Pause Mode
+        error:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Error
+        sequence: {title: Sequence, type: string, pattern: '^[0-9]{1,19}$'}
+        message_id: {title: Message Id, type: string}
+        client_request_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Client Request Id
+        text: {title: Text, type: string}
+        submitted_at:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Submitted At
+        started_at:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Started At
+        finished_at:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Finished At
+        reply:
+          anyOf:
+          - {$ref: '#/$defs/Reply'}
+          - {type: 'null'}
+        room_id: {title: Room Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        agent_name: {title: Agent Name, type: string}
+        detail_pending: {const: true, title: Detail Pending, type: boolean}
+      required: [turn_id, delivery_id, agent_id, branch_id, instance_id, generation, purpose, target_turn_id,
+        iteration, position, state, pause_mode, error, sequence, message_id, client_request_id, text,
+        submitted_at, started_at, finished_at, reply, room_id, agent_name, detail_pending]
+      title: TurnSummary
+      type: object
+      additionalProperties: false
+    WriteApproval:
+      properties:
+        kind: {const: workspace_write, title: Kind, type: string}
+        file_path: {title: File Path, type: string}
+        bytes: {title: Bytes, type: integer}
+        overwrite: {title: Overwrite, type: boolean}
+        preview: {title: Preview, type: string}
+        truncated: {title: Truncated, type: boolean}
+        request_id: {title: Request Id, type: string}
+        expires_at: {title: Expires At, type: integer}
+        request_reason:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          default: null
+          title: Request Reason
+        reason:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          default: null
+          title: Reason
+      required: [kind, file_path, bytes, overwrite, preview, truncated, request_id, expires_at]
+      title: WriteApproval
+      type: object
+      additionalProperties: false
+  anyOf:
+  - {$ref: '#/$defs/HistoryPage'}
+  - {$ref: '#/$defs/SummaryPage'}
+  - {$ref: '#/$defs/DetailBlock'}
+errors: {INVALID_ARGUMENT: 历史参数无效。, NOT_FOUND: 室内未找到目标。, ACCESS_DENIED: 入口未授权。, CORE_UNAVAILABLE: 历史未确认。,
+  STALE_REFERENCE: 详情版本已变化。, STORAGE_UNAVAILABLE: 读取失败。}
+retry: 版本失效时丢弃旧块，从偏移 0 取得新版本。

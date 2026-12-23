@@ -20,7 +20,7 @@ from ghrah.project_runtime.manager_contract import (
     CHAIN_TURN,
     TURN_ADMISSION,
 )
-from ghrah_kernel.provider import ProviderResult
+from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .agent_manager_contract import (
     BRANCH_CREATE,
@@ -30,7 +30,11 @@ from .agent_manager_contract import (
     TURN_RESUME,
 )
 from .agent_store import AgentStore
-from .rooms import Rooms
+from .bootstrap.room_queries import RoomQueries
+from .entity.room_directory import RoomGetInputDTO
+from .entity.room_history import TurnData, TurnStatus
+from .legacy_handlers import unique_handlers
+from .serialization import encode, project_fields
 from .storage import SubjectError
 from .validation import resource_id
 
@@ -41,7 +45,7 @@ class AgentManager:
     def __init__(
         self,
         store: AgentStore,
-        rooms: Rooms,
+        rooms: RoomQueries,
         core: Callable[[str, dict], Awaitable[dict]],
         *,
         human_input_enabled: bool = False,
@@ -53,32 +57,41 @@ class AgentManager:
 
     def handlers(self) -> dict:
         """返回 AgentManager 专用的链读取和能力动作。"""
-        return {
-            **{
-                action: partial(self.branch_read, action)
-                for action in (*CHAIN_READS, BRANCH_CONFIGURATION, BRANCH_TRANSCRIPT)
-                if action not in (CHAIN_BRANCHES, CHAIN_TOPOLOGY)
-            },
-            CHAIN_BRANCHES: self.branches,
-            CHAIN_TOPOLOGY: self.topology,
-            BRANCH_DIRECTORY: self.directory,
-            BRANCH_CREATE: self.create_branch,
-            BRANCH_UPDATE: partial(self.branch_write, BRANCH_UPDATE),
-            EXECUTION_CONFIGURE: partial(self.agent_write, EXECUTION_CONFIGURE),
-            BRANCH_COMPACTION_STATUS: partial(self.branch_read, BRANCH_COMPACTION_STATUS),
-            TURN_ADMISSION: self.turn_admission,
-            **{
-                action: partial(self.branch_write, action)
-                for action in (
-                    BRANCH_COMPACT,
-                    CHAIN_FORK,
-                    BRANCH_CONFIGURE,
-                    *TURN_ACTIONS,
-                )
-            },
-            ABILITY_LIST: self.abilities,
-            **{action: partial(self.agent_write, action) for action in ABILITY_WRITES},
-        }
+        return unique_handlers(
+            (
+                "branch_read",
+                (
+                    (action, partial(self.branch_read, action))
+                    for action in (*CHAIN_READS, BRANCH_CONFIGURATION, BRANCH_TRANSCRIPT)
+                    if action not in (CHAIN_BRANCHES, CHAIN_TOPOLOGY)
+                ),
+            ),
+            (
+                "AgentManager",
+                (
+                    (CHAIN_BRANCHES, self.branches),
+                    (CHAIN_TOPOLOGY, self.topology),
+                    (BRANCH_DIRECTORY, self.directory),
+                    (BRANCH_CREATE, self.create_branch),
+                    (BRANCH_UPDATE, partial(self.branch_write, BRANCH_UPDATE)),
+                    (EXECUTION_CONFIGURE, partial(self.agent_write, EXECUTION_CONFIGURE)),
+                    (BRANCH_COMPACTION_STATUS, partial(self.branch_read, BRANCH_COMPACTION_STATUS)),
+                    (TURN_ADMISSION, self.turn_admission),
+                    (ABILITY_LIST, self.abilities),
+                ),
+            ),
+            (
+                "branch_write",
+                (
+                    (action, partial(self.branch_write, action))
+                    for action in (BRANCH_COMPACT, CHAIN_FORK, BRANCH_CONFIGURE, *TURN_ACTIONS)
+                ),
+            ),
+            (
+                "agent_write",
+                ((action, partial(self.agent_write, action)) for action in ABILITY_WRITES),
+            ),
+        )
 
     async def branches(
         self,
@@ -118,20 +131,22 @@ class AgentManager:
             arguments["branch_id"] = resource_id(branch_id)
         if join_room_id is not None:
             self._store.writable(project_id, agent_id)
-            self._rooms.get(project_id=project_id, room_id=resource_id(join_room_id))
+            self._rooms.directory.get(RoomGetInputDTO(project_id, join_room_id))
             if room_id is not None or branch_id is not None:
                 raise SubjectError("INVALID_ARGUMENT", "入会只使用一个 Room 范围")
             return await self._core(BRANCH_DIRECTORY, arguments)
         if room_id is not None:
-            delivery = self._rooms.agent_room_delivery(project_id, agent_id, resource_id(room_id))
+            delivery = self._rooms.directory.delivery(project_id, agent_id, resource_id(room_id))
             if delivery is None:
                 raise SubjectError("NOT_FOUND", "该 Agent 不是此 Room 的成员")
             result = await self._core(BRANCH_DIRECTORY, arguments)
-            return {**result, "room_delivery": delivery}
+            return {**result, "room_delivery": encode(delivery)}
         result = await self._core(BRANCH_DIRECTORY, arguments)
         return {
             **result,
-            "room_deliveries": self._rooms.agent_room_deliveries(project_id, agent_id),
+            "room_deliveries": [
+                encode(item) for item in self._rooms.directory.deliveries(project_id, agent_id)
+            ],
         }
 
     async def topology(self, *, project_id: str, agent_id: str, branches: list) -> dict:
@@ -185,12 +200,12 @@ class AgentManager:
             self._store.get(project_id=project_id, agent_id=agent_id)
         if room_id is not None:
             room_id = resource_id(room_id)
-            delivery = self._rooms.agent_room_delivery(project_id, agent_id, room_id)
+            delivery = self._rooms.directory.delivery(project_id, agent_id, room_id)
             if delivery is None:
                 raise SubjectError("NOT_FOUND", "该 Agent 不是此 Room 的成员")
-            if write and delivery["archived"]:
+            if write and delivery.archived:
                 raise SubjectError("ROOM_ARCHIVED", "请先恢复已归档的 Room")
-            if require_active and not delivery["active"]:
+            if require_active and not delivery.active:
                 raise SubjectError("ROOM_READ_ONLY", "该 Agent 已退出原 Room")
 
     async def create_branch(
@@ -231,24 +246,55 @@ class AgentManager:
             action == BRANCH_UPDATE
             and arguments.get("archive") is True
             and any(
-                room["default_branch_id"] == arguments.get("branch_id")
-                for room in self._rooms.agent_room_deliveries(project_id, agent_id)
+                room.default_branch_id == arguments.get("branch_id")
+                for room in self._rooms.directory.deliveries(project_id, agent_id)
             )
         ):
             raise SubjectError("BRANCH_DEFAULT", "请先切换 Room 默认分支")
         control = TURN_ACTIONS.get(action)
         if control and room_id is not None and arguments.get("turn_id") is not None:
-            self._rooms.require_control_delivery(
-                room_id, agent_id, arguments.get("branch_id"), arguments.get("delivery_id")
-            )
+            self._rooms.origins.require_control(project_id, room_id, agent_id, arguments)
         result = await self._core(control or action, {**arguments, "agent_id": agent_id})
-        if control and result.get("turn_id"):
-            original = self._rooms.turn_room(agent_id, result, room_id=room_id)
-            if room_id is not None and original is None and arguments.get("turn_id") is None:
-                # 仅按分支查询时，不能泄漏共享分支上其他 Room 的执行状态。
-                return ProviderResult({"state": "idle", "changed": False}, "NO_EFFECT")
-            result = {**result, "room_id": original}
+        if control:
+            return self._control_result(project_id, agent_id, room_id, arguments, result)
         return ProviderResult(result, "EFFECT_OCCURRED" if result["changed"] else "NO_EFFECT")
+
+    def _control_result(
+        self, project_id: str, agent_id: str, room_id: str | None, target: dict, result: dict
+    ) -> ProviderResult:
+        probe = target.get("turn_id") is None
+        origin = self._rooms.origins.lookup(project_id, agent_id, result, room_id=room_id)
+        if probe and (not result.get("turn_id") or (room_id is not None and origin is None)):
+            return ProviderResult({"state": "idle", "changed": False}, "NO_EFFECT")
+        if (
+            result.get("branch_id") != target.get("branch_id")
+            or result.get("agent_id") != agent_id
+            or (
+                not probe
+                and (
+                    result.get("turn_id") != target["turn_id"]
+                    or result.get("delivery_id") != target.get("delivery_id")
+                    or result.get("position") != 0
+                    or (room_id is not None and origin is None)
+                )
+            )
+        ):
+            raise ProviderFault(
+                "CORE_UNAVAILABLE",
+                "控制回执与原投递不一致",
+                effect="NO_EFFECT" if probe else "UNKNOWN",
+            )
+        try:
+            status = encode(project_fields(TurnStatus if probe else TurnData, result))
+        except (ValueError, TypeError) as exc:
+            raise ProviderFault(
+                "CORE_UNAVAILABLE", "无法核对轮次状态", effect="NO_EFFECT" if probe else "UNKNOWN"
+            ) from exc
+        changed = not probe and result["changed"]
+        return ProviderResult(
+            {**status, "room_id": origin, "changed": changed},
+            "EFFECT_OCCURRED" if changed else "NO_EFFECT",
+        )
 
     def turn_admission(
         self, *, project_id: str, agent_id: str, branch_id: str, room_id: str | None

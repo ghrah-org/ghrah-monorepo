@@ -1,0 +1,84 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: room_list
+kind: query
+description: 分页读取项目的 Room 目录。
+semantics: 按 Room ID 升序列出项目下的室，默认隐藏已归档室。
+input:
+  properties:
+    project_id: {title: Project Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    cursor:
+      anyOf:
+      - {type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+      - {type: 'null'}
+      default: null
+      title: Cursor
+    limit: {default: 20, title: Limit, type: integer, minimum: 1, maximum: 20}
+    include_archived: {default: false, title: Include Archived, type: boolean}
+    include_member_summary: {default: false, title: Include Member Summary, type: boolean}
+  required: [project_id]
+  title: RoomListInputDTO
+  type: object
+  additionalProperties: false
+constraints: ['浏览器提供完整标识。使用 /projects/{project_id}/rooms 句柄可省略路径中的标识，同名字段须一致。', 每页条目合计最多 38000 字节。按 next_cursor
+    续页，直到为 null。, 仅按需附带成员摘要，统计当前未进入删除流程的活动关系，按 Agent ID 最多预览 4 人。]
+http:
+- {feature: abilities, route: room-list, resource: /browser, method: POST, path: /api/subject/project/room-list,
+  action: room_list}
+- {feature: project, route: room-list, resource: /browser, method: POST, path: /api/subject/project/room-list,
+  action: room_list}
+example: {project_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, limit: 10, include_member_summary: true}
+output:
+  $defs:
+    MemberPreview:
+      properties:
+        agent_id: {title: Agent Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        name: {title: Name, type: string}
+      required: [agent_id, name]
+      title: MemberPreview
+      type: object
+      additionalProperties: false
+    MemberSummary:
+      properties:
+        count: {title: Count, type: integer, minimum: 0}
+        preview:
+          items: {$ref: '#/$defs/MemberPreview'}
+          title: Preview
+          type: array
+          maxItems: 4
+      required: [count, preview]
+      title: MemberSummary
+      type: object
+      additionalProperties: false
+    RoomItem:
+      properties:
+        room_id: {title: Room Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        project_id: {title: Project Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+        name: {title: Name, type: string}
+        archived: {title: Archived, type: boolean}
+        revision: {title: Revision, type: integer, minimum: 0}
+        member_summary: {$ref: '#/$defs/MemberSummary'}
+      required: [room_id, project_id, name, archived, revision]
+      title: RoomItem
+      type: object
+      additionalProperties: false
+  properties:
+    items:
+      items: {$ref: '#/$defs/RoomItem'}
+      title: Items
+      type: array
+      maxItems: 20
+    next_cursor:
+      anyOf:
+      - {type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+      - {type: 'null'}
+      title: Next Cursor
+  required: [items, next_cursor]
+  title: RoomListOutputDTO
+  type: object
+  additionalProperties: false
+errors: {INVALID_ARGUMENT: 标识、筛选条件或分页参数无效。, NOT_FOUND: 项目或指定 Room 不存在。, ACCESS_DENIED: 资源或动作未获授权。, STORAGE_UNAVAILABLE: 存储读取失败。,
+  RECORD_TOO_LARGE: 单条记录超过分页预算。}
+retry: 可使用相同参数重新查询。

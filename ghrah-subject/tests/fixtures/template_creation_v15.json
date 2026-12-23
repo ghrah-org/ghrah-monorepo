@@ -1,0 +1,100 @@
+{
+  "config": {
+    "metadata": {
+      "namespace": "demo",
+      "name": "writer"
+    },
+    "model": {
+      "endpoint_name": "fixture-model",
+      "model_overrides": {
+        "temperature": 0.28
+      }
+    },
+    "prompt": {
+      "system_prompt": "第一版"
+    },
+    "context_policy": {
+      "window": {
+        "size": 256
+      },
+      "overrides": {
+        "include_turn_number": true
+      }
+    },
+    "available_members": [
+      {
+        "namespace": "ghrah",
+        "name": "core",
+        "member": "ghrah.core.end_task",
+        "type": "operation",
+        "version": null,
+        "ability_type": "kernel"
+      }
+    ],
+    "permission_request": {
+      "auto_approve": [
+        "sample"
+      ]
+    },
+    "path_request": [
+      {
+        "scope": "agent",
+        "workspace_role": "default",
+        "subpath": "tmp",
+        "access": "write",
+        "deny": true
+      }
+    ]
+  },
+  "requests": {
+    "principal": "observer",
+    "action": "template_create",
+    "request_id": "t",
+    "arguments": "{\"available_members\": [{\"ability_type\": \"kernel\", \"member\": \"ghrah.core.end_task\", \"name\": \"core\", \"namespace\": \"ghrah\", \"type\": \"operation\", \"version\": \"0.1.0\"}], \"context_policy\": {\"communication_timeout\": 300.0, \"max_iterations\": -1, \"overrides\": {\"current_time_at\": null, \"include_turn_number\": true, \"persistence\": null}, \"window\": {\"size\": 256}}, \"metadata\": {\"deprecated\": false, \"description\": \"\", \"icon\": \"\", \"name\": \"writer\", \"namespace\": \"demo\", \"tags\": [], \"title\": \"\"}, \"model\": {\"endpoint_name\": \"fixture-model\", \"model_overrides\": {\"temperature\": 0.28}}, \"path_request\": [{\"access\": \"write\", \"deny\": true, \"package\": null, \"scope\": \"agent\", \"subpath\": \"tmp\", \"workspace_role\": \"default\"}], \"permission_request\": {\"auto_approve\": [\"sample\"], \"require_approval_by_default\": true, \"safe_extra_commands\": [], \"safe_extra_sub_commands\": null}, \"prompt\": {\"system_prompt\": \"第一版\"}}",
+    "result": "{\"format\": \"ghrah.agent-templates.v1\", \"template_id\": \"22222222222222222222222222222222\", \"revision\": 1, \"is_latest\": true, \"metadata\": {\"namespace\": \"demo\", \"name\": \"writer\", \"title\": \"\", \"description\": \"\", \"tags\": [], \"icon\": \"\", \"deprecated\": false}, \"model\": {\"endpoint_name\": \"fixture-model\", \"model_overrides\": {\"temperature\": 0.28}}, \"prompt\": {\"system_prompt\": \"第一版\"}, \"context_policy\": {\"max_iterations\": -1, \"communication_timeout\": 300.0, \"window\": {\"size\": 256}, \"overrides\": {\"current_time_at\": null, \"include_turn_number\": true, \"persistence\": null}}, \"available_members\": [{\"namespace\": \"ghrah\", \"name\": \"core\", \"member\": \"ghrah.core.end_task\", \"type\": \"operation\", \"version\": \"0.1.0\", \"ability_type\": \"kernel\"}], \"permission_request\": {\"auto_approve\": [\"sample\"], \"require_approval_by_default\": true, \"safe_extra_commands\": [], \"safe_extra_sub_commands\": null}, \"path_request\": [{\"scope\": \"agent\", \"package\": null, \"workspace_role\": \"default\", \"subpath\": \"tmp\", \"access\": \"write\", \"deny\": true}], \"reference_count\": 0, \"created_at\": \"2026-12-19T00:00:00Z\", \"updated_at\": \"2026-12-19T00:00:00Z\", \"archived_at\": null}"
+  },
+  "agent_templates": [
+    {
+      "template_id": "22222222222222222222222222222222",
+      "revision": 1,
+      "is_latest": 0,
+      "format": "ghrah.agent-templates.v1",
+      "metadata": "{\"deprecated\":false,\"description\":\"\",\"icon\":\"\",\"name\":\"writer\",\"namespace\":\"demo\",\"tags\":[],\"title\":\"\"}",
+      "model": "{\"endpoint_name\":\"fixture-model\",\"model_overrides\":{\"temperature\":0.28}}",
+      "prompt": "{\"system_prompt\":\"第一版\"}",
+      "context_policy": "{\"communication_timeout\":300.0,\"max_iterations\":-1,\"overrides\":{\"current_time_at\":null,\"include_turn_number\":true,\"persistence\":null},\"window\":{\"size\":256}}",
+      "available_members": "[{\"ability_type\":\"kernel\",\"member\":\"ghrah.core.end_task\",\"name\":\"core\",\"namespace\":\"ghrah\",\"type\":\"operation\",\"version\":null}]",
+      "permission_request": "{\"auto_approve\":[\"sample\"],\"require_approval_by_default\":true,\"safe_extra_commands\":[],\"safe_extra_sub_commands\":null}",
+      "path_request": "[{\"access\":\"write\",\"deny\":true,\"package\":null,\"scope\":\"agent\",\"subpath\":\"tmp\",\"workspace_role\":\"default\"}]",
+      "reference_count": 0,
+      "created_at": "2026-12-19T00:00:00Z",
+      "updated_at": "2026-12-19T00:00:00Z",
+      "archived_at": null
+    },
+    {
+      "template_id": "22222222222222222222222222222222",
+      "revision": 2,
+      "is_latest": 1,
+      "format": "ghrah.agent-templates.v1",
+      "metadata": "{\"deprecated\":false,\"description\":\"\",\"icon\":\"\",\"name\":\"writer\",\"namespace\":\"demo\",\"tags\":[],\"title\":\"\"}",
+      "model": "{\"endpoint_name\":\"fixture-model\",\"model_overrides\":{\"temperature\":0.28}}",
+      "prompt": "{\"system_prompt\":\"第二版\"}",
+      "context_policy": "{\"communication_timeout\":300.0,\"max_iterations\":-1,\"overrides\":{\"current_time_at\":null,\"include_turn_number\":true,\"persistence\":null},\"window\":{\"size\":256}}",
+      "available_members": "[{\"ability_type\":\"kernel\",\"member\":\"ghrah.core.end_task\",\"name\":\"core\",\"namespace\":\"ghrah\",\"type\":\"operation\",\"version\":\"0.1.0\"}]",
+      "permission_request": "{\"auto_approve\":[\"sample\"],\"require_approval_by_default\":true,\"safe_extra_commands\":[],\"safe_extra_sub_commands\":null}",
+      "path_request": "[{\"access\":\"write\",\"deny\":true,\"package\":null,\"scope\":\"agent\",\"subpath\":\"tmp\",\"workspace_role\":\"default\"}]",
+      "reference_count": 0,
+      "created_at": "2026-12-19T00:00:00Z",
+      "updated_at": "2026-12-19T00:00:00Z",
+      "archived_at": null
+    }
+  ],
+  "agent_creations": {
+    "principal": "observer",
+    "request_id": "a",
+    "input": "{\"abilities\": [{\"kind\": \"operation\", \"member\": \"end_task\", \"package\": \"ghrah.core\", \"version\": \"0.1.0\"}], \"description\": \"\", \"name\": \"作者\", \"project_id\": \"11111111111111111111111111111111\", \"template_id\": \"22222222222222222222222222222222\", \"template_revision\": 1}",
+    "core_request_id": "33333333333333333333333333333333",
+    "payload": "{\"request_id\": \"33333333333333333333333333333333\", \"name\": \"agent-33333333333333333333333333333333\", \"model_endpoint\": \"fixture-model\", \"system_prompt\": \"第一版\", \"max_iterations\": -1, \"communication_timeout\": 300.0, \"abilities\": [{\"package\": \"ghrah.core\", \"version\": \"0.1.0\", \"member\": \"end_task\", \"kind\": \"operation\"}], \"visible_abilities\": [{\"package\": \"ghrah.core\", \"version\": \"0.1.0\", \"member\": \"end_task\", \"kind\": \"operation\"}]}",
+    "agent_id": null
+  }
+}

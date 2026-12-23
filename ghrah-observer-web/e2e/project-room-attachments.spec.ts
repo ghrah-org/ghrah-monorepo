@@ -165,7 +165,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await removePasted.click();
     await expect(uploads.getByRole("img")).toHaveCount(1);
 
-    // 服务已提交，但浏览器在收到回执前断线。只能由测试端按原编号核对。
+    // 服务已提交但连接断开。浏览器应自动按原预约核对，成功后不再提供重传入口。
     const lost: string[] = [];
     await page.route("**/attachment-upload?**", async route => {
       const response = await route.fetch();
@@ -173,17 +173,50 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       lost.push((await response.json()).attachment_id);
       await route.abort("connectionreset");
     });
+    const confirmed = page.waitForResponse(response =>
+      response.url().endsWith("/project-room/attachment-read")
+      && response.request().postDataJSON().attachment_id === lost[0]);
     await input.setInputFiles({ name: "断线.txt", mimeType: "text/plain", buffer: Buffer.from("once") });
-    await expect(uploads.getByRole("button", { name: "重试上传" })).toBeVisible();
+    expect((await confirmed).ok()).toBe(true);
+    await expect(uploads.getByRole("progressbar")).toHaveCount(0);
+    await expect(uploads.getByRole("button", { name: "重试上传" })).toHaveCount(0);
     const retained = await call("project-room/attachment-read", { ...scope, attachment_id: lost[0] });
     expect(Buffer.from(retained.data, "base64").toString()).toBe("once");
     await uploads.getByRole("button", { name: "移除附件 断线.txt", exact: true }).click();
     expect(lost).toHaveLength(1);
     await page.unroute("**/attachment-upload?**");
 
+    // 若首次查证也断线，手动重试仍只查原预约，不能产生第二次上传。
+    const checked: string[] = [];
+    await page.route("**/project-room/attachment-read", async route => {
+      checked.push(route.request().postDataJSON().attachment_id);
+      if (checked.length === 1) return route.abort("connectionreset");
+      await route.continue();
+    });
+    let uploadsStarted = 0;
+    let reservation = "";
+    await page.route("**/attachment-upload?**", async route => {
+      uploadsStarted++;
+      reservation = new URL(route.request().url()).searchParams.get("upload_token")!;
+      const response = await route.fetch();
+      expect((await response.json()).attachment_id).toBe(reservation);
+      await route.abort("connectionreset");
+    });
+    await input.setInputFiles({ name: "查证.txt", mimeType: "text/plain", buffer: Buffer.from("check") });
+    const retry = uploads.getByRole("button", { name: "重试上传", exact: true });
+    await expect(retry).toBeVisible();
+    await retry.click();
+    await expect(uploads.getByRole("progressbar")).toHaveCount(0);
+    await expect(retry).toHaveCount(0);
+    expect(checked).toEqual([reservation, reservation]);
+    expect(uploadsStarted).toBe(1);
+    await uploads.getByRole("button", { name: "移除附件 查证.txt", exact: true }).click();
+    await page.unroute("**/attachment-upload?**");
+    await page.unroute("**/project-room/attachment-read");
+
+    // 服务从未收到正文，原号查无成品，允许重新预约。
     await page.route("**/attachment-upload?**", (route) => route.fulfill({ status: 503 }), { times: 1 });
     await input.setInputFiles({ name: "重试.txt", mimeType: "text/plain", buffer: Buffer.from("retry") });
-    const retry = uploads.getByRole("button", { name: "重试上传", exact: true });
     await expect(retry).toBeVisible();
     const retried = page.waitForResponse((event) =>
       event.url().includes("/attachment-upload?"));
@@ -193,6 +226,14 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(retry).toHaveCount(0);
     await uploads.getByRole("button", { name: "移除附件 重试.txt", exact: true }).click();
 
+    // 成品已提交后丢失回包，前端应只按原编号回读，不能重发文件。
+    let attempts = 0;
+    await page.route("**/attachment-upload?**", async (route) => {
+      attempts++;
+      const result = await route.fetch();
+      expect(result.ok()).toBe(true);
+      await route.fulfill({ status: 503 });
+    });
     const fileText = "附件中的实际内容\n" + "a".repeat(33_000);
     const dropped = await page.evaluateHandle((content) => {
       const data = new DataTransfer();
@@ -203,6 +244,9 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await dropped.dispose();
     await expect(uploads.getByText("说明.txt", { exact: true })).toBeVisible();
     await expect(uploads.getByRole("progressbar")).toHaveCount(0);
+    await expect(retry).toHaveCount(0);
+    expect(attempts).toBe(1);
+    await page.unroute("**/attachment-upload?**");
 
     await sidebar.locator(".room-list-row").filter({ hasText: "另一房间" }).click();
     await expect(uploads).toHaveCount(0);

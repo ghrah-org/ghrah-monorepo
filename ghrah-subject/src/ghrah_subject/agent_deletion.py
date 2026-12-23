@@ -6,9 +6,11 @@ from collections.abc import Awaitable, Callable
 
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
+from .adapters.persistence.member_writer import SQLiteMemberTransaction
 from .agent_store import AgentStore
 from .projects import require_project
 from .results import StorageError, SubjectError
+from .service.room_members.commands import retire_members
 from .storage import transaction
 from .validation import revision
 from .workspaces import Workspaces
@@ -62,7 +64,9 @@ class AgentDeletions:
         except SubjectError as exc:
             if exc.code == "AGENT_BUSY":
                 with transaction(self._db):
-                    self._db.execute("DELETE FROM agent_deletions WHERE agent_id = ?", (agent_id,))
+                    self._db.execute(
+                        "DELETE FROM agent_deletions WHERE agent_id = ? AND finished=0", (agent_id,)
+                    )
             raise
         stopped = await self._control("stop", project_id, agent_id)
         if stopped.get("desired_state") != "stopped" or stopped.get("instance_id") is not None:
@@ -70,20 +74,17 @@ class AgentDeletions:
         await self._core("agent_retire", {**address, "finish": True})
         self._workspaces.forget_agent(project_id, agent_id)
         with transaction(self._db):
-            self._db.execute(
-                """UPDATE rooms SET revision = revision + 1 WHERE room_id IN (
-                       SELECT room_id FROM room_members WHERE agent_id = ? AND active = 1)""",
-                (agent_id,),
+            retire_members(SQLiteMemberTransaction(self._db), project_id, agent_id)
+            tombstone = self._db.execute(
+                """UPDATE project_agents SET archived=1, description='', revision=revision+1
+                   WHERE project_id=? AND agent_id=?""",
+                (project_id, agent_id),
             )
-            self._db.execute("UPDATE room_members SET active = 0 WHERE agent_id = ?", (agent_id,))
-            self._db.execute(
-                """UPDATE project_agents SET archived = 1, description = '', revision = revision + 1
-                   WHERE agent_id = ?""",
-                (agent_id,),
+            finished = self._db.execute(
+                "UPDATE agent_deletions SET finished=1 WHERE agent_id=? AND finished=0", (agent_id,)
             )
-            self._db.execute(
-                "UPDATE agent_deletions SET finished = 1 WHERE agent_id = ?", (agent_id,)
-            )
+            if tombstone.rowcount != 1 or finished.rowcount != 1:
+                raise StorageError("Agent 删除未完整提交")
 
     async def recover_next(self) -> None:
         """每次恢复一项持久删除，失败时保留进度。"""

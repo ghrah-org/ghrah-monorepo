@@ -1,0 +1,42 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: template_endpoints
+kind: query
+description: 查询可选择的模型端点名称。
+semantics: 按名称列出可选模型端点，不返回连接参数。
+input:
+  properties:
+    cursor:
+      anyOf:
+      - {type: string}
+      - {type: 'null'}
+      default: null
+      title: Cursor
+  title: TemplateEndpointsInputDTO
+  type: object
+  additionalProperties: false
+constraints: [主体与资源由句柄确定。, 首次省略 cursor，后续使用上页的 next_cursor，直到其为 null。]
+http:
+- {feature: abilities, route: template-endpoints, resource: /browser, method: POST, path: /api/subject/agent-templates/endpoints,
+  action: template_endpoints}
+example: {}
+output:
+  description: 端点名称页。
+  properties:
+    items:
+      items: {type: string}
+      title: Items
+      type: array
+    next_cursor:
+      anyOf:
+      - {type: string}
+      - {type: 'null'}
+      title: Next Cursor
+  required: [items, next_cursor]
+  title: TemplateEndpointsOutputDTO
+  type: object
+  additionalProperties: false
+errors: {INVALID_ARGUMENT: 查询参数无效。, ACCESS_DENIED: 没有读取权限。, PROVIDER_UNAVAILABLE: 目录暂不可用。, MIGRATION_REQUIRED: 目录存储需要迁移。}
+retry: 可以重新读取，结果反映查询时的状态。

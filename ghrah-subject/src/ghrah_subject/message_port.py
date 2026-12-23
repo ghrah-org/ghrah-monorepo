@@ -7,6 +7,8 @@ from ghrah_kernel.provider import ProviderFault, ProviderResult
 from ghrah_kernel.rpc_requests import RequestError
 from ghrah_kernel.wire import MessageTooLarge
 
+from .entity.common import CallContext
+
 EFFECTS = {
     "PROVIDER_REPORTED_NO_EFFECT": "NO_EFFECT",
     "PROVIDER_REPORTED_EFFECT": "EFFECT_OCCURRED",
@@ -15,7 +17,11 @@ EFFECTS = {
 
 
 async def call_message_port(
-    caller: KernelClient, context: ProviderContext, path: str, action: str, arguments: dict
+    caller: KernelClient,
+    context: ProviderContext | CallContext,
+    path: str,
+    action: str,
+    arguments: dict,
 ) -> ProviderResult:
     """调用受信 Core 消息入口，传递截止时间与效果回执。"""
     try:

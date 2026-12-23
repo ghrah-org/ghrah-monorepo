@@ -21,6 +21,13 @@ class AgentCreateDTO(DTO):
 
 
 @dataclass(frozen=True, slots=True)
+class AgentCreationGetDTO(DTO):
+    """仅按创建编号查询，主体由受信会话提供。"""
+
+    request_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class AgentGetDTO(DTO):
     """读取受管 Agent 的输入。"""
 

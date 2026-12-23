@@ -68,6 +68,7 @@ def _configuration(tmp_path):
                     SUBJECT,
                     [
                         "agent_create",
+                        "agent_creation_get",
                         "agent_get",
                         "catalog_list",
                         "project_agent_ability_list",
@@ -316,12 +317,32 @@ async def test_room_submission_retries_after_rejected_target(application):
     assert len(receipt.value["deliveries"]) == 1
 
 
+async def test_creation_receipt_uses_only_authorized_session(application):
+    app, _ = application
+    target = await _create(app, MANAGER)
+    key = {"request_id": "create-one"}
+    action = "agent_creation_get"
+    found = await app.host.invoke(MANAGER, action, key)
+    assert found.reported_effect == "NO_EFFECT"
+    assert found.value == {
+        **key,
+        "state": "committed",
+        "agent_id": target["agent_id"],
+        "retirement_state": "live",
+    }
+    other = await app.host.invoke(PROJECT, action, key)
+    assert other.value == {**key, "state": "absent"} and other.reported_effect == "NO_EFFECT"
+    with pytest.raises(ProviderFault) as denied:
+        await app.host.invoke(replace(MANAGER, principal=LIMITED.ref), action, key)
+    assert (denied.value.code, denied.value.effect) == ("ACCESS_DENIED", "NO_EFFECT")
+
+
 async def test_production_routes_and_instances_are_shared(application):
     app, _ = application
 
     routes = app.host.dispatcher.routes
     assert set(routes) == set(VO_TYPES) == set(Action)
-    assert len(routes) == len(set(VO_TYPES.values())) == 81
+    assert len(routes) == len(set(VO_TYPES.values())) == 82
     assert "api" not in vars(app.abilities)
     assert app.agent_manager._abilities is app.project_abilities._members is app.abilities.members
     assert app.managed_agents._commands is app.agent_manager._commands

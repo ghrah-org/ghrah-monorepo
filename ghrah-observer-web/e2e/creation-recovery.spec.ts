@@ -48,14 +48,14 @@ test("创建已提交但连接中断，桌面可核对结果，普通页只在�
     await page.getByLabel("Agent 名称").fill("待核对实例");
     const create = page.getByRole("button", { name: "创建 Agent", exact: true });
     await create.click();
-    await expect(page.getByText("操作未确认，请刷新后核对结果。")).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "创建结果待确认" })).toBeVisible();
     await expect(page.getByLabel("Agent 名称")).toHaveValue("待核对实例");
     await desktop.getByRole("button", { name: "回执验证", exact: true }).click();
     await desktop.getByRole("button", { name: "Agent 管理", exact: true }).click();
     await expect(desktop.getByRole("list", { name: "项目 Agent" })).toContainText("待核对实例");
     expect(attempts).toHaveLength(1);
     expect(attempts[0]).toMatchObject({ project_id, template_id, template_revision: 1, request_id: expect.any(String) });
-    await create.click();
+    await page.getByRole("button", { name: "按原请求重试", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "分支系统提示词", exact: true })).toHaveValue("保留原修订");
     expect(attempts).toEqual([attempts[0], attempts[0]]);
     const rows = await post("project/project-agent-list", { project_id });

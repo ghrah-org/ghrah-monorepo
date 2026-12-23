@@ -171,6 +171,21 @@ class AgentDirectory:
             ensure_main_root(db, agent_id)
         return agent_id, True
 
+    def creation_receipt(self, principal: str, request_id: str) -> dict:
+        """只读同一快照内本主体的创建回执和当前退役状态。"""
+        text_value(principal, "创建主体", max_length=1024)
+        identifier(request_id, "创建编号")
+        row = self._db.execute(
+            """SELECT c.agent_id, CASE r.finished WHEN 0 THEN 'retiring'
+                   WHEN 1 THEN 'retired' ELSE 'live' END AS retirement_state
+               FROM agent_creations c LEFT JOIN retired_agents r USING (agent_id)
+               WHERE c.principal = ? AND c.request_id = ?""",
+            (principal, request_id),
+        ).fetchone()
+        if row is None:
+            return {"request_id": request_id, "state": "absent"}
+        return {"request_id": request_id, "state": "committed", **dict(row)}
+
     def owner_of(self, agent_id: str) -> str:
         """从持久创建回执读取主体，未登记的 Agent 不参与通用宿主授权。"""
         identifier(agent_id, "Agent 标识")

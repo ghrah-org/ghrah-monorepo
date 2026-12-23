@@ -1,0 +1,39 @@
+format: ghrah-action/v1
+service: subject
+scheme: project
+contract: ghrah.projects/v1
+action: room_create
+kind: command
+description: 创建 Room 并返回首次快照。
+semantics: 按调用主体和请求号创建 Room，返回首次创建的修订 0 快照。
+input:
+  properties:
+    project_id: {title: Project Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    request_id: {title: Request Id, type: string, pattern: '^[A-Za-z0-9_-]{1,128}$', maxLength: 128}
+    name: {title: Name, type: string}
+  required: [project_id, request_id, name]
+  title: RoomCreateInputDTO
+  type: object
+  additionalProperties: false
+constraints: ['浏览器提供完整标识。使用 /projects/{project_id}/rooms 句柄可省略路径中的标识，同名字段须一致。', 名称去除首尾空白后须非空，最多 160 个
+    UTF-8 字节。, 同参重放返回首次回执，后续改名或归档不改变该回执。]
+http:
+- {feature: abilities, route: room-create, resource: /browser, method: POST, path: /api/subject/project/room-create,
+  action: room_create}
+- {feature: project, route: room-create, resource: /browser, method: POST, path: /api/subject/project/room-create,
+  action: room_create}
+example: {project_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, name: 讨论室, request_id: room-1}
+output:
+  properties:
+    room_id: {title: Room Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    project_id: {title: Project Id, type: string, pattern: '^[0-9a-f]{32}$', maxLength: 32}
+    name: {title: Name, type: string}
+    archived: {title: Archived, type: boolean}
+    revision: {title: Revision, type: integer, minimum: 0}
+  required: [room_id, project_id, name, archived, revision]
+  title: RoomRecord
+  type: object
+  additionalProperties: false
+errors: {INVALID_ARGUMENT: 标识、名称、请求号或修订无效。, NOT_FOUND: 项目或指定 Room 不存在。, ACCESS_DENIED: 资源或动作未获授权。, STORAGE_UNAVAILABLE: 存储失败，提交状态可能未确认。,
+  PROJECT_ARCHIVED: 项目已归档。, IDEMPOTENCY_CONFLICT: 同主体同号的项目或规范化名称不同。}
+retry: 保留原请求号和输入重试。

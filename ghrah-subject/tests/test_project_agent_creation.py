@@ -2,6 +2,7 @@ import json
 import sqlite3
 
 import pytest
+from creation_fixture import CreationFixture
 from ghrah.builtin_abilities import core_tools
 from ghrah.legacy.ability.package.library import AbilityLibrary
 from ghrah.legacy.ability.records import ToolRef
@@ -12,10 +13,10 @@ from ghrah.legacy.core import open_core
 from ghrah.legacy.errors import CoreError
 from ghrah.project_runtime.contracts import SUBJECT_PRINCIPAL
 from ghrah.project_runtime.project_agents import ProjectAgents
-from ghrah_subject.agent_store import AgentStore
+from ghrah_subject.entity.common import StorageError
 from ghrah_subject.projects import Projects
 from ghrah_subject.storage import SubjectError, open_database
-from ghrah_subject.template_store import Templates
+from template_fixture import TemplateFixture
 
 
 def test_template_snapshot_keeps_all_members_and_binds_only_selected(tmp_path):
@@ -30,7 +31,7 @@ def test_template_snapshot_keeps_all_members_and_binds_only_selected(tmp_path):
     with open_database(tmp_path / "subject.sqlite3") as db, open_core(core_path) as core:
         project = Projects(db).create("creator", request_id="p", name="项目").value["project_id"]
         template = (
-            Templates(db)
+            TemplateFixture(db)
             .create(
                 "creator",
                 request_id="t",
@@ -59,7 +60,7 @@ def test_template_snapshot_keeps_all_members_and_binds_only_selected(tmp_path):
             )
             .value
         )
-        store = AgentStore(db)
+        store = CreationFixture(db)
         args = (project, template["template_id"], 1, "项目 Agent", "")
         complete, _ = store.prepare("creator", "all", *args, None)
         assert complete["abilities"] == [info, ask]
@@ -68,7 +69,7 @@ def test_template_snapshot_keeps_all_members_and_binds_only_selected(tmp_path):
         assert narrowed["abilities"] == [info]
         assert narrowed["visible_abilities"] == [info, ask]
         assert store.prepare("creator", "all", *args, [ask, info])[0] == complete
-        with pytest.raises(SubjectError, match="能力成员引用无效"):
+        with pytest.raises(SubjectError, match="请求参数无效"):
             store.prepare("creator", "rejected", *args, [{**info, "default_binding": "info"}])
 
         api = AgentManagement(core, AbilityLibrary(core, None, core_tools))
@@ -137,7 +138,7 @@ def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):
     }
     with open_database(subject_path) as db, open_core(core_path) as core:
         project_id = Projects(db).create("creator", request_id="p", name="项目").value["project_id"]
-        templates = Templates(db)
+        templates = TemplateFixture(db)
         version = templates.create(
             "creator",
             request_id="t",
@@ -157,7 +158,7 @@ def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):
             },
         ).value
         args = "creator", "one", project_id, version["template_id"], 1, "项目 Agent", "", [selected]
-        store = AgentStore(db)
+        store = CreationFixture(db)
         payload, existing = store.prepare(*args)
         assert existing is None
         assert set(payload) == {
@@ -195,14 +196,16 @@ def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):
             CREATE TRIGGER fail_relation BEFORE INSERT ON project_agents
             BEGIN SELECT RAISE(ABORT, 'fail relation'); END
         """)
-        with pytest.raises(sqlite3.IntegrityError, match="fail relation"):
+        with pytest.raises(SubjectError, match="登记结果待确认") as error:
             store.finish(payload["request_id"], receipt["agent_id"])
+        assert isinstance(error.value.__cause__, StorageError)
+        assert isinstance(error.value.__cause__.__cause__, sqlite3.IntegrityError)
         assert store.list(project_id=project_id)["items"] == []
         db.execute("DROP TRIGGER fail_relation")
 
     with open_database(subject_path) as db, open_core(core_path) as core:
         api = AgentManagement(core, AbilityLibrary(core, None, core_tools))
-        store = AgentStore(db)
+        store = CreationFixture(db)
         again, existing = store.prepare(*args)
         assert existing is None and again == payload
         recovered = api.create(SUBJECT_PRINCIPAL, **again)
@@ -236,7 +239,7 @@ def test_creation_only_grants_members_and_rejects_bindings_for_all_packages(tmp_
     with open_database(tmp_path / "subject.sqlite3") as db:
         project = Projects(db).create("creator", request_id="p", name="项目").value["project_id"]
         template = (
-            Templates(db)
+            TemplateFixture(db)
             .create(
                 "creator",
                 request_id="t",
@@ -247,7 +250,7 @@ def test_creation_only_grants_members_and_rejects_bindings_for_all_packages(tmp_
             )
             .value
         )
-        store = AgentStore(db)
+        store = CreationFixture(db)
         args = ("creator", "all", project, template["template_id"], 1, "项目 Agent", "")
         payload, _ = store.prepare(*args, None)
         assert payload["abilities"] == [
@@ -265,7 +268,7 @@ def test_creation_only_grants_members_and_rejects_bindings_for_all_packages(tmp_
             },
         ]
         for member, alias in ((core_member, "search_tools"), (external_member, "read")):
-            with pytest.raises(SubjectError, match="能力成员引用无效"):
+            with pytest.raises(SubjectError, match="请求参数无效"):
                 store.prepare(
                     *(args[:1] + ("rejected",) + args[2:]),
                     [{**member, "default_binding": alias}],
@@ -279,7 +282,7 @@ def test_system_entry_template_only_grants_selected_operation(tmp_path):
     ):
         project = Projects(db).create("creator", request_id="p", name="项目").value["project_id"]
         template = (
-            Templates(db)
+            TemplateFixture(db)
             .create(
                 "creator",
                 request_id="t",
@@ -299,7 +302,7 @@ def test_system_entry_template_only_grants_selected_operation(tmp_path):
             )
             .value
         )
-        store = AgentStore(db)
+        store = CreationFixture(db)
         payload, _ = store.prepare(
             "creator",
             "core-only",
