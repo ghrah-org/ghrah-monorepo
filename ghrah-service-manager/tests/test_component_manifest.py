@@ -4,6 +4,7 @@
 
 import json
 import platform
+import subprocess
 import sys
 import tomllib
 from importlib.util import find_spec
@@ -49,6 +50,39 @@ actions = ["read"]
         encoding="utf-8",
     )
     return manifest
+
+
+def test_manifest_import_does_not_load_kernel_supervisor():
+    # 用新解释器隔离同一测试进程中其他用例已加载的通用监督器。
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            """
+import sys
+from ghrah_service_manager import manifest
+
+assert "ghrah_kernel.supervisor" not in sys.modules
+assert "ghrah_kernel.supervisor_launch" not in sys.modules
+from ghrah_kernel.binding_contract import ServiceBinding
+assert manifest.ServiceBinding is ServiceBinding
+""",
+        ],
+        check=True,
+    )
+
+
+def test_manifest_constructs_neutral_bindings(manifests):
+    from ghrah_kernel.binding_contract import ServiceBinding
+
+    probe = manifests.with_name("probe.toml")
+    probe.write_text(
+        probe.read_text(encoding="utf-8").replace('path = "/probe"', 'path = "/probe/"'),
+        encoding="utf-8",
+    )
+    service = load_manifest(manifests).services["probe"]
+    assert service.bindings == (ServiceBinding("/probe", "probe", "system", "system"),)
 
 
 def test_component_catalog_is_separate_from_initial_services(manifests):

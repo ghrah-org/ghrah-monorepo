@@ -27,6 +27,11 @@ class References:
         """配额不足时回收已关闭且没有任何依赖的派生记录。"""
         if len(self.nodes) + count <= self.max_nodes:
             return True
+        self.prune()
+        return len(self.nodes) + count <= self.max_nodes
+
+    def prune(self) -> None:
+        """只释放没有句柄、调用、流或打开操作依赖的派生链。"""
         kernel = self.kernel
         retained = set(self.opening)
         retained.update(
@@ -45,7 +50,6 @@ class References:
                 parent = self.nodes[parent].parent
         for reference in self.nodes.keys() - retained:
             del self.nodes[reference]
-        return len(self.nodes) + count <= self.max_nodes
 
     @contextmanager
     def hold_open_source(self, handle: Handle):
@@ -58,6 +62,7 @@ class References:
             self.opening[reference] -= 1
             if self.opening[reference] == 0:
                 del self.opening[reference]
+                self.kernel.processes.schedule_collection()
 
     def capacity(self, session):
         if len(session.handles) >= self.max_handles or not self.has_capacity(1):

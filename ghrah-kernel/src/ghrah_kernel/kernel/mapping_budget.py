@@ -38,7 +38,10 @@ class Reservation:
 
 
 class MappingBudget:
-    def __init__(self, bounded: bool = False) -> None:
+    def __init__(
+        self, bounded: bool = False, *, on_release: Callable[[], None] | None = None
+    ) -> None:
+        self.on_release = on_release
         self.objects = _limit("GHRAH_MAPPING_OBJECTS", 16)
         self.session_objects = _limit("GHRAH_MAPPING_SESSION_OBJECTS", 8)
         self.bytes = _limit("GHRAH_MAPPING_BYTES", 256 << 20 if bounded else None)
@@ -156,4 +159,6 @@ class MappingBudget:
         if self.reservations.pop(reference, None) is None:
             return False
         self.wake()
+        if self.on_release is not None:
+            self.on_release()
         return True

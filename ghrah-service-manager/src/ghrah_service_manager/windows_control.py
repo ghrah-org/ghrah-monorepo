@@ -9,6 +9,8 @@ from contextlib import asynccontextmanager, suppress
 
 from ghrah_kernel.windows_pipe import pipe_listener, read_line
 
+from .control_transport import LINE_BYTES
+
 logger = logging.getLogger(__name__)
 
 
@@ -23,7 +25,10 @@ async def serve_pipe(
             while True:
                 await asyncio.to_thread(pipe.accept)
                 try:
-                    payload = await asyncio.to_thread(read_line, pipe, 4096, 3000)
+                    try:
+                        payload = await asyncio.to_thread(read_line, pipe, LINE_BYTES, 3000)
+                    except ValueError:
+                        payload = b""
                     await asyncio.to_thread(pipe.write, await reply(payload), timeout=3000)
                     # 客户端读完响应后关闭。等待 EOF 再断开，以免丢弃最后一行。
                     await asyncio.to_thread(pipe.read, 1, timeout=1000)

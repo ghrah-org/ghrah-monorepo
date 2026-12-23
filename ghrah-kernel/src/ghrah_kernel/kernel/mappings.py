@@ -60,7 +60,9 @@ class Mappings:
         self.shared_enabled = (
             sys.platform == "linux" and trial_requested and os.path.isdir("/proc/self/fd")
         )
-        self.budget = MappingBudget(self.shared_enabled)
+        self.budget = MappingBudget(
+            self.shared_enabled, on_release=kernel.processes.schedule_collection
+        )
         self.protocol = MappingProtocol(self)
         self.settlement = MappingSettlement(self.budget, self.protocol.settled)
         legacy_default = "0" if trial_requested else "1"

@@ -7,6 +7,7 @@
 import asyncio
 import os
 import secrets
+from collections import Counter
 from contextlib import ExitStack, suppress
 from multiprocessing import Pipe
 from multiprocessing.connection import Connection
@@ -15,8 +16,9 @@ from typing import TYPE_CHECKING
 from ..client import RpcClient
 from ..endpoint import Endpoint
 from ..launch import LaunchRecord
+from ..process_reconciliation import EXIT_ACK
 from ..wire import MessageConnection, MessageWire
-from .tables import Domain, KernelFault
+from .tables import Domain, ExitedDomain, KernelFault, Session
 
 if TYPE_CHECKING:
     from ..windows_process import WindowsProcess
@@ -26,7 +28,11 @@ class Processes:
     def __init__(self, kernel):
         self.kernel = kernel
         self.domains: dict[str, Domain] = {}
-        self.spawn_keys: dict[tuple[str, str], Domain] = {}
+        self.spawn_keys: dict[tuple[str, str], str] = {}
+        self.history: dict[str, ExitedDomain] = {}
+        self.retiring: set[str] = set()
+        self._retired_schemes: set[str] = set()
+        self._collection_scheduled = False
         self._spawn_lock = asyncio.Lock()
 
     async def spawn(
@@ -50,17 +56,18 @@ class Processes:
         ) or (entry_key is not None and (not isinstance(entry_key, str) or not entry_key)):
             raise KernelFault("INVALID_ARGUMENT", "服务身份、种类与启动键必须非空")
         selected = entry_key if entry_key is not None else kind
-        try:
-            record = self.kernel.launch_catalog.select(selected, kind, fixture)
-        except ValueError as exc:
-            raise KernelFault("ACCESS_DENIED", str(exc)) from exc
-        old = self.spawn_keys.get((service_key, spawn_key))
-        if old is not None:
+        reference = self.spawn_keys.get((service_key, spawn_key))
+        if reference is not None:
+            old = self.get(reference)
             if old.kind != kind or old.fixture != fixture or old.entry_key != selected:
                 raise KernelFault("REGISTRATION_CONFLICT", "同启动键的内容不同")
             if old.reaped:
                 raise KernelFault("DOMAIN_RETIRED", "旧启动键不能复活实例")
             return old.snapshot()
+        try:
+            record = self.kernel.launch_catalog.select(selected, kind, fixture)
+        except ValueError as exc:
+            raise KernelFault("ACCESS_DENIED", str(exc)) from exc
         credential, enrollment = secrets.token_hex(16), secrets.token_hex(16)
         process, endpoint, caller = await self._launch(record, credential, enrollment)
         domain = Domain(
@@ -110,9 +117,10 @@ class Processes:
             self.kernel.mappings.invalidate()
 
         domain.peer.failure_handler = disconnected
-        self.spawn_keys[(service_key, spawn_key)] = domain
+        self.spawn_keys[(service_key, spawn_key)] = domain.domain_id
         self.kernel.enrollments[domain.domain_id] = enrollment
         domain.monitor = asyncio.create_task(self._monitor(domain))
+        domain.monitor.add_done_callback(lambda _: self.schedule_collection())
         return self.status(domain.domain_id)
 
     async def _launch(
@@ -174,20 +182,102 @@ class Processes:
         )
         await domain.peer.aclose()
 
+    def acknowledge_exit(self, session: Session, arguments: dict) -> dict:
+        """只允许已协商的管理会话，按完整启动身份确认已回收的域。"""
+        if (
+            session.role != "bootstrap"
+            or not session.active
+            or session.hello.get(EXIT_ACK) is not True
+        ):
+            raise KernelFault("ACCESS_DENIED", "未协商退出确认")
+        if (
+            not isinstance(arguments, dict)
+            or arguments.keys() != {"service_key", "spawn_key", "domain_id"}
+            or not all(isinstance(value, str) and value for value in arguments.values())
+        ):
+            raise KernelFault("INVALID_ARGUMENT", "退出确认须提供精确域、服务和启动键")
+        reference = arguments["domain_id"]
+        domain = self.get(reference)
+        if self.spawn_keys.get((arguments["service_key"], arguments["spawn_key"])) != reference:
+            raise KernelFault("STALE_REFERENCE", "退出确认的启动身份不匹配")
+        if reference not in self.history and reference not in self.retiring:
+            if not domain.reaped or type(domain.exit_code) is not int:
+                raise KernelFault("EXIT_BUSY", "进程尚未回收")
+            if any(item["domain_id"] == reference for item in self.kernel.policy_requests.values()):
+                raise KernelFault("EXIT_BUSY", "该域仍有未结算的超时裁定")
+            self.retiring.add(reference)
+            self.kernel.enrollments.pop(reference, None)
+            if self.kernel.root_ns in domain.schemes.values():
+                self.kernel.root_ns = None
+            self.kernel.fact_revision += 1
+            self.kernel.changed.set()
+        self.collect()
+        return {**arguments, "confirmed": True}
+
+    def schedule_collection(self) -> None:
+        """在占用者退出后合并一轮回收，不依赖管理器继续查询状态。"""
+        if not self._collection_scheduled and (self.retiring or self._retired_schemes):
+            self._collection_scheduled = True
+            asyncio.get_running_loop().call_soon(self._collect_scheduled)
+
+    def _collect_scheduled(self) -> None:
+        self._collection_scheduled = False
+        self.collect()
+
+    def collect(self) -> None:
+        """确认后按实际使用者释放进程和方案。日常清理不遍历去重历史。"""
+        if not self.retiring and not self._retired_schemes:
+            return
+        kernel = self.kernel
+        if self.retiring:
+            pinned = set(self._inflight_domains())
+            pinned.update(session.domain_id for session in kernel.sessions.values())
+            for lease in kernel.mappings.budget.reservations.values():
+                pinned.update((lease.producer, lease.domain))
+            for reference in self.retiring - pinned:
+                domain = self.domains[reference]
+                if domain.monitor is not None and not domain.monitor.done():
+                    continue
+                self.history[reference] = ExitedDomain.from_domain(domain)
+                self._retired_schemes.update(domain.schemes.values())
+                del self.domains[reference]
+                self.retiring.remove(reference)
+        kernel.references.prune()
+        # 原调用结果、在途 open 和仍可关闭的旧句柄都可能依赖方案身份。
+        retained = {node.basis[0] for node in kernel.references.nodes.values() if node.basis}
+        retained.update(obj.scheme_id for obj in kernel.objects.values())
+        for scheme_id in self._retired_schemes - retained:
+            kernel.schemes.pop(scheme_id, None)
+            self._retired_schemes.remove(scheme_id)
+
+    def _inflight_domains(self):
+        kernel = self.kernel
+        return (
+            kernel.schemes[kernel.references.nodes[item.source].basis[0]].domain_id
+            for item in kernel.invocations.values()
+            if not item.task.done()
+        )
+
+    def statuses(self, *, include_confirmed: bool = True) -> list[dict]:
+        """按域汇总一次在途调用，整张服务图共用同一时点的计数。"""
+        inflight = Counter(self._inflight_domains())
+        records = [
+            {**domain.snapshot(), "inflight": inflight[domain.domain_id]}
+            for domain in self.domains.values()
+            if include_confirmed or domain.domain_id not in self.retiring
+        ]
+        if include_confirmed:
+            records.extend({**item.snapshot(), "inflight": 0} for item in self.history.values())
+        return records
+
     def status(self, reference):
         domain = self.get(reference)
-        inflight = sum(
-            not item.task.done()
-            and self.kernel.schemes[self.kernel.references.nodes[item.source].basis[0]].domain_id
-            == domain.domain_id
-            for item in self.kernel.invocations.values()
-        )
+        inflight = sum(target == domain.domain_id for target in self._inflight_domains())
         return {**domain.snapshot(), "inflight": inflight}
 
-    async def wait(self, reference, timeout_ms=200):
+    async def wait(self, reference: str, timeout_ms: int = 200) -> dict:
+        """在已校验的预算内等待回收，返回当前状态。"""
         domain = self.get(reference)
-        if type(timeout_ms) is not int or not 0 <= timeout_ms <= 1000:
-            raise KernelFault("INVALID_ARGUMENT", "进程等待预算范围为 0..1000 ms")
         if not domain.reaped and timeout_ms:
             try:
                 await asyncio.wait_for(asyncio.shield(domain.monitor), timeout_ms / 1000)
@@ -195,10 +285,9 @@ class Processes:
                 pass
         return self.status(reference)
 
-    async def drain(self, reference, timeout_ms=50):
+    async def drain(self, reference: str, timeout_ms: int = 50) -> dict:
+        """停止接纳新工作，按已校验的预算等待已派发工作。"""
         domain = self.get(reference)
-        if type(timeout_ms) is not int or not 0 <= timeout_ms <= 500:
-            raise KernelFault("INVALID_ARGUMENT", "排空预算范围为 0..500 ms")
         if domain.state == "ready":
             domain.state = "draining"
         deadline = asyncio.get_running_loop().time() + timeout_ms / 1000
@@ -215,9 +304,19 @@ class Processes:
         result = self.status(reference)
         return {**result, "drained": result["inflight"] == 0}
 
-    def get(self, reference: str) -> Domain:
+    def retire(self, reference: str) -> dict:
+        """停止接收新工作并关闭域资源，保留进程回收事实。"""
+        domain = self.get(reference)
+        if not domain.reaped:
+            domain.state = "stopped"
+        self.kernel.events.domain_closed(domain.domain_id)
+        self.kernel.streams.domain_closed(domain.domain_id)
+        self.kernel.mappings.invalidate()
+        return domain.snapshot()
+
+    def get(self, reference: str) -> Domain | ExitedDomain:
         try:
-            return self.domains[reference]
+            return self.domains.get(reference) or self.history[reference]
         except KeyError, TypeError:
             raise KernelFault("NOT_FOUND", "不存在该域实例") from None
 

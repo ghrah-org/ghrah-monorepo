@@ -200,8 +200,8 @@ class MappingProtocol:
         transfer = self.transfers.get(identifier)
         if transfer is None:
             return
-        session = self.mappings.kernel.sessions[transfer.session]
-        if not delivered or not session.active or transfer.receipt is None:
+        session = self.mappings.kernel.sessions.get(transfer.session)
+        if not delivered or session is None or not session.active or transfer.receipt is None:
             self.transfers.pop(identifier)
             return
         transfer.expires = asyncio.get_running_loop().time() + 60
@@ -218,8 +218,12 @@ class MappingProtocol:
     def prune(self):
         now = asyncio.get_running_loop().time()
         for identifier, transfer in list(self.transfers.items()):
-            session = self.mappings.kernel.sessions[transfer.session]
-            if not session.active or (transfer.expires and transfer.expires <= now):
+            session = self.mappings.kernel.sessions.get(transfer.session)
+            if (
+                session is None
+                or not session.active
+                or (transfer.expires and transfer.expires <= now)
+            ):
                 self.transfers.pop(identifier)
 
 

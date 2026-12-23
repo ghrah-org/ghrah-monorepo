@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""真实子进程中的服务端口夹具；不冒充 ActorAgent 或 Ability Provider。"""
+"""在真实子进程中核对身份、调用和数据传输的服务夹具。"""
 
 import argparse
 import asyncio

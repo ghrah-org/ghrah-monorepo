@@ -5,7 +5,11 @@
 """关闭接纳、有限排空和直属回收；不解释服务依赖或业务载荷。"""
 
 import asyncio
+from itertools import chain, islice
 
+from ..protocol import Envelope, encode_envelope
+from ..rpc_payload import MAX_SEQUENCE
+from ..wire import MAX_MESSAGE_BYTES
 from .tables import KernelFault
 
 
@@ -63,10 +67,10 @@ class Shutdown:
             for invocation in self.kernel.invocations.values():
                 if mode == "now" or not invocation.dispatched:
                     self.kernel.calls.interrupt(invocation, "SHUTDOWN")
-            self.task = asyncio.create_task(self.run(mode, budget, order))
+            self.task = asyncio.create_task(self.run(mode, budget, order, session.frame_limit))
         return await asyncio.shield(self.task)
 
-    async def run(self, mode, budget, order):
+    async def run(self, mode, budget, order, frame_limit=MAX_MESSAGE_BYTES):
         kernel = self.kernel
         started = asyncio.get_running_loop().time()
         kernel.notify_supervision({"type": "shutdown_started", "mode": mode})
@@ -106,21 +110,26 @@ class Shutdown:
             if domain.state in ("ready", "starting"):
                 domain.state = "draining"
         unfinished = []
-        sequence = order + [x for x in kernel.processes.domains if x not in order]
+        processes = kernel.processes
+        sequence = [ref for ref in order if ref in processes.domains]
+        sequence.extend(ref for ref in processes.domains if ref not in order)
         for reference in sequence:
             try:
-                await asyncio.wait_for(kernel.processes.kill(reference, force=mode == "now"), 1)
+                await asyncio.wait_for(processes.kill(reference, force=mode == "now"), 1)
+                if not processes.get(reference).reaped:
+                    raise RuntimeError("子进程尚未回收")
             except Exception as exc:
                 unfinished.append({"domain_id": reference, "error": repr(exc)})
-                kernel.processes.get(reference).state = "failed"
+                if reference in processes.domains:
+                    processes.domains[reference].state = "failed"
         workers = [x.task for x in list(kernel.invocations.values())]
         if workers:
             done, pending = await asyncio.wait(workers, timeout=1)
             for task in pending:
                 unfinished.append({"task": "invocation", "error": "worker 未结束"})
         facts = [kernel.calls.facts(x)[0] for x in calls]
-        for session in kernel.sessions.values():
-            session.active = False
+        for session in list(kernel.sessions.values()):
+            session.deactivate()
             for reference in list(session.handles):
                 if reference in session.handles:
                     await kernel._close(session, reference)
@@ -142,9 +151,13 @@ class Shutdown:
             for task in remaining:
                 task.cancel()
             await asyncio.gather(*remaining, return_exceptions=True)
-        domains = [kernel.processes.get(x).snapshot() for x in sequence]
         kernel.mappings.settlement.reconcile()
         stats = kernel.stats()
+        # 摘要先遵守请求的域顺序，仅补足前 32 项。累计数和回收结果覆盖所有域。
+        total = len(processes.domains) + len(processes.history)
+        others = chain(processes.domains, processes.history)
+        summary = chain(order, (ref for ref in others if ref not in order))
+        domains = [processes.get(x).snapshot() for x in islice(summary, 32)]
         resource_keys = (
             "handles",
             "objects",
@@ -156,6 +169,7 @@ class Shutdown:
             "io_waiters",
             "event_waiters",
             "supervision_waiters",
+            "snapshot_views",
             "pending_subscriptions",
         )
         logical = all(stats[key] == 0 for key in resource_keys)
@@ -169,10 +183,10 @@ class Shutdown:
             "call_count": len(facts),
             "calls": facts[-32:],
             "calls_truncated": len(facts) > 32,
-            "domain_count": len(domains),
-            "domains": domains[:32],
-            "domains_truncated": len(domains) > 32,
-            "children_reaped": all(x["reaped"] for x in domains),
+            "domain_count": total,
+            "domains": domains,
+            "domains_truncated": total > len(domains),
+            "children_reaped": stats["domains_live"] == 0,
             "unfinished": unfinished,
             "shared_mapping": mapping_policy.status(),
             "stats": stats,
@@ -185,4 +199,10 @@ class Shutdown:
             and (not kernel.mappings.shared_enabled or not stats["mapping_reserved_bytes"])
             and not unfinished
         )
+        while (
+            domains
+            and len(encode_envelope(Envelope("response", MAX_SEQUENCE, self.report))) > frame_limit
+        ):
+            domains.pop()
+            self.report["domains_truncated"] = True
         return self.report

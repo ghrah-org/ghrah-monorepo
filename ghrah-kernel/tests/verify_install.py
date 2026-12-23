@@ -61,11 +61,12 @@ async def verify() -> dict:
 
     try:
         admin, token = connect("bootstrap")
-        await admin.hello(token, requires_ns_root=False)
+        await admin.hello(token, requires_ns_root=False, accept_exit_ack=True)
+        assert admin.exit_ack_enabled
         assert admin.session["version"] == "0.3.0"
         assert (await admin.call(admin.session["sys_handle"], "info", {}))["version"] == "0.3.0"
         domain = await admin.spawn("names", "namespace", spawn_key="once", entry_key="names")
-        await admin.register(domain["domain_id"], NAMESPACE_SCHEMES, "initial")
+        registration = await admin.register(domain["domain_id"], NAMESPACE_SCHEMES, "initial")
         user_client, token = connect("observer")
         await user_client.hello(token)
         receipt = await user_client._request(
@@ -76,7 +77,20 @@ async def verify() -> dict:
         view = await user_client.call(opened, "inspect", {})
         assert view == {"scope": "local", "principal": user.ref, "paths": []}
         await user_client.close(opened)
-        assert (await admin.shutdown())["version"] == "0.3.0"
+        await user_client.aclose()
+        for handle in registration["scheme_handles"].values():
+            await admin.close(handle)
+        terminal = await admin.kill(domain["domain_id"])
+        assert terminal["reaped"]
+        identity = {key: terminal[key] for key in ("service_key", "spawn_key", "domain_id")}
+        assert await admin.call(admin.session["proc_handle"], "ack_exit", identity) == {
+            **identity,
+            "confirmed": True,
+        }
+        assert not (await admin.process_snapshot())["domains"]
+        shutdown = await admin.shutdown()
+        assert shutdown["version"] == "0.3.0" and shutdown["domain_count"] == 1
+        assert shutdown["clean"] and shutdown["children_reaped"]
     finally:
         await kernel.aclose()
         await asyncio.gather(*(client.aclose() for client in clients))

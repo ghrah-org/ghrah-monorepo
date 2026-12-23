@@ -12,6 +12,7 @@ import sys
 from contextlib import suppress
 from pathlib import Path
 
+from .agent_intents import preflight_agent_intents
 from .manifest import Distribution
 from .runtime import emit, run_system
 from .runtime_plan import load_runtime_plan
@@ -71,7 +72,7 @@ def main() -> int:
     parser.add_argument("--instance-root", type=Path, required=True)
     parser.add_argument("--control-socket")
     parser.add_argument("--watch-stdin", action="store_true")
-    parser.add_argument("--check", action="store_true", help="只读预检运行描述和实例开机策略")
+    parser.add_argument("--check", action="store_true", help="只读预检运行描述、开机策略和运行意图")
     args = parser.parse_args()
     if args.watch_stdin and os.name != "nt":
         parser.error("该监督通道仅供 Windows 使用")
@@ -81,6 +82,8 @@ def main() -> int:
         )
         if args.check or os.name == "nt":
             preflight(distribution)
+            if distribution.project_agents is not None:
+                preflight_agent_intents(distribution.project_agents.data_dir)
         if args.check:
             return 0
     except (OSError, ValueError) as exc:

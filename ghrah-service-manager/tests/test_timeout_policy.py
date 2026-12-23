@@ -118,10 +118,17 @@ async def test_timeout_backlog_releases_quota_for_another_session(managed):
 async def test_shutdown_settles_pending_after_last_service_stops(managed):
     """即使监督任务已经取消、最后一个域已回收，停机仍确认遗留待办。"""
     host, manager, decisions = managed
+    await _retire_history(host.control)
     instance = manager._running["tools"]
     ref = await _expire(host.control, instance.handles["ability"])
     await manager.stop("tools")
     decisions[ref] = (instance.domain_id, "stale")
+
+
+async def _retire_history(client):
+    """在原域和超时待办之间插入跨页的历史，保留关机摘要所需空间。"""
+    record = await client.spawn("retired", "ability", spawn_key="x" * 52_000)
+    assert (await client.kill(record["domain_id"]))["reaped"]
 
 
 async def test_boot_timeout_does_not_wait_for_graph_lock_or_change_call_result(managed):
@@ -159,6 +166,7 @@ async def test_watch_settles_retired_domain_even_when_notification_is_lost(
     host, manager, decisions = managed
     admin = host.control
     original = manager._running["tools"]
+    await _retire_history(admin)
     ref = await _expire(admin, original.handles["ability"])
     await manager.stop("tools")
     if restart:
@@ -203,3 +211,51 @@ async def test_lost_ack_repeats_the_original_decision(managed, monkeypatch):
         assert attempts == [(ref, instance.domain_id, "keep")] * 2
         assert not (await admin.process_snapshot())["policy_requests"]
     decisions[ref] = (instance.domain_id, "keep")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="机制夹具使用 POSIX 文件描述符")
+async def test_shutdown_confirms_paged_history_only_after_timeout_decisions(monkeypatch):
+    """积累跨帧退出历史，将不同代次的超时保留到最终收尾。"""
+    from ghrah_kernel.payloads import encode_payload
+    from ghrah_kernel.wire import MAX_MESSAGE_BYTES
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "ghrah-kernel/tests"))
+    from _mechanism.bootstrap import open_service_chain
+    from _mechanism.contracts import SERVICE_SCHEMES, mechanism_catalog
+
+    service = Service(
+        mechanism_catalog().select("ability", "ability"), (), SERVICE_SCHEMES["ability"], ()
+    )
+    worker = "rotating-" + "x" * 1500
+    expired, domains = {}, []
+    async with open_service_chain(assemble=False, exit_ack=True) as host:
+        client = host.control
+        manager = ServiceManager(client, {worker: service})
+        for index in range(40):
+            current = await manager.start(worker)
+            domain = current["instance_id"]
+            domains.append(domain)
+            if index in (0, 20, 39):
+                ref = await _expire(client, manager._running[worker].handles["ability"])
+                expired[ref] = domain
+            if index != 39:
+                await manager.stop(worker)
+        snapshot = await client.process_snapshot()
+        assert len(encode_payload(snapshot)) > MAX_MESSAGE_BYTES
+        assert {d["domain_id"] for d in snapshot["domains"]} == set(domains)
+        assert {
+            item["invocation_id"]: item["domain_id"] for item in snapshot["policy_requests"]
+        } == expired
+        assert await manager.shutdown() == [worker]
+        final = await client.process_snapshot()
+        assert not final["domains"] and not final["policy_requests"]
+        assert not manager._reconciliation.exits.pending
+        assert not manager._running and not manager._intents
+    report = client.shutdown_report
+    assert report["clean"] and report["domains_truncated"]
+    assert report["domain_count"] == report["stats"]["domains_confirmed"] == len(set(domains)) == 40
+    assert not host.final_report["errors"] and not host.final_report["unhandled_policy"]
+    assert {
+        item["invocation_id"]: (item["domain_id"], item["decision"])
+        for item in host.final_report["policy_decisions"]
+    } == {ref: (domain, "stale") for ref, domain in expired.items()}

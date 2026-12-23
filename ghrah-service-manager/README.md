@@ -47,3 +47,13 @@ python_caller_ipc = "nonblocking"
 声明 `[project_agents]` 的发行版由 Init 在 Project 管理服务的 `data_dir` 中维护 `project-agent-desired.sqlite3`。启动或停止 Agent 时，Init 先保存 `running` 或 `stopped` 意图，再执行进程操作。Project Agent 详情的 `runtime` 同时返回 `desired_state` 和实际的 `phase`。新建及升级前已存在的 Agent 在首次显式启动前默认期望停止。
 
 发行版重启时，Init 在初始服务就绪后恢复期望运行的 Agent。Project 管理服务通过 `check_agent_start` 按当前归属、归档状态和项目的 `on_restart` 策略核准恢复。默认策略 `resume` 恢复运行，`pause` 和 `drop` 分别记录暂停或跳过结果，保留启动意图。单个 Agent 恢复失败会留下诊断，其他服务继续启动。系统正常关停会回收进程并保留已保存的意图。运行期进程异常退出后，用户可从 Agent 详情重试启动或取消运行意图。
+
+### 无版本运行意图库的离线迁移
+
+Init 以 SQLite 的 `application_id`（GHAI）和 `user_version`（1）识别意图库。`--check` 和正式启动都拒绝无版本库、未知版本或不匹配的结构。请先核实旧库确实来自该实例的 Init，再停机并将完整、已关闭的旧库按原名复制到单独的私有目录。若仍有 SQLite 日志或共享内存文件，请先用匹配的旧程序完成恢复，保留所有原文件。
+
+```sh
+uv run python -m ghrah_service_manager.migrate_agent_intents --copy-dir /path/to/offline-copy
+```
+
+工具只接受旧格式，在副本旁新建 `project-agent-desired.sqlite3.bak`，核对迁移前后的每对身份与总数后才替换副本。失败时保留原库，重新尝试请另取副本。确认结果后，在停机状态下将新库放回同一实例的数据目录，核对文件权限并重新预检。备份须留在实例外。回退时一并恢复旧程序与迁移前的库，先核对迁移后新增的意图变更。

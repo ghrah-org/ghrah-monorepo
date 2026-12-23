@@ -13,10 +13,12 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
-from .client import RemoteError, RpcClient
+from .client import InvokeRejectedError, RemoteError, RpcClient
 from .mapping import MAX_MAPPING_BYTES, ReadOnlyMapping, receive_mapping
 from .mapping_contract import MAPPING_VERSION, SHARED_MAPPING, offer
 from .payloads import decode_payload, encode_payload
+from .process_reconciliation import EXIT_ACK
+from .process_snapshot import read_snapshot
 from .protocol import ErrorRecord
 from .rpc_payload import (
     REFERENCE,
@@ -31,6 +33,7 @@ from .rpc_payload import (
 )
 from .rpc_requests import mapped_limits, submit
 from .rpc_results import ResultReader
+from .snapshot_contract import SNAPSHOT_PAGES
 
 
 @dataclass(frozen=True)
@@ -74,7 +77,7 @@ class KernelClient:
         self._budgets: dict[str, tuple[dict, dict]] = {}
 
     async def _request(self, op: str, *, payload: bytes | None = None, **parameters):
-        options = {}
+        options = {"creates_invocation": True} if op == "invoke" else {}
         if op == "invoke" and self._budgets:
             actions, mapped = self._budgets.get(parameters.get("handle"), ({}, {}))
             action = parameters.get("action")
@@ -85,13 +88,10 @@ class KernelClient:
                 options["downstream"] = limit
         reply = await self.rpc.exchange({"op": op, **parameters}, payload, timeout=4, **options)
         if reply.error is not None:
-            if op == "invoke" and reply.error.code in (
-                "INVALID_HANDLE",
-                "REVOKED",
-                "STALE_REFERENCE",
-                "EXPIRED",
-            ):
-                self._budgets.pop(parameters.get("handle"), None)
+            if op == "invoke" and reply.error.code in InvokeRejectedError.codes:
+                if reply.error.code in {"INVALID_HANDLE", "REVOKED", "STALE_REFERENCE", "EXPIRED"}:
+                    self._budgets.pop(parameters.get("handle"), None)
+                raise InvokeRejectedError(reply.error)
             raise RemoteError(reply.error)
         if op == "wait" and REFERENCE in reply.meta:
             selected = self.session.get(RPC_PAYLOAD, {})
@@ -141,8 +141,14 @@ class KernelClient:
         accept_channels: bool = False,
         accept_shared_mapping: bool = False,
         rpc_payload_directions: tuple[str, ...] = (),
+        accept_snapshot_pages: bool = True,
+        accept_exit_ack: bool = False,
     ) -> dict:
         extension = {SHARED_MAPPING: offer("reader")} if accept_shared_mapping else {}
+        if accept_snapshot_pages:
+            extension[SNAPSHOT_PAGES] = True
+        if accept_exit_ack:
+            extension[EXIT_ACK] = True
         if accept_shared_mapping and "result" in rpc_payload_directions:
             extension[RESULTS] = True
         if accept_shared_mapping and "request" in rpc_payload_directions:
@@ -161,6 +167,9 @@ class KernelClient:
                 **extension,
             )
         ).meta
+        self.exit_ack_enabled = (
+            accept_exit_ack and "proc_handle" in self.session and self.session.get(EXIT_ACK) is True
+        )
         selected = self.session.get(RPC_PAYLOAD)
         if not accepted_selection(
             selected,
@@ -516,14 +525,8 @@ class KernelClient:
         return await self.call(self.session["proc_handle"], "status", {"domain": domain})
 
     async def process_snapshot(self) -> dict:
-        """读取进程域快照；内核被慢速启动阻塞时重试一次等待超时。"""
-        for attempt in range(2):
-            try:
-                return await self.call(self.session["proc_handle"], "snapshot", {})
-            except RemoteError as exc:
-                if exc.code != "WAIT_TIMEOUT" or attempt == 1:
-                    raise
-        raise RuntimeError("快照重试流程不可达")
+        """读取同一时点的全部进程域、待裁定请求和修订。"""
+        return await read_snapshot(self)
 
     async def wait_domain(self, domain, *, timeout_ms=200) -> dict:
         return await self.call(
@@ -536,14 +539,9 @@ class KernelClient:
         )
 
     async def ack_policy(self, record, decision) -> dict:
+        identity = {key: record[key] for key in ("invocation_id", "domain_id")}
         return await self.call(
-            self.session["proc_handle"],
-            "ack_policy",
-            {
-                "invocation_id": record["invocation_id"],
-                "domain_id": record["domain_id"],
-                "decision": decision,
-            },
+            self.session["proc_handle"], "ack_policy", {**identity, "decision": decision}
         )
 
     async def wait_supervision(self, *, timeout_ms=200) -> dict:

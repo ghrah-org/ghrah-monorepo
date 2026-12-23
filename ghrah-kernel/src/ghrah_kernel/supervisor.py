@@ -10,17 +10,10 @@ from collections import deque
 from copy import deepcopy
 from dataclasses import dataclass, field
 
+from .binding_contract import ServiceBinding as ServiceBinding
 from .client import RemoteError
-
-
-@dataclass(frozen=True)
-class ServiceBinding:
-    """显式指定挂载位置、解析 Scope 与资源所属命名空间。"""
-
-    path: str
-    scheme: str
-    scope: str
-    namespace: str
+from .process_reconciliation import ExitConfirmations, Launch, supervision_snapshot
+from .supervisor_launch import failed_launch, resolve_launch
 
 
 @dataclass(frozen=True)
@@ -77,6 +70,7 @@ class ServiceState:
     next_retry: float | None = None
     error: str | None = None
     pending_spawn: str | None = None
+    unconfirmed: Launch | None = None
     handled_exit: str | None = None
     endpoint_failure: str | None = None
     attempts: deque = field(default_factory=deque)
@@ -113,6 +107,7 @@ class Supervisor:
                 if not any(x["name"] == scheme and action in x["actions"] for x in declared):
                     raise ValueError("关闭动作必须属于本服务声明的方案")
         self.client = client
+        self._exits = ExitConfirmations(client)
         self.schemes = schemes
         self.states = {x.service_key: ServiceState(x) for x in services}
         self.namespace = services[0].service_key
@@ -174,15 +169,29 @@ class Supervisor:
             self._task = asyncio.create_task(self._run())
 
     async def _release_roots(self, state):
-        registration, state.registration = state.registration, None
+        if (
+            state.unconfirmed
+            and state.kernel
+            and state.kernel["reaped"]
+            and state.kernel.get("schemes")
+            and state.registration is None
+        ):
+            domain = state.kernel["domain_id"]
+            record = await self.client.register(domain, self.schemes[state.spec.kind], "initial")
+            state.registration = state.unconfirmed.check(record, domain)
+        registration = state.registration
         self.registrations.pop(state.spec.service_key, None)
         if registration:
-            for reference in registration["scheme_handles"].values():
+            handles = registration["scheme_handles"].copy()
+            state.registration = {**registration, "scheme_handles": handles}
+            for name, reference in tuple(handles.items()):
                 try:
                     await self.client.close(reference)
                 except RemoteError as exc:
                     if exc.code != "INVALID_HANDLE":
                         raise
+                del handles[name]
+            state.registration = None
 
     async def _kill_current(self, state, *, drain=False):
         try:
@@ -194,9 +203,19 @@ class Supervisor:
                         result = await self.client.drain(reference, timeout_ms=state.spec.drain_ms)
                         self.record(state, "drain", remaining_calls=result["inflight"])
                 finally:
-                    state.kernel = await self.client.kill(reference)
+                    launch = Launch(state.spec.service_key, state.kernel["spawn_key"])
+                    state.kernel = launch.check(await self.client.kill(reference), reference)
+                    if not state.kernel["reaped"]:
+                        raise RuntimeError("未确认进程退出")
         finally:
             await self._release_roots(state)
+        self._consumed(state)
+
+    def _consumed(self, state):
+        if state.kernel and state.handled_exit != state.kernel["domain_id"]:
+            launch = Launch(state.spec.service_key, state.kernel["spawn_key"])
+            self._exits.cleaned(launch, state.kernel)
+            state.handled_exit = state.kernel["domain_id"]
 
     async def _close_application(self, state):
         if state.spec.close_action is None or state.registration is None:
@@ -223,6 +242,8 @@ class Supervisor:
         async with state.lock:
             if self._closing or state.desired != "running":
                 return
+            if state.unconfirmed is not None:
+                raise RuntimeError(f"无法确认启动操作：{state.unconfirmed.key}")
             if state.phase == "Running" and state.kernel and not state.kernel["reaped"]:
                 return
             if retry:
@@ -238,26 +259,32 @@ class Supervisor:
             self._serial += 1
             key = f"{self._run_key}:{self._serial}"
             state.pending_spawn = key
+            launch = Launch(state.spec.service_key, key)
             try:
                 await self._kill_current(state)
                 state.phase, state.next_retry, state.error = "Starting", None, None
                 state.endpoint_failure = None
                 self.record(state, "starting", spawn_key=key)
-                state.kernel = await self.client.spawn(
-                    state.spec.service_key,
-                    state.spec.kind,
-                    spawn_key=key,
-                    fixture=state.spec.fixture,
-                    entry_key=state.spec.entry_key,
+                state.kernel = None
+                state.unconfirmed = launch
+                state.kernel = launch.check(
+                    await self.client.spawn(
+                        state.spec.service_key,
+                        state.spec.kind,
+                        spawn_key=key,
+                        fixture=state.spec.fixture,
+                        entry_key=state.spec.entry_key,
+                    )
                 )
                 if not self._launch_requested(state, key):
                     await self._kill_current(state)
+                    state.unconfirmed = None
                     state.phase = "Stopped"
                     return
                 state.registration = await self.client.register(
                     state.kernel["domain_id"], self.schemes[state.spec.kind], "initial"
                 )
-                state.kernel = dict(state.registration)
+                state.kernel = launch.check(dict(state.registration), state.kernel["domain_id"])
                 self.registrations[state.spec.service_key] = state.registration
                 for binding in state.spec.bindings:
                     if not self._launch_requested(state, key):
@@ -280,33 +307,16 @@ class Supervisor:
                     )
                 if not self._launch_requested(state, key):
                     await self._kill_current(state)
+                    state.unconfirmed = None
                     state.phase = "Stopped"
                     return
+                state.unconfirmed = None
                 state.phase = "Running"
                 self.record(state, "running")
-            except Exception as exc:
-                state.error = f"{getattr(exc, 'code', type(exc).__name__)}: {exc}"
-                # 启动请求可能已经创建实例；按本次操作键恢复精确对象后清理。
-                snapshot = await self.client.process_snapshot()
-                found = next((x for x in snapshot["domains"] if x["spawn_key"] == key), None)
-                if found:
-                    state.kernel = found
-                    if (
-                        found["schemes"]
-                        and found["state"] == "ready"
-                        and state.registration is None
-                    ):
-                        state.registration = await self.client.register(
-                            found["domain_id"], self.schemes[state.spec.kind], "initial"
-                        )
-                await self._kill_current(state)
-                if state.kernel:
-                    state.handled_exit = state.kernel["domain_id"]
-                self.record(state, "start_failed", error=state.error)
-                if self._launch_requested(state, key):
-                    self._schedule(state, failed=True)
-                else:
-                    state.phase = "Stopped"
+            except (Exception, asyncio.CancelledError) as exc:
+                await failed_launch(self, state, launch, exc)
+                if isinstance(exc, asyncio.CancelledError):
+                    raise
             finally:
                 state.pending_spawn = None
                 self.changed.set()
@@ -331,12 +341,14 @@ class Supervisor:
         state.phase, state.next_retry = "Backoff", asyncio.get_running_loop().time() + delay
         self.record(state, "backoff", delay_ms=round(delay * 1000), next_retry=state.next_retry)
 
-    async def _policy(self, request):
+    async def _policy(self, request, actual):
         state = next(
             (
                 x
                 for x in self.states.values()
-                if x.kernel and x.kernel["domain_id"] == request["domain_id"]
+                if x.kernel
+                and x.kernel["domain_id"] == request["domain_id"]
+                and request["domain_id"] in actual
             ),
             None,
         )
@@ -345,6 +357,9 @@ class Supervisor:
             async with state.lock:
                 if (
                     state.desired == "running"
+                    and state.kernel
+                    and not state.kernel["reaped"]
+                    and state.kernel["state"] == "ready"
                     and state.kernel["domain_id"] == request["domain_id"]
                     and not self._closing
                 ):
@@ -389,15 +404,26 @@ class Supervisor:
 
     async def reconcile(self):
         async with self._reconcile_lock:
-            snapshot = await self.client.process_snapshot()
+            snapshot = await supervision_snapshot(self.client)
             actual = {x["domain_id"]: x for x in snapshot["domains"]}
             for state in self.states.values():
                 if state.kernel and state.kernel["domain_id"] in actual:
-                    state.kernel = actual[state.kernel["domain_id"]]
+                    reference = state.kernel["domain_id"]
+                    launch = Launch(state.spec.service_key, state.kernel["spawn_key"])
+                    state.kernel = launch.check(actual[reference], reference)
             for request in snapshot["policy_requests"]:
-                await self._policy(request)
+                await self._policy(request, actual)
+            await self._exits.flush(snapshot)
             for state in self.states.values():
                 async with state.lock:
+                    if state.unconfirmed is not None:
+                        if not await resolve_launch(self, state, snapshot):
+                            continue
+                        if state.desired == "running" and not self._closing:
+                            self._schedule(state, failed=True)
+                        else:
+                            state.phase = "Stopped"
+                        continue
                     if state.desired != "running" or self._closing:
                         continue
                     if (
@@ -413,8 +439,8 @@ class Supervisor:
                         and state.kernel["reaped"]
                         and state.handled_exit != state.kernel["domain_id"]
                     ):
-                        state.handled_exit = state.kernel["domain_id"]
                         await self._release_roots(state)
+                        self._consumed(state)
                         if state.desired == "running" and not self._closing:
                             self.record(
                                 state, "exited", exit_code=state.kernel["exit_code"], reaped=True
@@ -455,6 +481,10 @@ class Supervisor:
         self.changed.set()
         async with state.lock:
             try:
+                if state.unconfirmed is not None and not await resolve_launch(
+                    self, state, await supervision_snapshot(self.client)
+                ):
+                    raise RuntimeError(f"无法确认启动操作：{state.unconfirmed.key}")
                 await self._kill_current(state, drain=True)
             except Exception as exc:
                 state.phase, state.error = "Failed", f"STOP_FAILED: {exc}"
@@ -515,8 +545,13 @@ class Supervisor:
                             await self._close_application(state)
                         except Exception as exc:
                             close_errors.append(f"{state.spec.service_key}: {exc}")
-            for request in (await self.client.process_snapshot())["policy_requests"]:
+            snapshot = await supervision_snapshot(self.client)
+            for state in self.states.values():
+                if not await resolve_launch(self, state, snapshot):
+                    close_errors.append(f"无法确认启动操作：{state.unconfirmed.key}")
+            for request in snapshot["policy_requests"]:
                 await self.client.ack_policy(request, "stale")
+            await self._exits.finish()
             order = [
                 x.kernel["domain_id"] for x in reversed(list(self.states.values())) if x.kernel
             ]
@@ -551,8 +586,9 @@ class Supervisor:
                 await self.stop_service(name)
             except Exception as exc:
                 errors.append(f"{name}: {exc}")
-        for request in (await self.client.process_snapshot())["policy_requests"]:
+        for request in (await supervision_snapshot(self.client))["policy_requests"]:
             await self.client.ack_policy(request, "stale")
+        await self._exits.finish()
         if self.failure:
             errors.append(self.failure)
         if errors:

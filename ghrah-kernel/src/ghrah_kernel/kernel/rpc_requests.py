@@ -14,7 +14,7 @@ from ..rpc_payload import MAX_SEQUENCE, REFERENCE, REQUESTS, VERSION
 from .mapping_policy import Admission
 from .mapping_settlement import Holding
 from .rpc_payload import active
-from .tables import Domain, Invocation, KernelFault, Session
+from .tables import Invocation, KernelFault, Session
 
 if TYPE_CHECKING:
     from .runtime import Kernel
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 @dataclass(slots=True)
 class Upload:
     admission: Admission
-    domain: Domain
+    domain_id: str
     ref: dict
     fd: int
     lease: object
@@ -64,7 +64,8 @@ class Requests:
         self.kernel.references.check(source)
         if not upload.ready.is_set():
             self.kernel.source_live(call.owner, source)
-        if upload.domain.reaped or upload.domain.state not in ("ready", "draining"):
+        domain = self.kernel.processes.get(upload.domain_id)
+        if domain.reaped or domain.state not in ("ready", "draining"):
             raise KernelFault("STALE_REFERENCE", "请求目标已退出")
 
     async def reserve(self, session: Session, request) -> dict:
@@ -137,7 +138,7 @@ class Requests:
             fd = mappings.host.allocate(size)
             lease = mappings.host.Lease(fd)
             offer = mappings.host.Offer()
-            upload = Upload(admission, domain, ref, fd, lease, offer)
+            upload = Upload(admission, domain.domain_id, ref, fd, lease, offer)
             result = self.kernel.calls.invoke(session, request, upload=upload)
         except BaseException as exc:
             if offer is not None:
@@ -174,7 +175,7 @@ class Requests:
         """控制回执取得发送位置后才允许原进程领走一次描述符。"""
         self.check(call)
         upload = call.upload
-        domain = self.kernel.processes.get(call.owner.domain_id) if write else upload.domain
+        domain = self.kernel.processes.get(call.owner.domain_id if write else upload.domain_id)
 
         def delivered():
             upload.lease.stop_sending()
@@ -242,7 +243,7 @@ class Requests:
         call = self.pending.get(meta.get("invocation_id"))
         if (
             call
-            and call.upload.domain.domain_id == domain
+            and call.upload.domain_id == domain
             and call.upload.delivered
             and meta.get("reference") == call.upload.ref["reference"]
         ):

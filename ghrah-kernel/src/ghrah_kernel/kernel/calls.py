@@ -11,6 +11,8 @@ from dataclasses import asdict, replace
 from ..protocol import Envelope, ErrorRecord, encode_envelope
 from ..rpc_payload import MAX_SEQUENCE, REFERENCE, RESULT_FAULT, RPC_PAYLOAD, reference_error
 from ..wire import MessageTooLarge
+from .builtin_contract import Rejected
+from .builtins import invoke_builtin
 from .rpc_payload import STOP_MESSAGE, active, dispatch_meta
 from .rpc_requests import Requests
 from .rpc_results import Results
@@ -70,6 +72,7 @@ class Calls:
         if invocation is not None:
             self.results.drop(invocation)
             invocation.owner.invocation_records -= 1
+            self.kernel.processes.schedule_collection()
 
     def invoke(self, session, request, *, upload=None):
         meta = request.meta
@@ -145,8 +148,6 @@ class Calls:
         if arguments["domain_id"] != record["domain_id"]:
             raise KernelFault("STALE_REFERENCE", "策略回执的精确实例不匹配")
         decision = arguments["decision"]
-        if decision not in ("keep", "kill", "stale"):
-            raise KernelFault("INVALID_ARGUMENT", "未知策略回执")
         if record["status"] == "acked":
             if record["decision"] != decision:
                 raise KernelFault("REGISTRATION_CONFLICT", "同一策略事实的回执不同")
@@ -191,17 +192,18 @@ class Calls:
                 await invocation.upload.ready.wait()
             async with obj.invoke_lock:
                 if scheme.domain_id is None:
-                    from .builtins import invoke_builtin
-
                     self.commit(invocation, None)
-                    payload, effect = await invoke_builtin(
-                        self.kernel,
-                        invocation.owner,
-                        scheme.name,
-                        invocation.action,
-                        invocation.payload,
-                        self.kernel.references.nodes[invocation.source],
-                    )
+                    try:
+                        payload, effect = await invoke_builtin(
+                            self.kernel,
+                            invocation.owner,
+                            scheme.name,
+                            invocation.action,
+                            invocation.payload,
+                            self.kernel.references.nodes[invocation.source],
+                        )
+                    except Rejected as exc:
+                        return None, ErrorRecord(exc.code, str(exc)), "PROVIDER_REPORTED_NO_EFFECT"
                     return payload, None, effect
                 domain = self.kernel.processes.get(scheme.domain_id)
                 if domain.state not in ("ready", "draining") or domain.reaped:
@@ -243,6 +245,8 @@ class Calls:
         if scheme.domain_id is None:
             return
         domain = self.kernel.processes.get(scheme.domain_id)
+        if domain.reaped:
+            return
         try:
             # 取消回执不作为效果证据；只有原调用答复能够报告效果。
             await domain.peer.exchange(
@@ -319,6 +323,7 @@ class Calls:
             await self.kernel._release(obj)
             if not invocation.observed or not invocation.owner.active:
                 self.remove_record(invocation.invocation_id)
+            self.kernel.processes.schedule_collection()
             self.kernel.changed.set()
 
     async def wait(self, session, meta):

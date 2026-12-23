@@ -8,6 +8,7 @@ from collections.abc import Mapping
 
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.kernel_client import KernelClient
+from ghrah_kernel.process_reconciliation import supervision_snapshot
 
 from .activation import Instance
 
@@ -43,7 +44,7 @@ async def acknowledge_timeouts(
             # 动态 Agent 的意图另行持久化，退场时与普通服务一样先进入 stopping。
             if (
                 instance is not None
-                and instance.domain_id == domain_id
+                and instance.matches(domain)
                 and instance.phase != "stopping"
                 and desired.get(key) != "stopped"
             ):
@@ -53,6 +54,20 @@ async def acknowledge_timeouts(
 
 async def finish_timeouts(client: KernelClient) -> None:
     """监督已停止，服务回收期间新结算的超时也须按原域确认。"""
-    snapshot = await client.process_snapshot()
+    snapshot = await supervision_snapshot(client)
+    errors = []
     for request in snapshot["policy_requests"]:
-        await _ack(client, request, "stale")
+        try:
+            await _ack(client, request, "stale")
+        except (RuntimeError, OSError, ValueError) as exc:
+            errors.append(
+                f"{request['domain_id']}/{request['invocation_id']} 超时裁定失败："
+                f"{str(exc) or type(exc).__name__}"
+            )
+    if snapshot["policy_requests"] and not errors:
+        remaining = (await supervision_snapshot(client))["policy_requests"]
+        errors.extend(
+            f"{item['domain_id']}/{item['invocation_id']} 超时裁定未确认" for item in remaining
+        )
+    if errors:
+        raise RuntimeError("；".join(errors))

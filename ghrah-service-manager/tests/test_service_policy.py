@@ -105,3 +105,40 @@ def test_preflight_reports_corruption_and_unknown_versions(distribution):
         db.execute("PRAGMA user_version = 17")
     with pytest.raises(ValueError, match="需要 Schema 1"):
         preflight(distribution)
+
+
+def test_check_reads_only_declared_agent_database(distribution, monkeypatch, tmp_path, capsys):
+    import sys
+
+    from ghrah_service_manager import __main__
+    from ghrah_service_manager.agent_intents import FILE
+
+    directory = tmp_path / "agents"
+    policy = replace(distribution.project_agents, data_dir=directory)
+    plan = replace(distribution, project_agents=policy, policy_dir=None)
+    monkeypatch.setattr(__main__, "load_runtime_plan", lambda *args, **kwargs: plan)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "init",
+            "--runtime-plan",
+            ".",
+            "--data-root",
+            ".",
+            "--instance-root",
+            ".",
+            "--check",
+        ],
+    )
+    assert __main__.main() == 0
+    assert not directory.exists()
+    directory.mkdir()
+    path = directory / FILE
+    path.write_bytes(b"broken SQLite database")
+    with pytest.raises(SystemExit) as error:
+        __main__.main()
+    assert error.value.code == 1 and "运行意图库" in capsys.readouterr().err
+    assert list(directory.iterdir()) == [path]
+    plan = replace(plan, project_agents=None)
+    assert __main__.main() == 0

@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from ..windows_process import WindowsProcess
     from .rpc_requests import Upload
     from .rpc_results import Frozen
+    from .snapshots import FrozenSnapshot
 
 
 class KernelFault(Exception):  # noqa: N818
@@ -58,6 +59,61 @@ class Domain:
             "fixture": self.fixture,
             "spawn_key": self.spawn_key,
             "entry_key": self.entry_key,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ExitedDomain:
+    """保留本次开机的去重与退出证据，不引用进程、端点、任务或登记回执。"""
+
+    domain_id: str
+    service_key: str
+    spawn_key: str
+    kind: str
+    fixture: str
+    entry_key: str
+    pid: int
+    state: str
+    exit_code: int
+    expected_stop: bool
+    forced: bool
+    reaped = True
+
+    @classmethod
+    def from_domain(cls, domain: Domain) -> ExitedDomain:
+        """仅压缩已取得进程等待结果的域。"""
+        if not domain.reaped or type(domain.exit_code) is not int:
+            raise KernelFault("EXIT_BUSY", "尚未确认进程退出")
+        return cls(
+            domain.domain_id,
+            domain.service_key,
+            domain.spawn_key,
+            domain.kind,
+            domain.fixture,
+            domain.entry_key,
+            domain.process.pid,
+            domain.state,
+            domain.exit_code,
+            domain.expected_stop,
+            domain.forced,
+        )
+
+    def snapshot(self) -> dict:
+        """旧查询仍能核对终态，已退役实例不再提供方案。"""
+        return {
+            "domain_id": self.domain_id,
+            "service_key": self.service_key,
+            "spawn_key": self.spawn_key,
+            "kind": self.kind,
+            "fixture": self.fixture,
+            "entry_key": self.entry_key,
+            "pid": self.pid,
+            "state": self.state,
+            "exit_code": self.exit_code,
+            "expected_stop": self.expected_stop,
+            "forced": self.forced,
+            "reaped": True,
+            "schemes": {},
         }
 
 
@@ -123,6 +179,14 @@ class Session:
     resolution_scope: str | None = None
     invocation_records: int = 0
     frame_limit: int = MAX_MESSAGE_BYTES
+    snapshot_views: dict[str, FrozenSnapshot] = field(default_factory=dict)
+
+    def deactivate(self) -> None:
+        """断开与系统停机都立即释放本会话的监督视图及到期定时器。"""
+        self.active = False
+        for view in self.snapshot_views.values():
+            view.expiry.cancel()
+        self.snapshot_views.clear()
 
 
 @dataclass

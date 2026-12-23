@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from ghrah_kernel.binding_contract import ServiceBinding
 from ghrah_kernel.endpoint import managed_unix_ipc_default, unix_endpoint_factory
 from ghrah_kernel.integration.contracts import NAMESPACE_SCHEMES
 from ghrah_kernel.integration.grants import GrantLifetime
@@ -22,18 +23,16 @@ from ghrah_kernel.integration.identity import (
     Subject,
 )
 from ghrah_kernel.launch import LaunchRecord
-from ghrah_kernel.supervisor import ServiceBinding
 from ghrah_kernel.worker import CALLER_IPC_ENV
 
 from . import subject_environment
-from .agent_intents import resolve_data_dir as resolve_intent_dir
+from .lifecycle import ACTIONS, LIFECYCLE_CONTRACT, validate_services
+from .project_agent import validate_template
 from .recovery import StartPolicy
 
 _NAMESPACE_SCHEME = NAMESPACE_SCHEMES[0]
 _NAMESPACE_ENTRY = "ghrah_kernel.integration.entry"
 NAMESPACE_CONTRACT = _NAMESPACE_SCHEME["contract"]
-LIFECYCLE_CONTRACT = "ghrah.service-lifecycle/v1"
-AGENT_CONTRACT = "ghrah.core.agent/v1"
 SCOPE = "system"
 
 
@@ -52,11 +51,7 @@ class Service:
 
     def lifecycle_scheme(self, action: str) -> str | None:
         """按契约寻找 Init 控制动作，兼容独立生命周期方案。"""
-        contracts = {LIFECYCLE_CONTRACT}
-        if action in ("admit_executor", "withdraw_executor"):
-            contracts.add("ghrah.abilities/v1")
-        if action in ("admit", "withdraw"):
-            contracts.add(AGENT_CONTRACT)
+        contracts = ACTIONS.get(action, ())
         matches = [
             spec["name"]
             for spec in self.schemes
@@ -65,6 +60,14 @@ class Service:
         if len(matches) > 1:
             raise ValueError(f"管理动作重复声明：{action}")
         return matches[0] if matches else None
+
+    def contract(self, scheme: str) -> str:
+        """按已经解析的方案取得对应契约。"""
+        return next(spec["contract"] for spec in self.schemes if spec["name"] == scheme)
+
+    def has_contract(self, contract: str) -> bool:
+        """按声明识别服务角色，不依赖发行版选用的服务名。"""
+        return any(spec["contract"] == contract for spec in self.schemes)
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,15 +248,10 @@ def _assemble_manifest(
     project_agents = None
     if agent_template is not None:
         subject, template = agent_template
-        database = subject_databases.get(subject)
-        subject_dir = database.parent if database is not None else None
-        default_dir = str(subject_dir) if subject_dir else settings.get(subject, {}).get("data_dir")
-        intent_dir = resolve_intent_dir(policy.get("data_dir", default_dir), subject_dir)
+        intent_dir = subject_environment.intent_directory(
+            providers[subject], settings.get(subject, {}), subject_databases.get(subject), policy
+        )
         project_agents = ProjectAgentPolicy(subject, template, intent_dir)
-        if subject_dir is not None:
-            subject_environment.record_intents(
-                providers[subject], intent_dir, subject_dir, "data_dir" in policy
-            )
     if policy_dir is not None:
         for provider in providers.values():
             if storage := provider.get("instance_storage"):
@@ -275,29 +273,9 @@ def _assemble_manifest(
         )
         for key, value in providers.items()
     }
-    for key, service in services.items():
-        if service.executor_target is None:
-            continue
-        target = services.get(_name(service.executor_target))
-        if target is None or target is service or not service.lifecycle_scheme("publish_executor"):
-            raise ValueError(f"执行器须声明发布动作和独立的接纳服务：{key}")
-        if not all(
-            target.lifecycle_scheme(action) for action in ("admit_executor", "withdraw_executor")
-        ):
-            raise ValueError(f"执行器接纳服务须声明接纳和撤回动作：{key}")
+    validate_services(services)
     if project_agents is not None:
-        subject, template = project_agents.subject, project_agents.template
-        entry = services.get(template)
-        if (
-            entry is None
-            or template in initial
-            or entry.bindings
-            or entry.lifecycle_scheme("ready") is None
-            or any(template in service.dependencies for service in services.values())
-        ):
-            raise ValueError("Project Agent 启动模板须独立声明、提供 ready 且不含固定命名绑定")
-        if services[subject].lifecycle_scheme("check_agent_start") is None:
-            raise ValueError("Project Agent 管理服务须提供 check_agent_start")
+        validate_template(project_agents, services, initial)
     paths = [(item.scope, item.path) for service in services.values() for item in service.bindings]
     if len(paths) != len(set(paths)):
         raise ValueError("发行版有重复的命名挂载路径")

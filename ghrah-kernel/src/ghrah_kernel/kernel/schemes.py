@@ -10,7 +10,7 @@ from ..context import ProviderContext
 from ..mapping_contract import MAPPING_VERSION, SHARED_MAPPING, local_backend, validate_producer
 from ..rpc_payload import REQUESTS, RESULTS, RPC_PAYLOAD, provider_actions
 from .rpc_payload import handle_receipt
-from .tables import KernelFault, Scheme
+from .tables import Domain, KernelFault, Scheme
 
 
 class ProviderSchemes:
@@ -25,12 +25,16 @@ class ProviderSchemes:
         specs, key = meta["schemes"], meta["registration_key"]
         if not isinstance(key, str) or not key or not isinstance(specs, list) or not specs:
             raise KernelFault("INVALID_ARGUMENT", "必须提供方案包和注册键")
+        if not isinstance(domain, Domain) or domain.domain_id in self.kernel.processes.retiring:
+            raise KernelFault("DOMAIN_RETIRED", "域已终结")
+        if domain.registration is not None:
+            owner, old_key, old_specs, result = domain.registration
+            if session.session_id == owner and key == old_key and specs == old_specs:
+                # 退出确认前仅重放原会话持有的编号，不重新发布或复活已关闭的根。
+                return {**result, **domain.snapshot()}
         if domain.reaped or domain.state in ("failed", "stopped"):
             raise KernelFault("DOMAIN_RETIRED", "域已终结")
         if domain.registration is not None:
-            old_key, old_specs, result = domain.registration
-            if key == old_key and specs == old_specs:
-                return result
             raise KernelFault("REGISTRATION_CONFLICT", "该实例已提交不可变方案包")
         described = self.kernel._require_ok(
             await self.kernel._rpc(
@@ -81,6 +85,8 @@ class ProviderSchemes:
         self.kernel._require_ok(
             await self.kernel._rpc(domain, {"op": "bind_schemes", "schemes": mapping})
         )
+        if not session.active:
+            raise KernelFault("SESSION_REQUIRED", "登记会话已关闭")
         if domain.reaped or domain.state != "starting":
             raise KernelFault("DOMAIN_RETIRED", "核定期间域已终结")
         for record in records:
@@ -103,7 +109,7 @@ class ProviderSchemes:
                 for record in records
             },
         }
-        domain.registration = (key, specs, result)
+        domain.registration = (session.session_id, key, specs, result)
         return result
 
     @staticmethod

@@ -8,11 +8,11 @@ import argparse
 import asyncio
 import json
 import os
-import socket
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from .control_transport import serve_lines
 from .services import ServiceManager
 
 
@@ -35,23 +35,6 @@ async def _reply(manager: ServiceManager, payload: bytes) -> bytes:
     return _frame(response)
 
 
-async def _respond(
-    manager: ServiceManager, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
-) -> None:
-    try:
-        try:
-            async with asyncio.timeout(3):
-                payload = await reader.readline()
-        except (ValueError, OSError, RuntimeError) as exc:
-            writer.write(_frame({"ok": False, "error": str(exc) or type(exc).__name__}))
-        else:
-            writer.write(await _reply(manager, payload))
-        await writer.drain()
-    finally:
-        writer.close()
-        await writer.wait_closed()
-
-
 async def _dispatch_v2(manager: ServiceManager, request: dict) -> dict:
     action = request.get("action")
     if action == "status" and request.keys() == {"version", "action"}:
@@ -72,30 +55,8 @@ async def _dispatch_v2(manager: ServiceManager, request: dict) -> dict:
 @asynccontextmanager
 async def serve_control(path: Path | str, manager: ServiceManager) -> AsyncIterator[None]:
     """开放仅本地所有者可用的管理套接字。"""
-    if os.name == "nt":
-        from .windows_control import serve_pipe
-
-        async with serve_pipe(str(path), lambda data: _reply(manager, data)):
-            yield
-        return
-    path = Path(path)
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
-        listener.bind(str(path))
-        try:
-            path.chmod(0o600)
-            server = await asyncio.start_unix_server(
-                lambda reader, writer: _respond(manager, reader, writer),
-                sock=listener,
-                limit=4096,
-            )
-            try:
-                yield
-            finally:
-                server.close()
-                server.close_clients()
-                await server.wait_closed()
-        finally:
-            path.unlink(missing_ok=True)
+    async with serve_lines(path, lambda data: _reply(manager, data)):
+        yield
 
 
 async def _request(path: str, action: str, service: str | None) -> dict:

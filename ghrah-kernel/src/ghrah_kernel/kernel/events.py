@@ -185,8 +185,6 @@ class Events:
                 self.stop(record, "PROVIDER_UNAVAILABLE")
 
     def create_timer(self, session, source, milliseconds):
-        if type(milliseconds) is not int or not 0 <= milliseconds <= 3000:
-            raise KernelFault("INVALID_ARGUMENT", "定时预算范围为 0..3000 ms")
         if len(self.records) + len(self.pending) >= 128:
             raise KernelFault("QUOTA_EXCEEDED", "事件记录已满")
         self.kernel.source_live(session, source)
