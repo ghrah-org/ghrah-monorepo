@@ -12,6 +12,7 @@ from ghrah.routing import Action
 from ghrah.routing.facades import (
     AbilityFacade,
     AgentFacade,
+    AuthorityFacade,
     ExecutorFacade,
     LifecycleFacade,
     MessageFacade,
@@ -89,6 +90,10 @@ async def test_all_facade_routes_declare_unique_typed_input_dtos() -> None:
                     {"changed": True}, "EFFECT_OCCURRED"
                 ),
             )
+        ),
+        AuthorityFacade(
+            SimpleNamespace(refresh_packages=lambda *args: None, invoke=lambda *args: None),
+            lambda: (),
         ),
         AgentFacade(
             identities=SimpleNamespace(grant=lambda *args: {"allowed_actions": ["agent_get"]}),

@@ -16,6 +16,10 @@ actions = [
     "agent_ability_update_members",
     "catalog_import_status", "import_begin", "import_append", "import_finish",
     "import_abort",
+    "ability_snapshot_open", "ability_snapshot_read",
+    "ability_candidate_begin", "ability_candidate_append", "ability_candidate_finish",
+    "ability_candidate_get", "ability_candidate_lookup",
+    "ability_promote", "ability_promotion_get", "ability_version_list", "agent_evidence_read",
     "register_executor", "admit_executor", "withdraw_executor",
 ]
 

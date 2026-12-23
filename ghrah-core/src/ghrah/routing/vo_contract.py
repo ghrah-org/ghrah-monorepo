@@ -9,6 +9,17 @@ from ghrah_kernel.mapping import MappingWindow
 
 VO_TYPES: MappingProxyType[Action, type[Any]] = MappingProxyType(
     {
+        Action.ABILITY_CANDIDATE_APPEND: vos.AbilityCandidateAppendVO,
+        Action.ABILITY_CANDIDATE_BEGIN: vos.AbilityCandidateUploadVO,
+        Action.ABILITY_CANDIDATE_FINISH: vos.AbilityCandidateVO,
+        Action.ABILITY_CANDIDATE_GET: vos.AbilityCandidateGetVO,
+        Action.ABILITY_CANDIDATE_LOOKUP: vos.AbilityCandidateLookupVO,
+        Action.ABILITY_PROMOTE: vos.AbilityPromotionVO,
+        Action.ABILITY_PROMOTION_GET: vos.AbilityPromotionGetVO,
+        Action.ABILITY_SNAPSHOT_OPEN: vos.AbilitySnapshotOpenVO,
+        Action.ABILITY_SNAPSHOT_READ: vos.AbilitySnapshotReadVO,
+        Action.ABILITY_VERSION_LIST: vos.AbilityVersionListVO,
+        Action.AGENT_EVIDENCE_READ: vos.AgentEvidenceReadVO,
         Action.ADMIT: vos.AdmitVO,
         Action.ADMIT_EXECUTOR: vos.AdmitExecutorVO,
         Action.AGENT_ABILITY_UPDATE_MEMBERS: vos.AgentAbilityUpdateMembersVO,

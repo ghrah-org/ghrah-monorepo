@@ -6,6 +6,17 @@ from enum import StrEnum
 class Action(StrEnum):
     """所有可经路由调用的 Core 动作，名称与契约声明一字不差。"""
 
+    ABILITY_CANDIDATE_APPEND = "ability_candidate_append"
+    ABILITY_CANDIDATE_BEGIN = "ability_candidate_begin"
+    ABILITY_CANDIDATE_FINISH = "ability_candidate_finish"
+    ABILITY_CANDIDATE_GET = "ability_candidate_get"
+    ABILITY_CANDIDATE_LOOKUP = "ability_candidate_lookup"
+    ABILITY_PROMOTE = "ability_promote"
+    ABILITY_PROMOTION_GET = "ability_promotion_get"
+    ABILITY_SNAPSHOT_OPEN = "ability_snapshot_open"
+    ABILITY_SNAPSHOT_READ = "ability_snapshot_read"
+    ABILITY_VERSION_LIST = "ability_version_list"
+    AGENT_EVIDENCE_READ = "agent_evidence_read"
     ADMIT = "admit"
     ADMIT_EXECUTOR = "admit_executor"
     AGENT_ABILITY_UPDATE_MEMBERS = "agent_ability_update_members"

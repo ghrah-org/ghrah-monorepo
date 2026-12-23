@@ -370,7 +370,20 @@ class ActionChains:
             instance_id=delivery.instance_id,
             generation=delivery.execution_generation,
         )
+        self._record_applied_abilities(agent_id, turn.turn_id)
         return snapshot
+
+    def _record_applied_abilities(self, agent_id: str, turn_id: str) -> None:
+        """在领取事务内冻结实例成员目录，供固定执行代证据归属。"""
+        row = self._db.execute(
+            "SELECT members FROM agent_instances WHERE agent_id = ?", (agent_id,)
+        ).fetchone()
+        members = json.loads(row["members"]) if row is not None else []
+        self._db.execute(
+            "INSERT INTO turn_applied_abilities(turn_id, members, recorded_at) "
+            "VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+            (turn_id, json.dumps(members, ensure_ascii=False, separators=(",", ":"))),
+        )
 
     def reserve_main(self, agent_id: str) -> str:
         """在调用者的事务内取得或分配Agent 主分支地址，保留起点的按需创建。"""

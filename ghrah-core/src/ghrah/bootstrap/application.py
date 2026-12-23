@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 import httpx2 as httpx
+from ghrah.ability_authority import AbilityAuthority
 from ghrah.ability_management.service import SCHEME as ABILITY_SCHEME
 from ghrah.ability_management.service import AbilityManagement
 from ghrah.adapters.agents import AgentChainQueryAdapter
@@ -141,6 +142,11 @@ class CoreApplication:
             return {**core_tools(runtime, library), DIRECTED_SEND: self.directed.send}
 
         self.abilities = AbilityManagement(core, config, builtin_handlers)
+        self.authority = AbilityAuthority(
+            str(Path(config["data_dir"]).resolve() / "ability_authority.sqlite3"),
+            packages=self.abilities.library.captured_versions(),
+            core_database=str(Path(config["data_dir"]).resolve() / "core.sqlite3"),
+        )
         self.message_service = MessageService(core)
         self.messages = MessageProvider(core, self.message_service)
         self.room_messages = RoomProvider(core)
@@ -174,6 +180,7 @@ class CoreApplication:
         self.dispatcher = build_dispatcher(
             caller=worker.caller,
             abilities=self.abilities,
+            authority=self.authority,
             messages=self.message_service,
             room_messages=self.room_messages,
             assets=self.assets,
@@ -239,6 +246,7 @@ class CoreApplication:
             expiry.cancel()
             await asyncio.gather(expiry, return_exceptions=True)
             await self.scheduler.close()
+            self.authority.close()
             self.abilities.close()
 
 
