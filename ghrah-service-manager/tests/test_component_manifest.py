@@ -227,9 +227,24 @@ def test_ghrah_release_wires_required_runtime_settings():
     quality = release["settings"]["quality"]
     assert quality["quality_db"].strip()
     assert release["boot"]["enabled"].count("quality") == 1
-    assert release["boot"]["enabled"].count("evolution") == 1
     assert release["projections"]["quality"]["data-dir"]["to"] == "/data_dir"
-    assert release["projections"]["evolution"]["data-dir"]["to"] == "/data_dir"
+
+
+def test_ghrah_release_does_not_register_evolution_provider():
+    release = tomllib.loads(
+        (WORKSPACE / "examples/ghrah/distribution.toml").read_text(encoding="utf-8")
+    )
+    assert {"ghrah-evolution", "evolution-web"}.isdisjoint(release["components"])
+    assert "evolution" not in release["services"]
+    assert "evolution" not in release["settings"]
+    assert "evolution" not in release["boot"]["enabled"]
+    assert "evolution" not in release["projections"]
+    assert "evolution" not in release["integrations"]["observer"]
+    assert all(
+        rule.get("subject") != "evolution" and rule.get("resource") != "evolution"
+        for rule in release["access"]
+    )
+    assert release["settings"]["model-gateway"]["allowed_purposes"] == ["quality.skill.review.v1"]
 
 
 @pytest.mark.parametrize(

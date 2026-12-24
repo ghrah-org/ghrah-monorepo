@@ -1,103 +1,99 @@
-/** 自进化模块自有 HTTP 适配：只经 Observer host.request，绝不跨模块取数据。 */
-import type { ObserverHost, ObserverJson } from "@ghrah/observer-web/host";
+// SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
+//
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * 进化工作台的数据访问层。请求经 Observer 的 `host.request` 发往同源地址；
+ * 这里只拼接真实 `/api/v1/evolution` 路由。宿主门面不会注入
+ * `x-evolution-token`：若后端启用 API token，必须由真实反代或独立部署处理。
+ *
+ * 与原始 `evolution.vue` 的差异仅在传输层：当前没有已接通的事件流代理，
+ * 由调用方用原页保留的 2 秒视图轮询刷新，不伪造 SSE 数据。
+ */
+
+import type { ObserverHost } from "@ghrah/observer-web/host";
 import type {
-  CandidateActionInput, CandidateView, EvolutionListFilter, EvolutionPolicy, PublishActionInput,
-  ReviewActionInput, RunPage, RunView, SubmitReceipt, SubmitRunInput,
-} from "./model.ts";
-import {
-  decodeCandidate, decodePolicies, decodeRunPage, decodeRunView, decodeSubmitReceipt,
-  EvolutionRequestError,
-} from "./model.ts";
+  AbilityCatalogItem,
+  ActionReply,
+  CreateTaskInput,
+  EvolutionTaskList,
+  EvolutionTaskView,
+  ModelEndpoint,
+  RawEvolutionTask,
+  TrajectoryItem,
+} from "./types.ts";
 
-const BASE = "/api/evolution";
+/** 插件只依赖宿主 request 门面；会话鉴权/同源包装由宿主完成。 */
+export type EvolutionRequestHost = Pick<ObserverHost, "request">;
 
-export class EvolutionApi {
-  readonly #host: ObserverHost;
-  constructor(host: ObserverHost) {
-    this.#host = host;
-  }
+/** 页面额外从 connection.url 推导只读的 API 展示基址，不自行订阅事件。 */
+export type EvolutionViewHost = Pick<ObserverHost, "request" | "connection">;
 
-  async #post(path: string, body: unknown, signal?: AbortSignal): Promise<unknown> {
-    try {
-      return await this.#host.request(`${BASE}${path}`, "POST", { body: body as ObserverJson, ...(signal ? { signal } : {}) });
-    } catch (cause) {
-      if (cause instanceof EvolutionRequestError) throw cause;
-      const value = (typeof cause === "object" && cause !== null ? cause : {}) as { code?: unknown; message?: unknown };
-      throw new EvolutionRequestError(
-        typeof value.code === "string" ? value.code : "REQUEST_FAILED",
-        typeof value.message === "string" && value.message ? value.message : "请求自进化服务失败，请稍后重试",
-      );
-    }
-  }
+export const EVOLUTION_API = "/api/v1/evolution";
+export const TASKS_PATH = `${EVOLUTION_API}/tasks?limit=100`;
+export const TRAJECTORIES_PATH = `${EVOLUTION_API}/catalog/trajectories`;
+export const ABILITIES_PATH = `${EVOLUTION_API}/catalog/abilities`;
+export const MODELS_PATH = `${EVOLUTION_API}/models`;
 
-  async listPolicies(signal?: AbortSignal): Promise<readonly EvolutionPolicy[]> {
-    return decodePolicies(await this.#post("/policies/list", {}, signal));
-  }
+export type EvolutionAction = "start" | "retry" | "cancel" | "adopt" | "rollback";
 
-  async listRuns(filter: EvolutionListFilter = {}, signal?: AbortSignal): Promise<RunPage> {
-    const body: Record<string, unknown> = {};
-    if (filter.status && filter.status !== "all") body.status = filter.status;
-    if (filter.cursor) body.cursor = filter.cursor;
-    if (filter.limit !== undefined) body.limit = filter.limit;
-    if (filter.policyId) body.policy_id = filter.policyId;
-    if (filter.targetId) body.target_id = filter.targetId;
-    return decodeRunPage(await this.#post("/runs/list", body, signal));
-  }
-
-  async getRun(runId: string, signal?: AbortSignal): Promise<RunView> {
-    return decodeRunView(await this.#post("/runs/get", { run_id: runId }, signal));
-  }
-
-  async submitRun(input: SubmitRunInput, signal?: AbortSignal): Promise<SubmitReceipt> {
-    return decodeSubmitReceipt(await this.#post("/runs/submit", {
-      idempotency_key: input.idempotencyKey,
-      source: {
-        project_id: input.source.project_id.trim(), agent_id: input.source.agent_id.trim(),
-        branch_id: input.source.branch_id.trim(), execution_generation: input.source.execution_generation,
-        through_turn_id: input.source.through_turn_id.trim(),
-      },
-      target: { kind: "ability_version", id: input.target.id.trim(), digest: input.target.digest.trim(), member: input.target.member.trim() },
-      policy_id: input.policyId,
-    }, signal));
-  }
-
-  async cancelRun(input: CandidateActionInput, signal?: AbortSignal): Promise<unknown> {
-    return this.#post("/runs/cancel", {
-      run_id: input.candidateId, expected_revision: input.expectedRevision, idempotency_key: input.idempotencyKey,
-    }, signal);
-  }
-
-  async getCandidate(candidateId: string, signal?: AbortSignal): Promise<CandidateView> {
-    return decodeCandidate(await this.#post("/candidates/get", { candidate_id: candidateId }, signal));
-  }
-
-  async reassess(input: CandidateActionInput, signal?: AbortSignal): Promise<unknown> {
-    return this.#post("/candidates/reassess", {
-      candidate_id: input.candidateId, expected_revision: input.expectedRevision, idempotency_key: input.idempotencyKey,
-    }, signal);
-  }
-
-  async approve(input: ReviewActionInput, signal?: AbortSignal): Promise<unknown> {
-    return this.#post("/candidates/approve", {
-      candidate_id: input.candidateId, expected_revision: input.expectedRevision,
-      expected_gate_digest: input.expectedGateDigest, idempotency_key: input.idempotencyKey,
-      ...(input.note ? { note: input.note } : {}),
-    }, signal);
-  }
-
-  async reject(input: ReviewActionInput, signal?: AbortSignal): Promise<unknown> {
-    return this.#post("/candidates/reject", {
-      candidate_id: input.candidateId, expected_revision: input.expectedRevision,
-      expected_gate_digest: input.expectedGateDigest, idempotency_key: input.idempotencyKey,
-      ...(input.note ? { note: input.note } : {}),
-    }, signal);
-  }
-
-  async publish(input: PublishActionInput, signal?: AbortSignal): Promise<unknown> {
-    return this.#post("/candidates/publish", {
-      candidate_id: input.candidateId, expected_revision: input.expectedRevision,
-      gate_digest: input.expectedGateDigest, review_id: input.reviewId,
-      idempotency_key: input.idempotencyKey,
-    }, signal);
-  }
+export function taskViewPath(taskId: string): string {
+  return `${EVOLUTION_API}/tasks/${encodeURIComponent(taskId)}/view`;
 }
+
+export function taskActionPath(taskId: string, action: EvolutionAction): string {
+  return `${EVOLUTION_API}/tasks/${encodeURIComponent(taskId)}/${action}`;
+}
+
+export function taskCreateBody(input: CreateTaskInput): {
+  selections: Array<{ project_id: string; session_id: string }>;
+  ability_full_name: string | null;
+  model_endpoint: string | null;
+  task_id: string | null;
+  mode: "full" | "ingest";
+} {
+  return {
+    selections: input.selections.map((selection) => ({
+      project_id: selection.project_id,
+      session_id: selection.session_id,
+    })),
+    ability_full_name: input.ability_full_name,
+    model_endpoint: input.model_endpoint,
+    task_id: input.task_id,
+    mode: input.mode,
+  };
+}
+
+export function createEvolutionApi(host: EvolutionRequestHost) {
+  async function get<T>(path: string): Promise<T> {
+    return (await host.request(path)) as T;
+  }
+
+  return {
+    listTasks(): Promise<EvolutionTaskList> {
+      return get<EvolutionTaskList>(TASKS_PATH);
+    },
+    getTaskView(taskId: string): Promise<EvolutionTaskView> {
+      return get<EvolutionTaskView>(taskViewPath(taskId));
+    },
+    listTrajectories(): Promise<TrajectoryItem[]> {
+      return get<TrajectoryItem[]>(TRAJECTORIES_PATH);
+    },
+    listAbilities(): Promise<AbilityCatalogItem[]> {
+      return get<AbilityCatalogItem[]>(ABILITIES_PATH);
+    },
+    listModels(): Promise<ModelEndpoint[]> {
+      return get<ModelEndpoint[]>(MODELS_PATH);
+    },
+    async createTask(input: CreateTaskInput): Promise<RawEvolutionTask> {
+      const body = taskCreateBody(input);
+      return (await host.request(`${EVOLUTION_API}/tasks`, "POST", { body })) as RawEvolutionTask;
+    },
+    async runAction(taskId: string, action: EvolutionAction): Promise<ActionReply> {
+      const reply = await host.request(taskActionPath(taskId, action), "POST");
+      return (reply ?? {}) as ActionReply;
+    },
+  };
+}
+
+export type EvolutionApi = ReturnType<typeof createEvolutionApi>;

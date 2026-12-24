@@ -1,50 +1,24 @@
-/** 自进化页面自有样式：evo- 前缀隔离，不读写宿主或其他模块的 CSS。 */
-const CSS = `
-.evo-view{display:flex;min-width:0;min-height:0;height:100%;width:100%;color:#e7e9ee;font-family:"Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;font-size:14px;line-height:1.5}
-.evo-view *{box-sizing:border-box}
-.evo-side{flex:0 0 13.5rem;min-width:0;display:flex;flex-direction:column;padding:1rem .75rem .7rem;border-right:1px solid #20242c;background:#0c0e11}
-.evo-side-head{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:0 .25rem .8rem}
-.evo-side-head h2{margin:0;font-size:1rem;font-weight:650;letter-spacing:.02em}
-.evo-side-kicker{margin:0 0 .55rem .4rem;color:#8c93a0;font-size:.75rem;letter-spacing:.08em}
-.evo-filter{appearance:none;border:0;background:transparent;color:#b9bec9;width:100%;display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:.48rem .65rem;margin-bottom:.18rem;border-radius:.55rem;text-align:left;font:inherit;font-size:.82rem;cursor:pointer}
-.evo-filter:hover{background:#15181d;color:#e7e9ee}.evo-filter:focus-visible,.evo-btn:focus-visible,.evo-input:focus-visible,.evo-entry-row:focus-visible{outline:2px solid #7b91ff;outline-offset:2px}
-.evo-filter.is-active{background:#191d25;color:#fff;box-shadow:inset 2px 0 0 #748bff}.evo-filter span:first-child{display:flex;align-items:center;gap:.55rem}
-.evo-dot{width:.38rem;height:.38rem;border-radius:50%;background:#7d8798;flex:none}.evo-dot.blue{background:#738bff}.evo-dot.amber{background:#c59b5b}.evo-dot.green{background:#42c999}.evo-dot.red{background:#e58383}.evo-dot.teal{background:#58bfc5}
-.evo-count{margin-left:auto;color:#858d9a;font-variant-numeric:tabular-nums;font-size:.78rem}
-.evo-side-foot{margin-top:auto;padding:.85rem .35rem .15rem;border-top:1px solid #1b1f26;color:#8f96a3;font-size:.75rem;line-height:1.6}.evo-side-foot strong{display:flex;align-items:center;gap:.35rem;color:#d9dce4;font-weight:550;margin-bottom:.15rem}
-.evo-main{flex:1;min-width:0;min-height:0;overflow:auto;padding:1.9rem 2.25rem 2.5rem;background:#0d0f12;scrollbar-width:thin;scrollbar-color:#303744 transparent}
-.evo-content{max-width:72rem;margin:0 auto}
-.evo-kicker{display:flex;align-items:center;gap:.38rem;color:#8d9df3;font-size:.76rem;font-weight:550;letter-spacing:.05em;margin-bottom:.45rem}
-.evo-hero{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;margin-bottom:1.25rem}.evo-hero h1{margin:0;color:#f3f4f7;font-size:1.72rem;line-height:1.35;font-weight:720;letter-spacing:.01em}.evo-hero p{margin:.45rem 0 0;color:#8f96a3;font-size:.82rem;max-width:50rem}
-.evo-btn{display:inline-flex;align-items:center;justify-content:center;gap:.32rem;border:1px solid #303744;border-radius:.55rem;background:#1a1e26;color:#e4e7ed;font:inherit;font-size:.8rem;font-weight:550;padding:.46rem .82rem;white-space:nowrap;cursor:pointer}
-.evo-btn:hover:not(:disabled){background:#242a35;border-color:#454e5d}.evo-btn:disabled{opacity:.46;cursor:not-allowed}.evo-btn.primary{background:#5f72ec;border-color:#6f81f3;color:#fff}.evo-btn.primary:hover:not(:disabled){background:#6d80f3}.evo-btn.danger{color:#f1aaaa;border-color:#523638;background:#21171a}.evo-btn.ghost{background:transparent}.evo-btn.small{padding:.32rem .62rem;font-size:.76rem;border-radius:.45rem}
-.evo-pipeline{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid #242932;border-radius:.8rem;background:#111419;padding:1rem .4rem;margin-bottom:1.55rem}
-.evo-step{display:flex;align-items:center;gap:.7rem;padding:.15rem 1rem;border-right:1px solid #222730}.evo-step:last-child{border-right:0}.evo-step-num{width:1.65rem;height:1.65rem;flex:none;display:grid;place-items:center;border-radius:.45rem;border:1px solid #39435a;background:#1a2030;color:#9baeff;font-size:.78rem}.evo-step:last-child .evo-step-num{color:#66d2bb;border-color:#2e514b;background:#162925}.evo-step strong{display:block;font-size:.83rem;font-weight:600}.evo-step small{display:block;color:#828b9a;font-size:.72rem;margin-top:.08rem}
-.evo-section-head{display:flex;align-items:baseline;gap:.6rem;margin-bottom:.65rem}.evo-section-head h2{margin:0;font-size:1rem;font-weight:650}.evo-section-head span{color:#848d9b;font-size:.76rem}
-.evo-card{border:1px solid #262b34;border-radius:.75rem;background:#13161b;overflow:hidden}.evo-panel{border:1px solid #262b34;border-radius:.75rem;background:#12151a;padding:1rem 1.1rem;margin-bottom:1rem}.evo-panel h3{margin:0 0 .25rem;font-size:.9rem;font-weight:620}.evo-muted{color:#8b93a1}.evo-small{font-size:.76rem}.evo-mono{font-family:"Cascadia Code",Consolas,monospace;font-size:.76rem;overflow-wrap:anywhere}
-.evo-list-head,.evo-entry-row{display:grid;grid-template-columns:minmax(15rem,1.8fr) minmax(6.4rem,.8fr) minmax(5rem,.65fr) minmax(4.2rem,.55fr) minmax(6.5rem,.8fr) 1rem;align-items:center;gap:.75rem}
-.evo-list-head{padding:.55rem .95rem;color:#87919f;font-size:.73rem;border-bottom:1px solid #222730;background:#161a20}
-.evo-entry-row{padding:.78rem .95rem;border:0;border-bottom:1px solid #20252d;background:transparent;color:inherit;font:inherit;width:100%;text-align:left;cursor:pointer}.evo-entry-row:last-child{border-bottom:0}.evo-entry-row:hover{background:#181c23}
-.evo-row-title{display:flex;align-items:center;gap:.75rem;min-width:0}.evo-row-icon{width:2.1rem;height:2.1rem;flex:none;border-radius:.55rem;border:1px solid #343d50;background:#192133;color:#a8b8ff;display:grid;place-items:center}.evo-row-title strong{display:block;font-size:.85rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.evo-row-title small{display:block;color:#7f8998;font-size:.72rem;margin-top:.1rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.evo-cell{color:#b3bac6;font-size:.78rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.evo-chevron{color:#76808e;display:grid;place-items:center}
-.evo-pill{display:inline-flex;align-items:center;gap:.35rem;padding:.12rem .5rem;border-radius:999px;border:1px solid #354054;background:#1a2232;color:#aebeff;font-size:.7rem;font-weight:550;line-height:1.55;white-space:nowrap}.evo-pill.green{border-color:#255447;background:#142923;color:#62d5ac}.evo-pill.amber{border-color:#574a2c;background:#292319;color:#e6bd78}.evo-pill.red{border-color:#5b3438;background:#2a1a1d;color:#f09a9a}.evo-pill.teal{border-color:#28545a;background:#13272b;color:#77ccd4}.evo-pill.neutral{border-color:#353c48;background:#1b2028;color:#a5afbd}
-.evo-policy-cell{justify-self:start;border:1px solid #2f3e5b;background:#172131;color:#a4b8f4;border-radius:.4rem;padding:.04rem .38rem;font-size:.7rem}.evo-policy-cell.deterministic{border-color:#343b47;background:#1b1f26;color:#b5bdca}
-.evo-note{color:#77818f;font-size:.73rem;margin:.65rem .15rem 0}.evo-empty{padding:2.2rem 1rem;text-align:center;color:#8c95a3}.evo-empty strong{display:block;color:#cdd2dc;margin-bottom:.3rem}
-.evo-alert{display:flex;gap:.55rem;align-items:flex-start;padding:.65rem .8rem;margin-bottom:1rem;border:1px solid #5a3438;border-radius:.55rem;background:#26181b;color:#f1b0b0;font-size:.8rem}.evo-alert.info{border-color:#31405c;background:#161f2d;color:#a9c1f5}.evo-toast{position:sticky;bottom:.2rem;margin-top:.8rem;padding:.6rem .85rem;border:1px solid #2d4d49;border-radius:.55rem;background:#132522;color:#98dccb;font-size:.79rem}
-.evo-detail-head{display:flex;align-items:flex-start;gap:.75rem;justify-content:space-between;margin-bottom:1rem}.evo-detail-head h1{margin:0;font-size:1.55rem;font-weight:700}.evo-back{display:inline-flex;align-items:center;gap:.3rem;border:0;background:transparent;color:#9aa4b5;font:inherit;font-size:.8rem;padding:.2rem 0;margin-bottom:.7rem;cursor:pointer}.evo-back:hover{color:#fff}
-.evo-meta{display:flex;flex-wrap:wrap;gap:.35rem 1.15rem;color:#7f8998;font-size:.75rem;margin-top:.4rem}.evo-grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.75rem;margin-bottom:.9rem}.evo-metric{border:1px solid #242a33;border-radius:.65rem;background:#12151a;padding:.75rem .85rem;min-width:0}.evo-metric small{display:block;color:#8892a0;font-size:.71rem;margin-bottom:.3rem}.evo-metric strong{display:block;font-size:.82rem;font-weight:600;overflow-wrap:anywhere}.evo-metric code{display:block;color:#e0e4ec;font-family:"Cascadia Code",Consolas,monospace;font-size:.74rem;overflow-wrap:anywhere}
-.evo-form{margin-top:1rem}.evo-field-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.9rem 1rem}.evo-field{display:flex;flex-direction:column;gap:.32rem;min-width:0}.evo-field.full{grid-column:1/-1}.evo-label{font-size:.78rem;color:#ccd2dd;font-weight:550}.evo-required{color:#cf7f7f;margin-left:.2rem}.evo-input{width:100%;border:1px solid #2d3440;border-radius:.5rem;background:#0f1217;color:#e9ecf2;padding:.56rem .68rem;font:inherit;font-size:.82rem;min-height:2.35rem}.evo-input::placeholder{color:#5e6776}.evo-input:hover{border-color:#3a4454}.evo-input:focus{border-color:#687fe4;outline:0;box-shadow:0 0 0 2px #687fe433}.evo-input.invalid{border-color:#a55d63}.evo-help{font-size:.71rem;color:#7c8695}.evo-error{font-size:.72rem;color:#f09d9d}
-.evo-policy-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem}.evo-policy-option{display:block;border:1px solid #2a313c;border-radius:.65rem;background:#101318;padding:.8rem .9rem;cursor:pointer}.evo-policy-option.is-selected{border-color:#5878b3;background:#13202b}.evo-policy-option input{margin-right:.4rem;accent-color:#58bfd1}.evo-policy-option strong{font-size:.85rem;font-weight:600}.evo-policy-option p{margin:.35rem 0 .45rem;color:#8e98a6;font-size:.76rem}.evo-tags{display:flex;flex-wrap:wrap;gap:.35rem}.evo-tag{font-size:.68rem;color:#90a6b7;border:1px solid #2f3d4a;border-radius:.3rem;padding:.05rem .32rem;background:#141c22}
-.evo-form-actions{display:flex;justify-content:flex-end;gap:.55rem;margin-top:1.1rem;padding-top:.9rem;border-top:1px solid #222730}.evo-textarea{min-height:4.4rem;resize:vertical}.evo-confirm{display:flex;align-items:center;justify-content:space-between;gap:.8rem;flex-wrap:wrap;margin-top:.8rem;padding:.7rem .85rem;border:1px solid #374459;border-radius:.6rem;background:#151c27}.evo-confirm p{margin:0;font-size:.8rem;color:#c9d4e8}.evo-confirm-actions{display:flex;gap:.5rem}
-.evo-code{margin:.45rem 0 0;padding:.75rem .85rem;border:1px solid #242a33;border-radius:.55rem;background:#0c0f13;color:#cad5e8;font-family:"Cascadia Code",Consolas,monospace;font-size:.76rem;line-height:1.65;overflow:auto;white-space:pre;max-height:30rem}.evo-unit{display:flex;gap:.6rem;align-items:flex-start;padding:.55rem 0;border-bottom:1px solid #222730;font-size:.79rem}.evo-unit:last-child{border-bottom:0}.evo-seq{flex:none;color:#8fa6ee;background:#1a2233;border-radius:.32rem;padding:.05rem .35rem;font-family:Consolas,monospace;font-size:.71rem}
-.evo-check{display:flex;align-items:flex-start;gap:.55rem;padding:.45rem 0;font-size:.8rem}.evo-check-mark{display:inline-grid;place-items:center;width:1.1rem;height:1.1rem;flex:none;border-radius:50%;font-size:.68rem;background:#243a35;color:#66d4ae}.evo-check-mark.bad{background:#3d2226;color:#f29b9b}.evo-check-mark.idle{background:#262b34;color:#9ca6b6}
-@media(max-width:64rem){.evo-view{flex-direction:column}.evo-side{flex:none;border-right:0;border-bottom:1px solid #20242c;padding:.6rem .8rem;flex-direction:row;align-items:center;gap:.5rem;overflow-x:auto}.evo-side-head{padding:0}.evo-side-head h2,.evo-side-kicker,.evo-side-foot{display:none}.evo-filter{width:auto;margin:0;white-space:nowrap}.evo-grid3{grid-template-columns:minmax(0,1fr)}}@media(max-width:45rem){.evo-main{padding:1rem}.evo-hero{flex-direction:column}.evo-pipeline{grid-template-columns:repeat(2,minmax(0,1fr));gap:.7rem}.evo-step{border-right:0}.evo-policy-options,.evo-field-grid{grid-template-columns:minmax(0,1fr)}.evo-list-head{display:none}.evo-entry-row{grid-template-columns:1fr auto;gap:.45rem}.evo-entry-row>:not(:first-child):not(.evo-chevron){display:none}.evo-modal .evo-panel{width:calc(100vw - 1.5rem)}}
-.evo-modal{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:#05070ac9;padding:.75rem}.evo-dialog{width:min(32rem,100%);border:1px solid #303746;border-radius:.8rem;background:#14181e;padding:1.1rem 1.2rem;box-shadow:0 20px 60px #0009}.evo-dialog h2{margin:0 0 .4rem;font-size:1rem}.evo-dialog p{margin:.3rem 0 .8rem;color:#aab2c0;font-size:.82rem}.evo-screen{display:none}
-`;
+import { detailCss } from "./styles/detail.ts";
+import { pageCss } from "./styles/page.ts";
+import { workbenchCss } from "./styles/workbench.ts";
+
+/**
+ * 进化工作台样式按原始三份来源顺序组合：
+ * 1. public/evolution-workbench.css（私有深色皮肤与旧工作台组件）
+ * 2. evolution.vue scoped style（embedded 宿主 token 覆盖、容器查询）
+ * 3. EvolutionTaskView.vue scoped style（收敛到 .evolution-page 下）
+ */
+export const evolutionStyles = `${workbenchCss}\n${pageCss}\n${detailCss}`;
+
+let installed = false;
+
+/** 幂等注入样式；不依赖 DOM 实现以便单测导入模块。 */
 export function installEvolutionStyles(): void {
-  if (typeof document === "undefined" || document.getElementById("ghrah-evolution-styles")) return;
-  const element = document.createElement("style");
-  element.id = "ghrah-evolution-styles";
-  element.textContent = CSS;
-  document.head.append(element);
+  if (installed || typeof document === "undefined") return;
+  installed = true;
+  if (document.querySelector("style[data-ghrah-evolution]")) return;
+  const style = document.createElement("style");
+  style.dataset.ghrahEvolution = "";
+  style.textContent = evolutionStyles;
+  document.head.appendChild(style);
 }

@@ -1,3 +1,8 @@
-"""自进化模块：证据冻结、提议、独立质检、人工批准与人工发布。"""
+# SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
+#
+# SPDX-License-Identifier: Apache-2.0
+"""Evolution 管理面：服务与 FastAPI 路由。"""
 
-__version__ = "0.3.0a0"
+from ghrah_evolution.service import EvolutionConfig, EvolutionService
+
+__all__ = ["EvolutionConfig", "EvolutionService"]

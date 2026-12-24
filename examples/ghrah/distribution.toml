@@ -34,17 +34,11 @@ manifest = "../subject-project-v2/components/core-ability-web.toml"
 [components.ghrah-quality]
 manifest = "components/ghrah-quality.toml"
 
-[components.ghrah-evolution]
-manifest = "components/ghrah-evolution.toml"
-
 [components.ghrah-model-gateway]
 manifest = "components/ghrah-model-gateway.toml"
 
 [components.quality-web]
 manifest = "components/quality-web.toml"
-
-[components.evolution-web]
-manifest = "components/evolution-web.toml"
 
 [system]
 python_version = "==3.15.*"
@@ -55,7 +49,7 @@ component = "ghrah-kernel"
 artifact = "wheel"
 
 [boot]
-enabled = ["names", "observer", "subject", "subject-agent-manager", "subject-navigation", "subject-instance-settings", "subject-settings", "subject-agent-templates", "core-abilities", "agentconf-client", "quality", "evolution"]
+enabled = ["names", "observer", "subject", "subject-agent-manager", "subject-navigation", "subject-instance-settings", "subject-settings", "subject-agent-templates", "core-abilities", "agentconf-client", "quality"]
 
 [services.names]
 component = "ghrah-kernel"
@@ -143,18 +137,6 @@ core-abilities = "core-abilities"
 path = "/scheme/quality/default"
 scheme = "quality"
 
-[services.evolution]
-component = "ghrah-evolution"
-definition = "evolution"
-
-[services.evolution.dependencies]
-core-abilities = "core-abilities"
-quality = "quality"
-
-[services.evolution.bindings.evolution]
-path = "/scheme/evolution/default"
-scheme = "evolution"
-
 [services.model-gateway]
 component = "ghrah-model-gateway"
 definition = "model-gateway"
@@ -196,24 +178,13 @@ quality_db = "quality.sqlite3"
 core_binding = "/scheme/ability/default"
 model_gateway_binding = "/scheme/model-gateway/default"
 
-[settings.evolution]
-quality_binding = "/scheme/quality/default"
-core_binding = "/scheme/ability/default"
-model_gateway_binding = "/scheme/model-gateway/default"
-
 [settings.model-gateway]
-allowed_purposes = ["quality.skill.review.v1", "evolution.propose.v1"]
+allowed_purposes = ["quality.skill.review.v1"]
 
 [projections.quality.data-dir]
 kind = "instance-path"
 base = "data"
 path = "quality"
-to = "/data_dir"
-
-[projections.evolution.data-dir]
-kind = "instance-path"
-base = "data"
-path = "evolution"
 to = "/data_dir"
 
 [projections.model-gateway.data-dir]
@@ -271,40 +242,16 @@ actions = ["ability_snapshot_open", "ability_snapshot_read"]
 reason = "质检只读受检对象的冻结版本快照"
 
 [[access]]
-subject = "evolution"
-resource = "core-abilities"
-actions = ["agent_evidence_read", "ability_snapshot_open", "ability_snapshot_read", "ability_candidate_begin", "ability_candidate_append", "ability_candidate_finish", "ability_candidate_get", "ability_candidate_lookup", "ability_promote", "ability_promotion_get"]
-reason = "自进化读取不可变证据、基线与版本，并在审批后登记受管候选和发布"
-
-[[access]]
-subject = "evolution"
-resource = "quality"
-actions = ["inspection_submit", "inspection_get", "inspection_cancel"]
-reason = "自进化对候选产物提交、查询和取消质检"
-
-[[access]]
 subject = "observer"
 resource = "quality"
 actions = ["inspection_submit", "inspection_get", "inspection_list", "inspection_cancel", "policy_list"]
 reason = "Observer 浏览器入口使用质检列表、详情、提交、取消与策略目录"
 
 [[access]]
-subject = "observer"
-resource = "evolution"
-actions = ["run_submit", "run_get", "run_list", "run_cancel", "policy_list", "candidate_get", "candidate_reassess", "candidate_approve", "candidate_reject", "candidate_publish"]
-reason = "Observer 浏览器入口使用自进化运行、候选审核与发布"
-
-[[access]]
 subject = "quality"
 resource = "model-gateway"
 actions = ["submit", "get", "lookup", "cancel"]
 reason = "质检顾问调用受管模型网关并跟踪、取消调用"
-
-[[access]]
-subject = "evolution"
-resource = "model-gateway"
-actions = ["submit", "get", "lookup", "cancel"]
-reason = "自进化受管生成调用模型网关并跟踪、取消调用"
 
 [[access]]
 subject = "subject"
@@ -370,13 +317,6 @@ target = "observer"
 register_binding = "registration"
 assets = { component = "quality-web", artifact = "quality" }
 binding = "quality"
-
-[integrations.observer.evolution]
-feature = "web"
-target = "observer"
-register_binding = "registration"
-assets = { component = "evolution-web", artifact = "evolution" }
-binding = "evolution"
 
 [integrations.observer.agentconf-client]
 feature = "web"
