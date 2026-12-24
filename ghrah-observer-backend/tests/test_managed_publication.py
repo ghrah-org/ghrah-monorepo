@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """正式 Observer 登记的父链显示、幂等和撤销代次。"""
 
+from hashlib import sha256
 from types import SimpleNamespace
 
 import pytest
@@ -50,3 +51,40 @@ async def test_child_visibility_and_late_registration(tmp_path):
         )
     assert await registry.publish(_context("child", "new-child"), request | {"generation": 3})
     assert registry.visible("child").domain_id == "new-child"
+
+
+async def test_managed_publication_carries_module_owned_dock_contribution(tmp_path):
+    """发行版核定的描述不内嵌贡献，模块仍可声明自己的入口。"""
+    (tmp_path / "node.js").touch()
+    description = {
+        "component": "managed",
+        "node": "managed.contributions",
+        "module": "node.js",
+        "routes": [],
+        "slots": [],
+    }
+    registry = Registry(None, {"managed": tmp_path}, {}, {"managed": description})
+    contribution = {
+        "point": "instance.dock",
+        "id": "managed",
+        "label": "示例",
+        "order": 30,
+        "icon": "ManagedIcon",
+        "view": "ManagedView",
+    }
+    await registry.admit_managed("managed", "managed-domain", 1)
+    assert await registry.publish(
+        _context("managed", "managed-domain"),
+        description | {"generation": 1, "contributions": [contribution]},
+    )
+    assert description == {
+        "component": "managed",
+        "node": "managed.contributions",
+        "module": "node.js",
+        "routes": [],
+        "slots": [],
+    }
+    module = f"/components/managed/node-{sha256(b'').hexdigest()}.js"
+    assert registry.snapshot()["contributions"] == [
+        contribution | {"owner": "managed-domain", "module": module}
+    ]

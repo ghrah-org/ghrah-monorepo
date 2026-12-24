@@ -304,7 +304,9 @@ class Registry:
         managed = component in self.descriptions
         if managed:
             if {
-                key: value for key, value in data.items() if key != "generation"
+                key: value
+                for key, value in data.items()
+                if key not in {"generation", "contributions"}
             } != self.descriptions[component]:
                 raise ProviderFault(
                     "ACCESS_DENIED", "注册描述与发行版核定输入不符", effect="NO_EFFECT"
