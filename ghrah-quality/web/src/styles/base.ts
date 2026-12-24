@@ -227,7 +227,7 @@ export const baseCss = `.ghrah-quality-root {
   box-shadow: var(--shadow, 0 24px 60px rgb(0 0 0 / 28%));
 }
 
-.ghrah-quality-root .q-modal-header {
+.ghrah-quality-root .q-modal-head {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
@@ -250,7 +250,7 @@ export const baseCss = `.ghrah-quality-root {
   overflow-y: auto;
 }
 
-.ghrah-quality-root .q-modal-footer {
+.ghrah-quality-root .q-modal-foot {
   display: flex;
   flex: 0 0 auto;
   justify-content: flex-end;

@@ -88,8 +88,8 @@ export const PANEL_TEMPLATE = `
               <span class="quality-row-time">{{ rowTime(task.created_at) }}</span>
             </span>
             <span class="quality-row-meta">
-              <span>{{ task.check_id }}</span>
-              <span>{{ verdictLabel(task.verdict) || stateLabel(task.state) }}</span>
+              <span class="quality-row-id">{{ task.check_id }}</span>
+              <span class="quality-row-state">{{ verdictLabel(task.verdict) || stateLabel(task.state) }}</span>
             </span>
           </button>
         </li>

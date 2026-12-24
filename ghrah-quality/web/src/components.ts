@@ -96,23 +96,22 @@ export const QualityCreateDialog = defineComponent({
     const maxToolCalls = ref("40");
     const autoStart = ref(false);
     const localError = ref<string | null>(null);
-    const manualMode = ref(props.skillsError !== null || props.skills.length === 0);
+    const manualChoice = ref(false);
     const manualAbility = ref("");
     const manualVersion = ref("");
     const manualSkill = ref("");
     const manualEndpoint = ref("");
 
-    watch(
-      () => [props.skillsError, props.skills.length, props.loading] as const,
-      ([err, count, loading]) => {
-        if (!loading && (err !== null || count === 0)) manualMode.value = true;
-      },
-    );
-
     const visibleGroups = computed(() => groupSkillsForPicker(props.skills, search.value));
     const canToggleManual = computed(
       () => !props.skillsError && props.skills.length > 0 && !props.loading,
     );
+    const catalogUnavailable = computed(
+      () => props.skillsError !== null || (!props.loading && props.skills.length === 0),
+    );
+    // Manual input is a fallback when no catalog is available, or an explicit user
+    // choice. An initially empty catalog while loading must not stick in manual mode.
+    const manualMode = computed(() => catalogUnavailable.value || manualChoice.value);
     const showEndpointSelect = computed(
       () => !props.endpointsError && props.endpoints.length > 0,
     );
@@ -132,7 +131,7 @@ export const QualityCreateDialog = defineComponent({
 
     function toggleManual(): void {
       if (!canToggleManual.value) return;
-      manualMode.value = !manualMode.value;
+      manualChoice.value = !manualMode.value;
       localError.value = null;
     }
 

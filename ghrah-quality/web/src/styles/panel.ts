@@ -80,7 +80,7 @@ export const panelCss = `.ghrah-quality-root .quality-panel {
 
 .ghrah-quality-root .quality-body {
   display: grid;
-  grid-template-columns: 18rem minmax(0, 1fr);
+  grid-template-columns: clamp(18rem, 28%, 23rem) minmax(0, 1fr);
   flex: 1;
   min-height: 0;
 }
@@ -168,9 +168,11 @@ export const panelCss = `.ghrah-quality-root .quality-panel {
   display: flex;
   gap: 0.5rem;
   align-items: center;
+  min-width: 0;
 }
 
 .ghrah-quality-root .quality-dot {
+  flex: 0 0 auto;
   width: 0.375rem;
   height: 0.375rem;
   border-radius: 50%;
@@ -195,6 +197,8 @@ export const panelCss = `.ghrah-quality-root .quality-panel {
 }
 
 .ghrah-quality-root .quality-row-skill {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   color: var(--quality-color-text);
   font-size: var(--quality-font-ui-note);
@@ -204,18 +208,35 @@ export const panelCss = `.ghrah-quality-root .quality-panel {
 }
 
 .ghrah-quality-root .quality-row-time {
+  flex: 0 0 auto;
   margin-left: auto;
   color: var(--quality-color-text-subtle);
   font-size: var(--quality-font-ui-eyebrow);
+  white-space: nowrap;
 }
 
 .ghrah-quality-root .quality-row-meta {
   display: flex;
   gap: 0.5rem;
   align-items: center;
+  min-width: 0;
   color: var(--quality-color-text-subtle);
   font-family: var(--quality-font-ui-code);
   font-size: var(--quality-font-ui-eyebrow);
+}
+
+.ghrah-quality-root .quality-row-id {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ghrah-quality-root .quality-row-state {
+  flex: 0 0 auto;
+  color: var(--quality-color-text-muted);
+  white-space: nowrap;
 }
 
 .ghrah-quality-root .quality-detail {

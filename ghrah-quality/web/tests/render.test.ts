@@ -10,7 +10,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { createSSRApp, h, ref, type Ref } from "vue";
+import { createSSRApp, h, reactive, ref, type Ref } from "vue";
 import { renderToString } from "vue/server-renderer";
 
 import { QualityCreateDialog, QualityReport, QualityStageStepper } from "../src/components.ts";
@@ -394,6 +394,62 @@ test("创建对话框 SSR：模型端点下拉、按 ability 分组、搜索、�
   // 搜索过滤的是能力包分组；已选标签仍保留已选 skill 信息。
   assert.doesNotMatch(searched.html, /quality-ability-meta">ghrah\/ability\/quality@1\.2\.0/);
   assert.doesNotMatch(searched.html, /quality-ability-title">质量检查/);
+});
+
+test("创建对话框：目录从加载中到达后留在真实目录选择，不粘在手填或错误态", async () => {
+  const props = reactive(dialogProps({ endpoints: [], skills: [], loading: true }));
+  const dialog = setupOf(QualityCreateDialog, props);
+  assert.equal(refOf<boolean>(dialog, "manualMode").value, false, "首次加载不能误判为目录不可用");
+  assert.equal(refOf<boolean>(dialog, "canToggleManual").value, false);
+  const loading = await renderWithBindings(QualityCreateDialog, props, dialog);
+  assert.deepEqual(loading.warnings, []);
+  assert.match(loading.html, /class="quality-picker-empty">/);
+  assert.doesNotMatch(loading.html, /quality-manual-hint|quality-ability-row|quality-link-btn/);
+
+  // 打开对话框后目录请求同步进入 loading，再异步填充；空数组初值不能锁死手工模式。
+  props.endpoints = endpoints;
+  props.skills = skills;
+  props.loading = false;
+  assert.equal(refOf<boolean>(dialog, "manualMode").value, false);
+  assert.equal(refOf<boolean>(dialog, "canToggleManual").value, true);
+  const arrived = await renderWithBindings(QualityCreateDialog, props, dialog);
+  assert.deepEqual(arrived.warnings, []);
+  assert.match(arrived.html, /<select[^>]*class="q-ui-select"/);
+  assert.match(arrived.html, /class="quality-ability-row"/);
+  assert.match(arrived.html, /class="quality-link-btn"[^>]*>\s*手动输入/);
+  assert.doesNotMatch(arrived.html, /quality-manual-hint/);
+
+  // 有目录时用户仍可显式切到手工输入，也可切回。
+  fnOf(dialog, "toggleManual")();
+  assert.equal(refOf<boolean>(dialog, "manualMode").value, true);
+  const manual = await renderWithBindings(QualityCreateDialog, props, dialog);
+  assert.match(manual.html, /class="quality-picker-empty quality-manual-hint"/);
+  assert.match(manual.html, /class="quality-link-btn"[^>]*>\s*返回目录选择/);
+  fnOf(dialog, "toggleManual")();
+  assert.equal(refOf<boolean>(dialog, "manualMode").value, false);
+
+  // 真实失败仍立即回退手填；重试成功并拿到目录后恢复选择器，不粘在错误态。
+  props.skills = [];
+  props.skillsError = "HTTP 502: catalog unavailable";
+  assert.equal(refOf<boolean>(dialog, "manualMode").value, true);
+  assert.equal(refOf<boolean>(dialog, "canToggleManual").value, false);
+  fnOf(dialog, "toggleManual")();
+  assert.equal(refOf<boolean>(dialog, "manualMode").value, true, "目录不可用时不得切回空选择器");
+  props.skills = skills;
+  props.skillsError = null;
+  assert.equal(refOf<boolean>(dialog, "manualMode").value, false);
+
+  // 另一种真实时序：先以空目录渲染一帧，随后才开始加载并返回真实目录。
+  const preloaded = reactive(dialogProps({ endpoints: [], skills: [], loading: false }));
+  const late = setupOf(QualityCreateDialog, preloaded);
+  assert.equal(refOf<boolean>(late, "manualMode").value, true);
+  preloaded.loading = true;
+  assert.equal(refOf<boolean>(late, "manualMode").value, false);
+  preloaded.endpoints = endpoints;
+  preloaded.skills = skills;
+  preloaded.loading = false;
+  assert.equal(refOf<boolean>(late, "manualMode").value, false);
+  assert.equal(refOf<boolean>(late, "canToggleManual").value, true);
 });
 
 test("创建对话框提交：未选 Skill 报错、合法选择产出原 POST fields、手工 fallback 校验与提交", async () => {
