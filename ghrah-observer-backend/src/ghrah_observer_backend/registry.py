@@ -283,6 +283,44 @@ class Registry:
             await self._release(item)
         return entry != (generation, domain, False)
 
+    def publish_local(self, component: str, module_name: str, specs: list[dict]) -> None:
+        """登记随宿主发行的静态模块，不伪装成内核 Provider 发布。
+
+        Args:
+            component: 发行版配置中的构件键。
+            module_name: 构件目录内的 JavaScript 文件名。
+            specs: 该构件向通用宿主声明的 UI 扩展贡献。
+        """
+        if component not in self.assets or component in self.publications:
+            raise ValueError(f"本地构件已登记或未配置：{component}")
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+\.js", module_name):
+            raise ValueError("本地构件文件名无效")
+        root = self.assets[component]
+        module = (root / module_name).resolve()
+        if module.parent != root or not module.is_file():
+            raise FileNotFoundError(f"本地构件产物不存在：{module}")
+        contributions = parse_contributions(specs)
+        registered = {
+            item.identity
+            for publication in self.publications.values()
+            for item in publication.contributions
+        }
+        if any(item.identity in registered for item in contributions):
+            raise ValueError("扩展贡献已由其他构件登记")
+        with module.open("rb") as stream:
+            digest = file_digest(stream, "sha256").hexdigest()
+        self.publications[component] = Publication(
+            component=component,
+            domain_id=f"local:{component}",
+            handle=None,
+            node_id=component,
+            module=module,
+            module_asset=f"{module.stem}-{digest}{module.suffix}",
+            routes=(),
+            contributions=contributions,
+        )
+        self._notify()
+
     async def publish(self, context: ProviderContext, data: dict) -> bool:
         """核对来源、产物和目标实例后提交整份注册。"""
         _check(

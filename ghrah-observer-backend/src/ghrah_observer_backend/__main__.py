@@ -13,6 +13,7 @@ from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
+from .embedded import EmbeddedModules, contribution_specs
 from .registry import Registry
 from .server import application
 
@@ -40,20 +41,30 @@ async def run() -> None:
             theme_css = Path(config["style_root"]).resolve() / "theme.css"
             if not theme_css.is_file():
                 raise ValueError(f"缺少样式组件构建产物：{theme_css}")
+        embedded = EmbeddedModules(config.get("embedded", {}))
         assets = {
             key: Path(value).resolve(strict=True) for key, value in config["asset_roots"].items()
         }
+        assets.update(embedded.asset_roots())
         if any(not path.is_dir() for path in assets.values()):
             raise ValueError("构件产物目录无效")
         registry = Registry(
             worker.caller, assets, config.get("placements"), config.get("observer_publications")
         )
-        runner = web.AppRunner(application(registry, shell, theme_css), shutdown_timeout=0.25)
-        await runner.setup()
+        for name, item in embedded.config.items():
+            if item.get("enabled", True):
+                registry.publish_local(name, item["module"], contribution_specs({name: item}))
+        runner = None
+        await embedded.start()
         try:
+            runner = web.AppRunner(
+                application(registry, shell, theme_css, embedded), shutdown_timeout=0.25
+            )
+            await runner.setup()
             await web.TCPSite(runner, "127.0.0.1", config.get("port", 0)).start()
             host, port = runner.addresses[0]
             url = f"http://{host}:{port}"
+            embedded.public_url = url
 
             def open_registry(context: ProviderContext, path: str) -> dict:
                 if path != "/":
@@ -110,7 +121,9 @@ async def run() -> None:
                 invoke_handler=invoke,
             ).serve()
         finally:
-            await runner.cleanup()
+            if runner is not None:
+                await runner.cleanup()
+            await embedded.close()
 
 
 if __name__ == "__main__":

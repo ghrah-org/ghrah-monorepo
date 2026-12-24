@@ -1,0 +1,53 @@
+kind = "component"
+schema = 3
+id = "ghrah-quality"
+version = "0.3.0-alpha.0"
+
+[build]
+source_inputs = [
+    ".python-version",
+    "pyproject.toml",
+    "uv.lock",
+    "ghrah-*/pyproject.toml",
+    "ghrah-quality/src",
+    "ghrah-quality/LICENSES",
+    "package.json",
+    "pnpm-workspace.yaml",
+    "pnpm-lock.yaml",
+    "tsconfig.web.json",
+    "ghrah-observer-web",
+    "ghrah-web-style",
+    "ghrah-quality/web",
+    "examples/subject-project-v2/build-web.mjs",
+]
+uv_constraints = "examples/subject-project-v2/uv-build-constraints.txt"
+depends_on = ["ghrah-kernel"]
+
+[tasks.wheel]
+phase = "build"
+backend = "uv"
+cwd = "ghrah-quality"
+member = "ghrah-quality"
+
+[tasks.install]
+phase = "prepare"
+backend = "pnpm"
+
+[tasks.web]
+phase = "build"
+backend = "command"
+argv = ["node", "examples/subject-project-v2/build-web.mjs", "@ghrah/quality-web", "ghrah-quality/web", "quality.js"]
+tools = { pnpm = "", node = "" }
+depends_on = ["install"]
+
+[artifacts.wheel]
+kind = "package"
+format = "wheel"
+task = "wheel"
+path = "*.whl"
+
+[artifacts.web]
+kind = "assets"
+format = "web-assets"
+task = "web"
+path = "assets"

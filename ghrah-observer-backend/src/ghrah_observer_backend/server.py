@@ -10,13 +10,19 @@ from pathlib import Path
 
 from aiohttp import web
 
+from .embedded import EmbeddedModules, catalog
 from .forward import ForwardError, invoke
 from .forward import error as _error
 from .registry import DEFAULT_REQUEST_BODY_BYTES, Registry
 from .uploads import upload
 
 
-def application(registry: Registry, shell: Path, theme_css: Path | None = None) -> web.Application:
+def application(
+    registry: Registry,
+    shell: Path,
+    theme_css: Path | None = None,
+    embedded: EmbeddedModules | None = None,
+) -> web.Application:
     """提供 Web 壳、组件产物、目录和动态路由。"""
     app = web.Application(client_max_size=DEFAULT_REQUEST_BODY_BYTES)
     revalidate = {"Cache-Control": "no-cache"}
@@ -112,5 +118,11 @@ def application(registry: Registry, shell: Path, theme_css: Path | None = None) 
     app.router.add_get("/components/{component}/{asset}", module)
     app.router.add_get("/observer/directory", directory)
     app.router.add_get("/observer/events", events)
+    if embedded is not None:
+        app["embedded_modules"] = embedded
+        app.router.add_get("/api/v1/agentconf/endpoints", catalog)
+        app.router.add_get("/api/v1/ability-package-groups", catalog)
+        for prefix in ("/api/v1/evolution", "/api/v1/quality"):
+            app.router.add_route("*", f"{prefix}{{tail:.*}}", embedded.proxy)
     app.router.add_route("*", "/api/{path:.+}", dispatch)
     return app

@@ -34,6 +34,12 @@ manifest = "../subject-project-v2/components/core-ability-web.toml"
 [components.ghrah-model-gateway]
 manifest = "components/ghrah-model-gateway.toml"
 
+[components.ghrah-evolution]
+manifest = "components/ghrah-evolution.toml"
+
+[components.ghrah-quality]
+manifest = "components/ghrah-quality.toml"
+
 [system]
 python_version = "==3.15.*"
 names = "names"
@@ -139,6 +145,24 @@ subject = "subject"
 [settings.observer]
 port = 4112
 
+[settings.observer.embedded.evolution]
+module = "evolution.js"
+id = "evolution"
+label = "自进化"
+order = 20
+icon = "EvolutionIcon"
+view = "EvolutionView"
+model_endpoint = "deepseek-v4.1-flash-阿里云"
+
+[settings.observer.embedded.quality]
+module = "quality.js"
+id = "quality"
+label = "质检"
+order = 30
+icon = "QualityIcon"
+view = "QualityView"
+model_endpoint = "deepseek-v4.1-flash-阿里云"
+
 [settings.subject]
 executor_target = "core-abilities"
 template_management = true
@@ -176,6 +200,30 @@ kind = "artifact"
 component = "subject-project-web"
 artifact = "style"
 to = "/style_root"
+
+[projections.observer.embedded-evolution-assets]
+kind = "artifact"
+component = "ghrah-evolution"
+artifact = "web"
+to = "/embedded/evolution/assets_dir"
+
+[projections.observer.embedded-evolution-data]
+kind = "instance-path"
+base = "data"
+path = "evolution-workbench"
+to = "/embedded/evolution/data_dir"
+
+[projections.observer.embedded-quality-assets]
+kind = "artifact"
+component = "ghrah-quality"
+artifact = "web"
+to = "/embedded/quality/assets_dir"
+
+[projections.observer.embedded-quality-data]
+kind = "instance-path"
+base = "data"
+path = "quality-workbench"
+to = "/embedded/quality/data_dir"
 
 [projections.subject.data-dir]
 kind = "instance-path"
