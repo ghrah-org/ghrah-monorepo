@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 
 DDL = (
     """
-    CREATE TABLE inspections (
+    CREATE TABLE IF NOT EXISTS inspections (
       id TEXT PRIMARY KEY,
       idempotency_key TEXT NOT NULL UNIQUE,
       request_digest TEXT NOT NULL,
@@ -33,10 +33,10 @@ DDL = (
       started_at TEXT, finished_at TEXT
     )
     """,
-    "CREATE INDEX ix_inspections_history ON inspections(created_at DESC, id DESC)",
-    "CREATE INDEX ix_inspections_claim ON inspections(status, updated_at)",
+    "CREATE INDEX IF NOT EXISTS ix_inspections_history ON inspections(created_at DESC, id DESC)",
+    "CREATE INDEX IF NOT EXISTS ix_inspections_claim ON inspections(status, updated_at)",
     """
-    CREATE TABLE reports (
+    CREATE TABLE IF NOT EXISTS reports (
       id TEXT PRIMARY KEY,
       inspection_id TEXT NOT NULL UNIQUE REFERENCES inspections(id),
       verdict TEXT NOT NULL CHECK(verdict IN ('pass','reject','inconclusive')),
@@ -47,7 +47,7 @@ DDL = (
     )
     """,
     """
-    CREATE TABLE advisor_jobs (
+    CREATE TABLE IF NOT EXISTS advisor_jobs (
       inspection_id TEXT PRIMARY KEY REFERENCES inspections(id),
       submit_key TEXT NOT NULL UNIQUE,
       request_digest TEXT NOT NULL,
@@ -65,7 +65,7 @@ DDL = (
     )
     """,
     """
-    CREATE TABLE inspection_events (
+    CREATE TABLE IF NOT EXISTS inspection_events (
       inspection_id TEXT NOT NULL REFERENCES inspections(id),
       seq INTEGER NOT NULL,
       type TEXT NOT NULL,
@@ -75,7 +75,7 @@ DDL = (
     )
     """,
     """
-    CREATE TABLE cancel_requests (
+    CREATE TABLE IF NOT EXISTS cancel_requests (
       idempotency_key TEXT PRIMARY KEY,
       inspection_id TEXT NOT NULL REFERENCES inspections(id),
       request_digest TEXT NOT NULL,

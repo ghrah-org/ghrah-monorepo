@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,6 +17,7 @@ from ghrah_quality.runtime.bootstrap import (
     build_runtime,
     supervise_runtime,
 )
+from ghrah_quality.runtime.store import QualityStore
 
 GOOD_DESCRIPTION = (
     "处理退款申请时核对订单与政策，给出清晰、可执行且有边界和停止条件的客服回复流程。"
@@ -74,6 +77,18 @@ def test_runtime_config_resolves_data_dir_and_defaults(tmp_path: Path) -> None:
     assert config.max_concurrent_inspections == 2
     assert config.poll_min_seconds == 0.025
     assert config.poll_max_seconds == 5.0
+
+
+def test_quality_store_initialization_is_reentrant(tmp_path: Path) -> None:
+    path = tmp_path / "quality.sqlite3"
+    QualityStore(path).initialize()
+    QualityStore(path).initialize()
+    with closing(sqlite3.connect(path)) as connection:
+        tables = {
+            row[0]
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+    assert {"schema_migrations", "inspections", "reports", "advisor_jobs"} <= tables
 
 
 def test_runtime_provider_and_worker_share_one_service(tmp_path: Path) -> None:
