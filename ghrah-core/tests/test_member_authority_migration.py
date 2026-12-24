@@ -1,6 +1,7 @@
 import json
 import sqlite3
 
+import pytest
 from ghrah.legacy.persistence.database import APPLICATION_ID
 from ghrah.legacy.persistence.schema import (
     SCHEMA_VERSION,
@@ -132,4 +133,42 @@ def test_legacy_grant_and_binding_facts_migrate_only_into_members(tmp_path):
     before = db.execute("SELECT members FROM agent_instances").fetchone()[0]
     initialize_database(db)
     assert db.execute("SELECT members FROM agent_instances").fetchone()[0] == before
+    db.close()
+
+
+def test_abandoned_authority_schema_rolls_back_to_current_schema(tmp_path):
+    db = sqlite3.connect(tmp_path / "core.db")
+    initialize_database(db)
+    before = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
+    db.execute(
+        """
+        CREATE TABLE turn_applied_abilities (
+            turn_id TEXT PRIMARY KEY,
+            members TEXT NOT NULL,
+            recorded_at TEXT NOT NULL
+        )
+        """
+    )
+    db.execute("PRAGMA user_version = 41")
+    db.commit()
+
+    initialize_database(db)
+
+    assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 40
+    after = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
+    assert after == before - {"turn_applied_abilities"}
+    initialize_database(db)
+    assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    db.close()
+
+
+def test_unknown_core_schema_version_is_still_rejected(tmp_path):
+    db = sqlite3.connect(tmp_path / "core.db")
+    initialize_database(db)
+    db.execute("PRAGMA user_version = 42")
+    db.commit()
+
+    with pytest.raises(ValueError, match="Core 数据库版本不兼容"):
+        initialize_database(db)
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 42
     db.close()

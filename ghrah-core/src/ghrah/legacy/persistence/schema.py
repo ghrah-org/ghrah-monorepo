@@ -43,6 +43,7 @@ from ghrah.legacy.persistence.message_schema import (
 from ghrah.legacy.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
 SCHEMA_VERSION = 40
+_ABANDONED_AUTHORITY_VERSION = 41
 _MODEL_OPTIONS = "model_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(model_options))"
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
@@ -192,6 +193,17 @@ def initialize_database(db: sqlite3.Connection) -> None:
     if (owner, version) == (APPLICATION_ID, SCHEMA_VERSION - 1):
         with transaction(db):
             migrate_member_authority(db)
+            db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        return
+    abandoned_authority = (owner, version) == (APPLICATION_ID, _ABANDONED_AUTHORITY_VERSION) and (
+        db.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'turn_applied_abilities'"
+        ).fetchone()
+        is not None
+    )
+    if abandoned_authority:
+        with transaction(db):
+            db.execute("DROP TABLE turn_applied_abilities")
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         return
     empty = (owner, version) == (0, 0) and db.execute(
