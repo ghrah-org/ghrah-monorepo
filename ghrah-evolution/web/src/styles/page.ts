@@ -3,6 +3,25 @@ export const pageCss = `.evolution-page.is-embedded {
   container-name: evolution-page;
   container-type: inline-size;
 
+  --color-bg: var(--ghrah-ui-color-canvas, light-dark(#fcfaf4, #101312));
+  --color-surface: var(--ghrah-ui-color-surface, light-dark(#ffffff, #171a18));
+  --color-surface-2: var(--ghrah-ui-color-field, light-dark(#f4f1e8, #1f2320));
+  --color-surface-3: var(--ghrah-ui-color-hover, light-dark(#ebe7db, #262b27));
+  --color-border: var(--ghrah-ui-color-border, light-dark(#e2ded2, #2b302c));
+  --color-border-strong: var(--ghrah-ui-color-border-strong, light-dark(#c9c5b7, #3e443f));
+  --color-text: var(--ghrah-ui-color-text, light-dark(#1b1a17, #ecede8));
+  --color-text-muted: var(--ghrah-ui-color-text-muted, light-dark(#56544e, #a9ada6));
+  --color-text-subtle: var(--ghrah-ui-color-text-subtle, light-dark(#7e7b73, #7e827c));
+  --color-selected: var(--ghrah-ui-color-selected, light-dark(#ebe7db, #232824));
+  --color-selected-line: var(--ghrah-ui-color-focus, light-dark(#1b1a17, #86b7c2));
+  --color-danger: var(--ghrah-ui-color-danger, light-dark(#b23a2e, #e08a80));
+  --color-success: var(--ghrah-ui-color-success, light-dark(#2c7a55, #57b98d));
+  --color-warn: var(--ghrah-ui-color-warn, light-dark(#8a6a1f, #d6a94f));
+  --spacing-2: var(--ghrah-ui-space-2, 0.5rem);
+  --spacing-3: var(--ghrah-ui-space-3, 0.75rem);
+  --spacing-4: var(--ghrah-ui-space-4, 1rem);
+  --font-ui-body: var(--ghrah-ui-font-size-body, 0.875rem);
+  --font-ui-eyebrow: var(--ghrah-ui-font-size-caption, 0.75rem);
   --bg: var(--color-bg);
   --bg-elevated: var(--color-surface-2);
   --panel: var(--color-surface);
@@ -25,7 +44,7 @@ export const pageCss = `.evolution-page.is-embedded {
   --purple-soft: var(--color-surface-2);
   --shadow: none;
   height: 100%;
-  color-scheme: normal;
+  color-scheme: var(--ghrah-ui-color-scheme, light dark);
   background: var(--color-bg);
   color: var(--color-text);
   font-family: inherit;
