@@ -23,6 +23,7 @@ from ..ports import (
     SystemClock,
     Uuid7Store,
 )
+from .contribution import OBSERVER_CONTRIBUTIONS
 from .core_ports import KernelSnapshotReader, _valid_path
 from .provider import (
     QUALITY_ACTIONS,
@@ -217,7 +218,12 @@ def _make_provider(
                 raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
             from ghrah_observer_backend.publication import publish_ui
 
-            return await publish_ui(kernel_worker.caller, dict(configuration), arguments)
+            return await publish_ui(
+                kernel_worker.caller,
+                dict(configuration),
+                arguments,
+                contributions=OBSERVER_CONTRIBUTIONS,
+            )
         result = invoke_quality(service, action, arguments)
         return ProviderResult(result.value, result.effect)
 
