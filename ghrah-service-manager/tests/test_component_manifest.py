@@ -220,6 +220,18 @@ def test_manifest_rejects_invalid_exec(manifests, entry, error):
         load_manifest(manifests)
 
 
+def test_ghrah_release_wires_required_runtime_settings():
+    release = tomllib.loads(
+        (WORKSPACE / "examples/ghrah/distribution.toml").read_text(encoding="utf-8")
+    )
+    quality = release["settings"]["quality"]
+    assert quality["quality_db"].strip()
+    assert release["boot"]["enabled"].count("quality") == 1
+    assert release["boot"]["enabled"].count("evolution") == 1
+    assert release["projections"]["quality"]["data-dir"]["to"] == "/data_dir"
+    assert release["projections"]["evolution"]["data-dir"]["to"] == "/data_dir"
+
+
 @pytest.mark.parametrize(
     ("key", "component", "definition", "distributions"),
     [

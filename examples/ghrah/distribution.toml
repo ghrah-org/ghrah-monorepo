@@ -192,6 +192,7 @@ mcp_readonly = {}
 execution_trust = { python_readonly = [], skill_scripts = [] }
 
 [settings.quality]
+quality_db = "quality.sqlite3"
 core_binding = "/scheme/ability/default"
 
 [settings.evolution]
