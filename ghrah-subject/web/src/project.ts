@@ -286,6 +286,7 @@ export default defineComponent({
       const visual = appearance.view.value;
       const capability = dock.active.value;
       const entries = dock.entries.value;
+      const capabilityProject = projectItems.find((item) => item.project_id === selected.value) ?? projectItems[0] ?? null;
       return h("section", {
         class: "subject-project", "aria-label": capability?.label ?? "Project 管理",
         "data-instance-dock": entries.length ? "" : undefined,
@@ -317,7 +318,10 @@ export default defineComponent({
           "data-capability-active": capability ? "" : undefined,
         }, [
           capability && h("div", { class: "project-capability", role: "region", "aria-label": capability.label }, [
-            h(capability.view, { key: dockKey(capability), host }),
+            h(capability.view, {
+              key: dockKey(capability), host,
+              projectId: capabilityProject?.project_id ?? "", projectName: capabilityProject?.name ?? "",
+            }),
           ]),
           h("header", { class: "project-workspace-bar" }, [
             tabs.tabs.value.length ? h(WorkspaceTabStrip, {

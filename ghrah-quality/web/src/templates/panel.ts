@@ -5,6 +5,7 @@
 /** QualityPanel 原始模板：项目级工作台、过滤列表、详情与操作。 */
 
 export const PANEL_TEMPLATE = `
+<div class="ghrah-quality-root">
 <div class="quality-panel">
   <header class="quality-header">
     <div>
@@ -202,5 +203,6 @@ export const PANEL_TEMPLATE = `
     @close="closeDialog"
     @submit="submitCreate"
   />
+</div>
 </div>
 `;
