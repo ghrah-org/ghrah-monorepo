@@ -1,198 +1,173 @@
-/** 质检线格式的最小读取契约；未知枚举保留原值，由展示层显示为中性未知状态。 */
-export interface QualityPolicy {
-  readonly id: string;
-  readonly version: number;
-  readonly policy_digest: string;
-  readonly rules_digest: string;
-  readonly scope: string;
-  readonly warnings_block_pass: boolean;
-  readonly advisor: Readonly<Record<string, unknown>> & { readonly mode: string };
-  readonly limits: Readonly<Record<string, number>>;
-  readonly report_ttl_seconds: number;
+// SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
+//
+// SPDX-License-Identifier: Apache-2.0
+
+/** 面板纯逻辑：过滤、状态判定、时间格式、阶段 stepper 节点。 */
+
+import type {
+  QualityCheckReportView,
+  QualityCheckState,
+  QualityCheckStatusView,
+  QualityCheckSummaryView,
+  QualityEngineInfoView,
+  QualityEngineProgressView,
+  QualityFilter,
+  QualityTranslator,
+} from "./types.ts";
+
+export const FILTERS: readonly QualityFilter[] = ["all", "pending", "active", "done", "abnormal"] as const;
+export const ACTIVE_STATES: ReadonlySet<QualityCheckState> = new Set(["queued", "running"]);
+export const ABNORMAL_STATES: ReadonlySet<QualityCheckState> = new Set([
+  "failed",
+  "cancelled",
+  "interrupted",
+  "stale",
+]);
+
+export function filterTasks(tasks: readonly QualityCheckSummaryView[], filter: QualityFilter): QualityCheckSummaryView[] {
+  if (filter === "pending") return tasks.filter((task) => task.state === "pending");
+  if (filter === "active") return tasks.filter((task) => ACTIVE_STATES.has(task.state));
+  if (filter === "done") return tasks.filter((task) => task.state === "done");
+  if (filter === "abnormal") return tasks.filter((task) => ABNORMAL_STATES.has(task.state));
+  return [...tasks];
 }
 
-export interface QualitySubject {
-  readonly kind: string;
-  readonly id: string;
-  readonly digest: string;
+export function canStartTask(task: QualityCheckSummaryView | null): boolean {
+  return task?.state === "pending" || task?.state === "interrupted";
 }
 
-export interface InspectionSummary {
-  readonly id: string;
-  readonly subject: QualitySubject;
-  readonly policy: { readonly id: string };
-  readonly status: string;
-  readonly verdict: string | null;
-  readonly validity: string | null;
-  readonly created_at: string;
-  readonly updated_at: string;
-  readonly advisor: { readonly status: string };
+export function canRetryTask(task: QualityCheckSummaryView | null): boolean {
+  return task?.state === "failed";
 }
 
-export interface InspectionPage {
-  readonly items: readonly InspectionSummary[];
-  readonly next_cursor: string | null;
+export function canCancelTask(task: QualityCheckSummaryView | null): boolean {
+  const state = task?.state;
+  return state === "pending" || state === "queued" || state === "running";
 }
 
-export type AdvisorStatus =
-  | "not_required" | "not_run_due_to_reject" | "running" | "succeeded" | "failed" | "cancelled";
-
-export interface QualityFinding {
-  readonly id: string;
-  readonly source: string;
-  readonly code: string;
-  readonly severity: string;
-  readonly member: string;
-  readonly explanation: string;
-  readonly line?: number;
-  readonly excerpt?: string;
-  readonly suggestion?: string;
-  readonly verbatim?: boolean;
+/** 引擎信息：优先 status.engine（仅当有 model），否则 report.engine。 */
+export function selectEngineInfo(
+  status: QualityCheckStatusView | undefined,
+  report: QualityCheckReportView | undefined,
+): QualityEngineProgressView | QualityEngineInfoView | null {
+  const fromStatus = status?.engine;
+  if (fromStatus?.model) return fromStatus;
+  return report?.engine ?? null;
 }
 
-export interface QualityReport {
-  readonly schema: string;
-  readonly report_id: string;
-  readonly inspection_id: string;
-  readonly subject: QualitySubject;
-  readonly policy: { readonly id: string; readonly version: number; readonly policy_digest: string; readonly rules_digest: string };
-  readonly verdict: string;
-  readonly reasons: readonly string[];
-  readonly summary: string;
-  readonly coverage: {
-    readonly declared_scope: string;
-    readonly complete_for_scope: boolean;
-    readonly evaluated_members: readonly string[];
-    readonly not_evaluated_members: readonly (Readonly<Record<string, unknown>> & { readonly member?: string; readonly reason?: string })[];
-    readonly outside_scope_member_count: number;
-    readonly limits: Readonly<Record<string, number>>;
+export function formatTime(value: string | null | undefined): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString();
+}
+
+export function formatShortTime(value: string | null | undefined): string {
+  return formatTime(value).slice(11);
+}
+
+export function stateLabel(t: QualityTranslator, state: QualityCheckState): string {
+  return t(`quality.state.${state}`);
+}
+
+export function verdictLabel(t: QualityTranslator, verdict: string | null | undefined): string {
+  return verdict ? t(`quality.verdict.${verdict}`) : "";
+}
+
+export const STAGES = ["create", "facts", "agent", "verify", "persist", "verdict"] as const;
+export const TOTAL_ITEMS = 6;
+
+export type StageKey = (typeof STAGES)[number];
+export type NodeState = "idle" | "done" | "active" | "waiting" | "failed" | "interrupted";
+
+export type StageNode = {
+  key: StageKey;
+  order: number;
+  state: NodeState;
+  note: string;
+  glyph: string;
+};
+
+/** 原 `quality-stage-stepper.vue` 的 nodes 计算：状态 → 六个阶段节点。 */
+export function buildStageNodes(
+  task: QualityCheckSummaryView,
+  status: QualityCheckStatusView | undefined,
+  t: QualityTranslator,
+): StageNode[] {
+  const list: StageNode[] = STAGES.map((key, index) => ({
+    key,
+    order: index + 1,
+    state: "idle",
+    note: t(`quality.stageSub.${key}`),
+    glyph: String(index + 1),
+  }));
+  const node = (index: number): StageNode => {
+    const found = list[index];
+    if (!found) throw new RangeError(`stage index out of range: ${index}`);
+    return found;
   };
-  readonly deterministic: {
-    readonly status: string;
-    readonly errors: readonly QualityFinding[];
-    readonly warnings: readonly QualityFinding[];
-    readonly members: readonly Readonly<Record<string, unknown>>[];
-  };
-  readonly advisor: {
-    readonly required: boolean;
-    readonly status: string;
-    readonly model_call_id?: string | null;
-    readonly error_code?: string | null;
-    readonly model?: string | null;
-    readonly usage?: Readonly<Record<string, unknown>> | null;
-    readonly summary?: string | null;
-    readonly findings?: readonly QualityFinding[];
-  };
-  readonly created_at: string;
-  readonly expires_at: string;
-  readonly report_digest: string;
-}
-
-export interface InspectionView {
-  readonly inspection_id: string;
-  readonly revision: number;
-  readonly subject: QualitySubject;
-  readonly policy: { readonly id: string; readonly version: number; readonly policy_digest: string; readonly rules_digest: string };
-  readonly status: string;
-  readonly stage: string;
-  readonly verdict: string | null;
-  readonly cancel_requested: boolean;
-  readonly validity: string | null;
-  readonly error: { readonly code: string; readonly message: string; readonly retryable?: boolean } | null;
-  readonly report: QualityReport | null;
-  readonly advisor: { readonly required: boolean; readonly status: string; readonly usage?: Readonly<Record<string, unknown>> | null };
-  readonly created_at: string;
-  readonly updated_at: string;
-}
-
-export interface SubmitReceipt {
-  readonly inspection_id: string;
-  readonly status: string;
-  readonly created: boolean;
-}
-
-type SomeRecord = Record<string, unknown>;
-
-function record(value: unknown): value is SomeRecord {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function text(value: unknown): value is string {
-  return typeof value === "string";
-}
-
-function validPolicy(raw: unknown): raw is QualityPolicy {
-  if (!record(raw) || !text(raw.id) || typeof raw.version !== "number") return false;
-  if (!text(raw.policy_digest) || !text(raw.rules_digest) || !text(raw.scope)) return false;
-  if (typeof raw.report_ttl_seconds !== "number" || typeof raw.warnings_block_pass !== "boolean") return false;
-  return record(raw.advisor) && text(raw.advisor.mode) && record(raw.limits);
-}
-
-function validSubject(raw: unknown): raw is QualitySubject {
-  return record(raw) && text(raw.kind) && text(raw.id) && text(raw.digest);
-}
-
-function validSummary(raw: unknown): raw is InspectionSummary {
-  if (!record(raw) || !text(raw.id) || !validSubject(raw.subject) || !record(raw.policy)) return false;
-  if (!text(raw.policy.id) || !text(raw.status) || !text(raw.created_at) || !text(raw.updated_at)) return false;
-  if (!(raw.verdict === null || text(raw.verdict)) || !(raw.validity === null || text(raw.validity))) return false;
-  return record(raw.advisor) && text(raw.advisor.status);
-}
-
-/** 拒绝无法安全渲染的策略目录响应。 */
-export function decodePolicies(raw: unknown): readonly QualityPolicy[] {
-  if (!record(raw) || !Array.isArray(raw.items) || !raw.items.every(validPolicy)) {
-    throw new Error("质检策略目录响应格式无效");
-  }
-  return raw.items;
-}
-
-/** 拒绝缺少列表或游标字段的分页响应。 */
-export function decodeInspectionPage(raw: unknown): InspectionPage {
-  if (!record(raw) || !Array.isArray(raw.items) || !raw.items.every(validSummary)) {
-    throw new Error("质检检查列表响应格式无效");
-  }
-  if (!(raw.next_cursor === null || text(raw.next_cursor))) throw new Error("质检分页游标无效");
-  return raw as unknown as InspectionPage;
-}
-
-function nullableRecord<T>(raw: unknown): T | null {
-  return raw === null ? null : record(raw) ? raw as T : null;
-}
-
-/** 解码检查详情；报告内部保持原样，渲染时逐字段做可选保护。 */
-export function decodeInspectionView(raw: unknown): InspectionView {
-  if (!record(raw) || !text(raw.inspection_id) || typeof raw.revision !== "number") throw new Error("质检检查详情格式无效");
-  if (!validSubject(raw.subject) || !record(raw.policy) || !text(raw.policy.id) || typeof raw.policy.version !== "number") {
-    throw new Error("质检检查详情格式无效");
-  }
-  if (!text(raw.policy.policy_digest) || !text(raw.policy.rules_digest) || !text(raw.status) || !text(raw.stage)) {
-    throw new Error("质检检查详情格式无效");
-  }
-  if (!text(raw.created_at) || !text(raw.updated_at) || typeof raw.cancel_requested !== "boolean") {
-    throw new Error("质检检查详情格式无效");
-  }
-  if (!record(raw.advisor) || typeof raw.advisor.required !== "boolean" || !text(raw.advisor.status)) {
-    throw new Error("质检顾问状态格式无效");
-  }
-  if (!(raw.verdict === null || text(raw.verdict)) || !(raw.validity === null || text(raw.validity))) {
-    throw new Error("质检检查结论格式无效");
-  }
-  if (raw.report !== null) {
-    const report = raw.report;
-    if (!record(report) || !text(report.verdict) || !record(report.coverage) || !record(report.deterministic) || !record(report.advisor)) {
-      throw new Error("质检报告格式无效");
+  const markDone = (until: number): void => {
+    for (let index = 0; index < until && index < list.length; index += 1) {
+      const item = node(index);
+      item.state = "done";
+      item.glyph = "✓";
     }
+  };
+  const itemsDone = status?.progress?.items_done ?? 0;
+
+  if (task.state === "pending") {
+    markDone(2);
+    node(2).state = "waiting";
+    node(2).note = t("quality.note.waitStart");
+  } else if (task.state === "queued") {
+    markDone(2);
+    node(2).state = "active";
+    node(2).note = t("quality.note.queued");
+  } else if (task.state === "running") {
+    markDone(2);
+    node(2).state = "active";
+    node(2).note = `${itemsDone}/${TOTAL_ITEMS}`;
+  } else if (task.state === "done") {
+    markDone(6);
+    const rejected = status?.error?.code === "rejected" || task.verdict === "reject";
+    const verdict = node(5);
+    verdict.state = rejected ? "failed" : "done";
+    verdict.glyph = rejected ? "✕" : "✓";
+    verdict.note = task.verdict ? t(`quality.verdict.${task.verdict}`) : t("quality.note.done");
+  } else if (task.state === "failed") {
+    markDone(2);
+    const agent = node(2);
+    agent.state = "failed";
+    agent.glyph = "✕";
+    agent.note = status?.error?.code ?? t("quality.state.failed");
+  } else if (task.state === "interrupted") {
+    markDone(2);
+    const agent = node(2);
+    agent.state = "interrupted";
+    agent.glyph = "!";
+    agent.note = t("quality.note.interrupted");
+  } else {
+    markDone(2);
+    node(2).note = t("quality.note.stale");
   }
-  const error = nullableRecord<{ code: string; message: string; retryable?: boolean }>(raw.error);
-  if (raw.error !== null && (!error || !text(error.code) || !text(error.message))) throw new Error("质检失败信息格式无效");
-  return raw as unknown as InspectionView;
+  return list;
 }
 
-/** 解码提交回执。 */
-export function decodeSubmitReceipt(raw: unknown): SubmitReceipt {
-  if (!record(raw) || !text(raw.inspection_id) || !text(raw.status) || typeof raw.created !== "boolean") {
-    throw new Error("质检提交回执格式无效");
-  }
-  return raw as unknown as SubmitReceipt;
+/** 对应原组件的 currentNote（原模板未直接使用，保留给宿主/测试）。 */
+export function stageCurrentNote(
+  task: QualityCheckSummaryView,
+  status: QualityCheckStatusView | undefined,
+  t: QualityTranslator,
+): string {
+  if (task.state === "running") return status?.progress?.current || t("quality.note.running");
+  if (task.state === "queued") return t("quality.note.queued");
+  if (task.state === "pending") return t("quality.note.waitStart");
+  if (task.state === "done") return t("quality.note.done");
+  if (task.state === "failed") return status?.error?.detail ?? t("quality.state.failed");
+  if (task.state === "interrupted") return t("quality.note.interrupted");
+  return t("quality.note.stale");
+}
+
+export function stageItemsLabel(task: QualityCheckSummaryView, status: QualityCheckStatusView | undefined): string {
+  const done = task.state === "done" ? TOTAL_ITEMS : (status?.progress?.items_done ?? 0);
+  return `${done}/${TOTAL_ITEMS}`;
 }

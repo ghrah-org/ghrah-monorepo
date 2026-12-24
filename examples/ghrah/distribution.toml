@@ -31,14 +31,8 @@ manifest = "../subject-project-v2/components/agentconf-settings-web.toml"
 [components.core-ability-web]
 manifest = "../subject-project-v2/components/core-ability-web.toml"
 
-[components.ghrah-quality]
-manifest = "components/ghrah-quality.toml"
-
 [components.ghrah-model-gateway]
 manifest = "components/ghrah-model-gateway.toml"
-
-[components.quality-web]
-manifest = "components/quality-web.toml"
 
 [system]
 python_version = "==3.15.*"
@@ -49,7 +43,7 @@ component = "ghrah-kernel"
 artifact = "wheel"
 
 [boot]
-enabled = ["names", "observer", "subject", "subject-agent-manager", "subject-navigation", "subject-instance-settings", "subject-settings", "subject-agent-templates", "core-abilities", "agentconf-client", "quality"]
+enabled = ["names", "observer", "subject", "subject-agent-manager", "subject-navigation", "subject-instance-settings", "subject-settings", "subject-agent-templates", "core-abilities", "agentconf-client"]
 
 [services.names]
 component = "ghrah-kernel"
@@ -126,17 +120,6 @@ definition = "agentconf-client"
 path = "/scheme/agentconf/default"
 scheme = "agentconf"
 
-[services.quality]
-component = "ghrah-quality"
-definition = "quality"
-
-[services.quality.dependencies]
-core-abilities = "core-abilities"
-
-[services.quality.bindings.quality]
-path = "/scheme/quality/default"
-scheme = "quality"
-
 [services.model-gateway]
 component = "ghrah-model-gateway"
 definition = "model-gateway"
@@ -173,19 +156,8 @@ agentconf_mcp = true
 mcp_readonly = {}
 execution_trust = { python_readonly = [], skill_scripts = [] }
 
-[settings.quality]
-quality_db = "quality.sqlite3"
-core_binding = "/scheme/ability/default"
-model_gateway_binding = "/scheme/model-gateway/default"
-
 [settings.model-gateway]
-allowed_purposes = ["quality.skill.review.v1"]
-
-[projections.quality.data-dir]
-kind = "instance-path"
-base = "data"
-path = "quality"
-to = "/data_dir"
+allowed_purposes = []
 
 [projections.model-gateway.data-dir]
 kind = "instance-path"
@@ -234,24 +206,6 @@ kind = "instance-path"
 base = "data"
 path = "abilities"
 to = "/ability_install_root"
-
-[[access]]
-subject = "quality"
-resource = "core-abilities"
-actions = ["ability_snapshot_open", "ability_snapshot_read"]
-reason = "质检只读受检对象的冻结版本快照"
-
-[[access]]
-subject = "observer"
-resource = "quality"
-actions = ["inspection_submit", "inspection_get", "inspection_list", "inspection_cancel", "policy_list"]
-reason = "Observer 浏览器入口使用质检列表、详情、提交、取消与策略目录"
-
-[[access]]
-subject = "quality"
-resource = "model-gateway"
-actions = ["submit", "get", "lookup", "cancel"]
-reason = "质检顾问调用受管模型网关并跟踪、取消调用"
 
 [[access]]
 subject = "subject"
@@ -310,13 +264,6 @@ subject = "observer"
 resource = "subject"
 actions = ["template_archive", "template_create", "template_endpoints", "template_get", "template_list", "template_member_options", "template_members", "template_revisions", "template_update"]
 reason = "沿用既有 Observer 授权，模板动作同时出现在 Project 和 Agent 模板 Scheme"
-
-[integrations.observer.quality]
-feature = "web"
-target = "observer"
-register_binding = "registration"
-assets = { component = "quality-web", artifact = "quality" }
-binding = "quality"
 
 [integrations.observer.agentconf-client]
 feature = "web"

@@ -220,14 +220,20 @@ def test_manifest_rejects_invalid_exec(manifests, entry, error):
         load_manifest(manifests)
 
 
-def test_ghrah_release_wires_required_runtime_settings():
+def test_ghrah_release_does_not_register_independent_quality_service():
     release = tomllib.loads(
         (WORKSPACE / "examples/ghrah/distribution.toml").read_text(encoding="utf-8")
     )
-    quality = release["settings"]["quality"]
-    assert quality["quality_db"].strip()
-    assert release["boot"]["enabled"].count("quality") == 1
-    assert release["projections"]["quality"]["data-dir"]["to"] == "/data_dir"
+    assert {"ghrah-quality", "quality-web"}.isdisjoint(release["components"])
+    assert "quality" not in release["services"]
+    assert "quality" not in release["settings"]
+    assert "quality" not in release["boot"]["enabled"]
+    assert "quality" not in release["projections"]
+    assert "quality" not in release["integrations"]["observer"]
+    assert all(
+        rule.get("subject") != "quality" and rule.get("resource") != "quality"
+        for rule in release["access"]
+    )
 
 
 def test_ghrah_release_does_not_register_evolution_provider():
@@ -244,7 +250,7 @@ def test_ghrah_release_does_not_register_evolution_provider():
         rule.get("subject") != "evolution" and rule.get("resource") != "evolution"
         for rule in release["access"]
     )
-    assert release["settings"]["model-gateway"]["allowed_purposes"] == ["quality.skill.review.v1"]
+    assert release["settings"]["model-gateway"]["allowed_purposes"] == []
 
 
 @pytest.mark.parametrize(
