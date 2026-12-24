@@ -10,6 +10,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from ghrah_kernel.integration.grants import GrantLifetime
+from ghrah_kernel.integration.identity import (
+    ResourceNamespace,
+    ServiceAccessRule,
+    StaticIdentityConfig,
+    Subject,
+)
 from ghrah_kernel.provider import ProviderFault
 from ghrah_quality.domain.models import SnapshotEntry, SnapshotView, SubjectRef, sha256_digest
 from ghrah_quality.runtime.bootstrap import (
@@ -161,6 +168,60 @@ def test_runtime_publication_scheme_and_admin_guard(tmp_path: Path) -> None:
         asyncio.run(runtime.provider.invoke_handler(context, "publish_ui", {}))
     assert denied.value.code == "ACCESS_DENIED"
     assert denied.value.effect == "NO_EFFECT"
+
+
+def test_provider_open_issues_grant_limited_by_principal_and_scheme(tmp_path: Path) -> None:
+    observer = Subject("ghrah", "observer", "service")
+    evolution = Subject("ghrah", "evolution", "service")
+    identities = StaticIdentityConfig(
+        (observer, evolution),
+        (),
+        (ResourceNamespace("system", observer.ref),),
+        (),
+        GrantLifetime("instance"),
+        (
+            ServiceAccessRule(
+                "observer-quality",
+                "system",
+                "quality",
+                ("inspection_submit", "inspection_get", "inspection_list", "policy_list"),
+                subject=observer.ref,
+            ),
+            ServiceAccessRule(
+                "evolution-quality",
+                "system",
+                "quality",
+                ("inspection_submit", "inspection_get"),
+                subject=evolution.ref,
+            ),
+        ),
+    )
+    raw = {
+        "quality_db": str(tmp_path / "quality.sqlite3"),
+        "service_id": "quality",
+        "identities": identities.to_dict(),
+    }
+    runtime = build_runtime(_kernel_worker(tmp_path, raw))
+    runtime.provider.bound["quality-scheme"] = {"name": "quality"}
+    opened = runtime.provider.open_handler(
+        SimpleNamespace(scheme_id="quality-scheme", principal=observer.ref), "/"
+    )
+    assert opened["actions"] == [
+        "inspection_get",
+        "inspection_list",
+        "inspection_submit",
+        "policy_list",
+    ]
+    assert opened["grant"]["principal"] == observer.ref
+    limited = runtime.provider.open_handler(
+        SimpleNamespace(scheme_id="quality-scheme", principal=evolution.ref), "/"
+    )
+    assert limited["actions"] == ["inspection_get", "inspection_submit"]
+    with pytest.raises(ProviderFault) as denied:
+        runtime.provider.open_handler(
+            SimpleNamespace(scheme_id="quality-scheme", principal="unregistered"), "/"
+        )
+    assert denied.value.code == "ACCESS_DENIED"
 
 
 def test_supervise_starts_bounded_workers_and_cancels_on_provider_exit(tmp_path: Path) -> None:

@@ -194,10 +194,12 @@ execution_trust = { python_readonly = [], skill_scripts = [] }
 [settings.quality]
 quality_db = "quality.sqlite3"
 core_binding = "/scheme/ability/default"
+model_gateway_binding = "/scheme/model-gateway/default"
 
 [settings.evolution]
 quality_binding = "/scheme/quality/default"
 core_binding = "/scheme/ability/default"
+model_gateway_binding = "/scheme/model-gateway/default"
 
 [settings.model-gateway]
 allowed_purposes = ["quality.skill.review.v1", "evolution.propose.v1"]
@@ -279,6 +281,30 @@ subject = "evolution"
 resource = "quality"
 actions = ["inspection_submit", "inspection_get", "inspection_cancel"]
 reason = "自进化对候选产物提交、查询和取消质检"
+
+[[access]]
+subject = "observer"
+resource = "quality"
+actions = ["inspection_submit", "inspection_get", "inspection_list", "inspection_cancel", "policy_list"]
+reason = "Observer 浏览器入口使用质检列表、详情、提交、取消与策略目录"
+
+[[access]]
+subject = "observer"
+resource = "evolution"
+actions = ["run_submit", "run_get", "run_list", "run_cancel", "policy_list", "candidate_get", "candidate_reassess", "candidate_approve", "candidate_reject", "candidate_publish"]
+reason = "Observer 浏览器入口使用自进化运行、候选审核与发布"
+
+[[access]]
+subject = "quality"
+resource = "model-gateway"
+actions = ["submit", "get", "lookup", "cancel"]
+reason = "质检顾问调用受管模型网关并跟踪、取消调用"
+
+[[access]]
+subject = "evolution"
+resource = "model-gateway"
+actions = ["submit", "get", "lookup", "cancel"]
+reason = "自进化受管生成调用模型网关并跟踪、取消调用"
 
 [[access]]
 subject = "subject"

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx2 as httpx
+from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import Worker
 
@@ -125,7 +126,44 @@ def _open_resource(context: Any, path: str | None) -> dict[str, object]:
     return {"result": "opened", "provider_object_id": "/", "actions": list(ACTIONS)}
 
 
-def _make_provider(kernel_worker: Worker, gateway: ManagedModelGateway) -> Provider:
+def _make_provider(
+    kernel_worker: Worker,
+    gateway: ManagedModelGateway,
+    configuration: Mapping[str, Any] | None = None,
+) -> Provider:
+    raw_identities = (configuration or {}).get("identities")
+    identities = (
+        StaticIdentityConfig.from_dict(dict(raw_identities))
+        if isinstance(raw_identities, Mapping)
+        else None
+    )
+    service = (configuration or {}).get("service_id")
+    if identities is not None and (not isinstance(service, str) or not service):
+        raise ValueError("签发模型网关资源许可需要 service_id")
+
+    def open_resource(context: Any, path: str | None) -> dict[str, object]:
+        if identities is None:
+            return _open_resource(context, path)
+        assert isinstance(service, str)
+        scheme = provider.bound[context.scheme_id]["name"]
+        if scheme != GATEWAY_SCHEME["name"] or path != "/":
+            raise ProviderFault("NOT_FOUND", "模型网关资源不存在", effect="NO_EFFECT")
+        try:
+            grant = identities.grant(context.principal, "system", service)
+        except ValueError as exc:
+            raise ProviderFault(
+                "ACCESS_DENIED", "未获模型网关资源许可", effect="NO_EFFECT"
+            ) from exc
+        allowed = sorted(set(ACTIONS) & set(grant["allowed_actions"]))
+        if not allowed:
+            raise ProviderFault("ACCESS_DENIED", "未获模型网关动作许可", effect="NO_EFFECT")
+        return {
+            "result": "opened",
+            "provider_object_id": "/",
+            "actions": allowed,
+            "grant": {**grant, "allowed_actions": allowed},
+        }
+
     async def invoke(context: Any, action: str, arguments: Any) -> ProviderResult:
         del context
         if action not in ACTIONS:
@@ -162,13 +200,14 @@ def _make_provider(kernel_worker: Worker, gateway: ManagedModelGateway) -> Provi
         except GatewayRequestError as exc:
             raise ProviderFault(exc.code, exc.message, effect="NO_EFFECT") from exc
 
-    return Provider(
+    provider = Provider(
         kernel_worker.endpoint,
         kernel_worker.enrollment,
         [GATEWAY_SCHEME],
-        open_handler=_open_resource,
+        open_handler=open_resource,
         invoke_handler=invoke,
     )
+    return provider
 
 
 def build_runtime(
@@ -203,7 +242,7 @@ def build_runtime(
     )
     gateway.recover_orphans()
     try:
-        provider = _make_provider(kernel_worker, gateway)
+        provider = _make_provider(kernel_worker, gateway, configuration)
     except BaseException:
         store.close()
         raise

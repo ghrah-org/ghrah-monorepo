@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import Worker
 
@@ -24,6 +25,7 @@ from ..ports import (
 )
 from .core_ports import KernelSnapshotReader, _valid_path
 from .provider import (
+    QUALITY_ACTIONS,
     QUALITY_SCHEME,
     invoke_quality,
     open_quality_resource,
@@ -172,6 +174,40 @@ def _make_provider(
     schemes = [QUALITY_SCHEME]
     if publication is not None:
         schemes.append(LIFECYCLE_SCHEME)
+    raw_identities = configuration.get("identities")
+    identities = (
+        StaticIdentityConfig.from_dict(dict(raw_identities))
+        if isinstance(raw_identities, Mapping)
+        else None
+    )
+    service_id = configuration.get("service_id")
+    if identities is not None and (not isinstance(service_id, str) or not service_id):
+        raise ValueError("签发质检资源许可需要 service_id")
+
+    def open_resource(context, path: str) -> dict[str, object]:
+        if identities is None:
+            return _open_for(context, path)
+        assert isinstance(service_id, str)
+        scheme = provider.bound[context.scheme_id]["name"]
+        actions = {
+            QUALITY_SCHEME["name"]: set(QUALITY_ACTIONS),
+            LIFECYCLE_SCHEME["name"]: set(LIFECYCLE_SCHEME["actions"]),
+        }.get(scheme)
+        if actions is None or path != "/":
+            raise ProviderFault("NOT_FOUND", "质检资源不存在", effect="NO_EFFECT")
+        try:
+            grant = identities.grant(context.principal, "system", service_id)
+        except ValueError as exc:
+            raise ProviderFault("ACCESS_DENIED", "未获质检资源许可", effect="NO_EFFECT") from exc
+        allowed = sorted(actions & set(grant["allowed_actions"]))
+        if not allowed:
+            raise ProviderFault("ACCESS_DENIED", "未获质检动作许可", effect="NO_EFFECT")
+        return {
+            "result": "opened",
+            "provider_object_id": "/",
+            "actions": allowed,
+            "grant": {**grant, "allowed_actions": allowed},
+        }
 
     async def invoke(context, action: str, arguments: Any) -> ProviderResult:
         if action == "publish_ui":
@@ -185,13 +221,14 @@ def _make_provider(
         result = invoke_quality(service, action, arguments)
         return ProviderResult(result.value, result.effect)
 
-    return Provider(
+    provider = Provider(
         kernel_worker.endpoint,
         kernel_worker.enrollment,
         schemes,
-        open_handler=lambda context, path: _open_for(context, path),
+        open_handler=open_resource,
         invoke_handler=invoke,
     )
+    return provider
 
 
 def _open_for(context, path: str) -> dict[str, object]:

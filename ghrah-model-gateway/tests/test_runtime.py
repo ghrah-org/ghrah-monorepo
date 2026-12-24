@@ -8,6 +8,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from ghrah_kernel.integration.grants import GrantLifetime
+from ghrah_kernel.integration.identity import (
+    ResourceNamespace,
+    ServiceAccessRule,
+    StaticIdentityConfig,
+    Subject,
+)
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 from ghrah_model_gateway.models import ModelRequest, ModelResult, TransportError
 from ghrah_model_gateway.runtime import GatewayRuntimeConfig, build_runtime
@@ -68,6 +75,50 @@ def call(runtime: Any, action: str, arguments: Any) -> ProviderResult:
     """运行真实 Provider handler 并返回结果或让 ProviderFault 传播。"""
     result = runtime.provider.invoke_handler(SimpleNamespace(principal="worker"), action, arguments)
     return asyncio.run(result)
+
+
+def test_provider_open_issues_grant_limited_to_caller_and_actions(tmp_path: Path) -> None:
+    quality = Subject("ghrah", "quality", "service")
+    identities = StaticIdentityConfig(
+        (quality,),
+        (),
+        (ResourceNamespace("system", quality.ref),),
+        (),
+        GrantLifetime("instance"),
+        (
+            ServiceAccessRule(
+                "quality-gateway",
+                "system",
+                "model-gateway",
+                ("submit", "get", "cancel"),
+                subject=quality.ref,
+            ),
+        ),
+    )
+    worker = SimpleNamespace(
+        endpoint=object(),
+        caller=None,
+        enrollment="enroll-1",
+        configuration={
+            "data_dir": str(tmp_path),
+            "allowed_purposes": ["quality.skill.review.v1"],
+            "service_id": "model-gateway",
+            "identities": identities.to_dict(),
+        },
+    )
+    runtime = build_runtime(worker, transport=ScriptedTransport([]))
+    runtime.provider.bound["gateway-scheme"] = {"name": "model-gateway"}
+    opened = runtime.provider.open_handler(
+        SimpleNamespace(scheme_id="gateway-scheme", principal=quality.ref), "/"
+    )
+    assert opened["actions"] == ["cancel", "get", "submit"]
+    assert opened["grant"]["principal"] == quality.ref
+    with pytest.raises(ProviderFault) as denied:
+        runtime.provider.open_handler(
+            SimpleNamespace(scheme_id="gateway-scheme", principal="unregistered"), "/"
+        )
+    assert denied.value.code == "ACCESS_DENIED"
+    asyncio.run(runtime.close())
 
 
 def test_config_and_database_resolution(tmp_path: Path) -> None:

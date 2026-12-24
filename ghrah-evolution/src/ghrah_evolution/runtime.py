@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import Worker
 
@@ -16,7 +17,12 @@ from .core_ports import KernelCoreBinding
 from .kernel_ports import KernelQualityChecker
 from .model_gateway import KernelModelExecutor
 from .ports import Clock, IdStore, SystemClock, Uuid7Store
-from .provider import EVOLUTION_SCHEME, invoke_evolution, open_evolution_resource
+from .provider import (
+    EVOLUTION_ACTIONS,
+    EVOLUTION_SCHEME,
+    invoke_evolution,
+    open_evolution_resource,
+)
 from .service import EvolutionService
 from .store.store import EvolutionStore
 from .worker import EvolutionWorker, RuntimePorts
@@ -155,6 +161,40 @@ def _make_provider(
     schemes = [EVOLUTION_SCHEME]
     if publication is not None:
         schemes.append(LIFECYCLE_SCHEME)
+    raw_identities = configuration.get("identities")
+    identities = (
+        StaticIdentityConfig.from_dict(dict(raw_identities))
+        if isinstance(raw_identities, Mapping)
+        else None
+    )
+    service_id = configuration.get("service_id")
+    if identities is not None and (not isinstance(service_id, str) or not service_id):
+        raise ValueError("签发自进化资源许可需要 service_id")
+
+    def open_resource(context: Any, path: str) -> dict[str, object]:
+        if identities is None:
+            return _open_resource(context, path)
+        assert isinstance(service_id, str)
+        scheme = provider.bound[context.scheme_id]["name"]
+        actions = {
+            EVOLUTION_SCHEME["name"]: set(EVOLUTION_ACTIONS),
+            LIFECYCLE_SCHEME["name"]: set(LIFECYCLE_SCHEME["actions"]),
+        }.get(scheme)
+        if actions is None or path != "/":
+            raise ProviderFault("NOT_FOUND", "自进化资源不存在", effect="NO_EFFECT")
+        try:
+            grant = identities.grant(context.principal, "system", service_id)
+        except ValueError as exc:
+            raise ProviderFault("ACCESS_DENIED", "未获自进化资源许可", effect="NO_EFFECT") from exc
+        allowed = sorted(actions & set(grant["allowed_actions"]))
+        if not allowed:
+            raise ProviderFault("ACCESS_DENIED", "未获自进化动作许可", effect="NO_EFFECT")
+        return {
+            "result": "opened",
+            "provider_object_id": "/",
+            "actions": allowed,
+            "grant": {**grant, "allowed_actions": allowed},
+        }
 
     async def invoke(context: Any, action: str, arguments: Any) -> ProviderResult:
         if action == "publish_ui":
@@ -169,13 +209,14 @@ def _make_provider(
         result = invoke_evolution(service, action, arguments, principal=principal)
         return ProviderResult(result.value, result.effect)
 
-    return Provider(
+    provider = Provider(
         kernel_worker.endpoint,
         kernel_worker.enrollment,
         schemes,
-        open_handler=lambda context, path: _open_resource(context, path),
+        open_handler=open_resource,
         invoke_handler=invoke,
     )
+    return provider
 
 
 def _open_resource(context: Any, path: str | None) -> dict[str, object]:

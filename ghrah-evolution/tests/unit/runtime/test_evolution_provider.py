@@ -17,8 +17,53 @@ from ghrah_evolution.provider import (
 from ghrah_evolution.runtime import EvolutionRuntimeConfig, build_runtime
 from ghrah_evolution.service import EvolutionService
 from ghrah_evolution.store.store import EvolutionStore
+from ghrah_kernel.integration.grants import GrantLifetime
+from ghrah_kernel.integration.identity import (
+    ResourceNamespace,
+    ServiceAccessRule,
+    StaticIdentityConfig,
+    Subject,
+)
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 from support import FixedClock, FixedIds, submit_payload
+
+
+def test_provider_open_issues_grant_limited_by_principal_and_scheme(tmp_path: Any) -> None:
+    observer = Subject("ghrah", "observer", "service")
+    identities = StaticIdentityConfig(
+        (observer,),
+        (),
+        (ResourceNamespace("system", observer.ref),),
+        (),
+        GrantLifetime("instance"),
+        (
+            ServiceAccessRule(
+                "observer-evolution",
+                "system",
+                "evolution",
+                ("run_list", "candidate_get"),
+                subject=observer.ref,
+            ),
+        ),
+    )
+    raw = {
+        "evolution_db": str(tmp_path / "evolution.db"),
+        "service_id": "evolution",
+        "identities": identities.to_dict(),
+    }
+    worker = SimpleNamespace(endpoint=object(), caller=None, enrollment="e", configuration=raw)
+    runtime = build_runtime(worker)
+    runtime.provider.bound["evolution-scheme"] = {"name": "evolution"}
+    opened = runtime.provider.open_handler(
+        SimpleNamespace(scheme_id="evolution-scheme", principal=observer.ref), "/"
+    )
+    assert opened["actions"] == ["candidate_get", "run_list"]
+    assert opened["grant"]["principal"] == observer.ref
+    with pytest.raises(ProviderFault) as denied:
+        runtime.provider.open_handler(
+            SimpleNamespace(scheme_id="evolution-scheme", principal="unregistered"), "/"
+        )
+    assert denied.value.code == "ACCESS_DENIED"
 
 
 def _service(tmp_path: Any) -> EvolutionService:
