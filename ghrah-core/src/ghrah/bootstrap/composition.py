@@ -6,7 +6,6 @@ from ghrah.routing.dispatch import Dispatcher
 from ghrah.routing.facades import (
     AbilityFacade,
     AgentFacade,
-    AuthorityFacade,
     ExecutorFacade,
     LifecycleFacade,
     MessageFacade,
@@ -24,7 +23,6 @@ def build_dispatcher(
     *,
     caller: Any,
     abilities: Any,
-    authority: Any,
     messages: Any,
     room_messages: Any,
     assets: Any,
@@ -41,10 +39,6 @@ def build_dispatcher(
     administrator = config["administrator"]
     facades = (
         AbilityFacade(abilities),
-        AuthorityFacade(
-            authority,
-            getattr(getattr(abilities, "library", None), "captured_versions", lambda: ()),
-        ),
         ExecutorFacade(registry, config),
         AgentFacade(
             identities=identities,

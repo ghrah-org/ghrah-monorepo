@@ -28,7 +28,6 @@ class _Abilities:
     """只提供路由构造所需界面的能力服务替身。"""
 
     api = SimpleNamespace(invoke=AsyncMock())
-    library = SimpleNamespace(captured_versions=lambda: ())
 
     async def import_action(self, owner, action, args):
         """占位的能力导入入口。"""
@@ -44,9 +43,6 @@ def _dispatcher(publish_action: str = "publish", **overrides):
     dependencies = {
         "caller": object(),
         "abilities": _Abilities(),
-        "authority": SimpleNamespace(
-            refresh_packages=lambda *args: None, invoke=lambda *args: None
-        ),
         "messages": SimpleNamespace(invoke=AsyncMock()),
         "room_messages": SimpleNamespace(invoke=AsyncMock()),
         "assets": SimpleNamespace(read=AsyncMock()),

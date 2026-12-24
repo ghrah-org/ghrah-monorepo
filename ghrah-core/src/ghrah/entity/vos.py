@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ghrah.entity.ability_authority_vos import *  # noqa: F403
 from ghrah.entity.common import VO, JsonValue
 from ghrah.entity.message_vos import *  # noqa: F403
 

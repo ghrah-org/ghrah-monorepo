@@ -191,12 +191,6 @@ class AbilityLibrary:
         self._rows = loaded
         return changed
 
-    def captured_versions(self) -> tuple[PackageVersion, ...]:
-        """返回已捕获的健康安装包版本与组件版本。"""
-        components = self._core.abilities.component_tools.versions()
-        rows = {**self._rows, **{(row.full_name, row.version): row for row in components}}
-        return tuple(rows.values())
-
     def groups(self) -> dict:
         """读取旧版发行版范围的完整包组。"""
         components = self._core.abilities.component_tools.versions()

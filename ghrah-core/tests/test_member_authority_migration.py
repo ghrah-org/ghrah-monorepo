@@ -97,7 +97,7 @@ def _legacy_database(path):
 def test_legacy_grant_and_binding_facts_migrate_only_into_members(tmp_path):
     db = _legacy_database(tmp_path / "core.db")
     initialize_database(db)
-    assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 41
+    assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 40
     tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
     assert "ability_grants" not in tables
     assert "tool_bindings" not in tables

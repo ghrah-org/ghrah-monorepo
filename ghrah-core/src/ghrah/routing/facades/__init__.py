@@ -2,7 +2,6 @@
 
 from ghrah.routing.facades.ability import AbilityFacade
 from ghrah.routing.facades.agent import AgentFacade
-from ghrah.routing.facades.authority import AuthorityFacade
 from ghrah.routing.facades.executor import ExecutorFacade
 from ghrah.routing.facades.lifecycle import LifecycleFacade
 from ghrah.routing.facades.message import (
@@ -15,7 +14,6 @@ from ghrah.routing.facades.project_input import ProjectInputFacade
 __all__ = [
     "AbilityFacade",
     "AgentFacade",
-    "AuthorityFacade",
     "ExecutorFacade",
     "LifecycleFacade",
     "MessageFacade",

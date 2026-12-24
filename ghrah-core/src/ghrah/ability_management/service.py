@@ -16,7 +16,6 @@ from ghrah.adapters.ability import (
     AbilityPackageInstaller,
 )
 from ghrah.builtin_abilities import core_tools
-from ghrah.entity.ability_authority import AUTHORITY_ACTIONS
 from ghrah.entity.ability_import import (
     IMPORT_ACTIONS,
     IMPORT_MAX_BYTES,
@@ -41,7 +40,7 @@ from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 MOUNT = "/scheme/ability/default"
 HTTP_ROOT = "/api/core/ability"
-ACTIONS = (*API_ACTIONS, *IMPORT_ACTIONS, *AUTHORITY_ACTIONS)
+ACTIONS = (*API_ACTIONS, *IMPORT_ACTIONS)
 SCHEME = {
     "name": "ability",
     "contract": "ghrah.abilities/v1",

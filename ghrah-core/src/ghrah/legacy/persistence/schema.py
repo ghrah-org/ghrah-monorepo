@@ -42,7 +42,7 @@ from ghrah.legacy.persistence.message_schema import (
 )
 from ghrah.legacy.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 41
+SCHEMA_VERSION = 40
 _MODEL_OPTIONS = "model_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(model_options))"
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
@@ -52,14 +52,6 @@ CREATE TABLE agent_execution_policies (
     revision INTEGER NOT NULL CHECK (revision > 0)
 )
 """
-TURN_APPLIED_ABILITIES_SCHEMA = """
-CREATE TABLE turn_applied_abilities (
-    turn_id TEXT PRIMARY KEY REFERENCES turns(turn_id),
-    members TEXT NOT NULL CHECK (json_valid(members)),
-    recorded_at TEXT NOT NULL
-)
-"""
-
 MANAGED_TOOL_SCHEMA = """
 CREATE TABLE managed_tool_calls (
     turn_id TEXT NOT NULL REFERENCES turns(turn_id),
@@ -186,7 +178,6 @@ SCHEMA = (
     *HUMAN_INPUT_SCHEMA,
     AGENT_RETIREMENT_SCHEMA,
     *INSTANCE_SCHEMA,
-    TURN_APPLIED_ABILITIES_SCHEMA,
     f"""INSERT INTO agent_schema_versions (component, version)
         VALUES ('{SCHEMA_COMPONENT}', {INSTANCE_VERSION})""",
 )
@@ -198,18 +189,9 @@ def initialize_database(db: sqlite3.Connection) -> None:
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if (owner, version) == (APPLICATION_ID, SCHEMA_VERSION):
         return
-    legacy_members = (
-        version == 39
-        and db.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'agent_instances'"
-        ).fetchone()
-        is not None
-    )
-    if owner == APPLICATION_ID and (version == 40 or legacy_members):
+    if (owner, version) == (APPLICATION_ID, SCHEMA_VERSION - 1):
         with transaction(db):
-            if version == 39:
-                migrate_member_authority(db)
-            db.execute(TURN_APPLIED_ABILITIES_SCHEMA)
+            migrate_member_authority(db)
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         return
     empty = (owner, version) == (0, 0) and db.execute(
