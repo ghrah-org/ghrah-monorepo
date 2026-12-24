@@ -1,20 +1,20 @@
 /** 质检工作区样式全部限定在模块根类下，不覆盖宿主或其他实例能力。 */
 export const qualityStyles = `
 .quality-workbench {
-  --q-bg: var(--project-surface, #111213);
-  --q-panel: var(--project-panel, #18191b);
+  --q-bg: #111213;
+  --q-panel: #18191b;
   --q-panel-soft: color-mix(in srgb, var(--q-panel) 72%, var(--q-bg));
-  --q-line: var(--project-border, #2b2c30);
+  --q-line: #2b2c30;
   --q-line-soft: color-mix(in srgb, var(--q-line) 64%, transparent);
-  --q-text: var(--project-text, #f1f0ee);
-  --q-muted: var(--project-muted, #999ca3);
+  --q-text: #f1f0ee;
+  --q-muted: #999ca3;
   --q-faint: #747780;
-  --q-accent: var(--project-highlight, #6b78ff);
+  --q-accent: #6b78ff;
   --q-teal: #56c7bd;
   --q-green: #58d1a5;
   --q-amber: #e6bd62;
   --q-red: #f18e7e;
-  --q-focus: var(--project-focus, #8c96ff);
+  --q-focus: #8c96ff;
   position: relative;
   display: flex;
   inline-size: 100%;
