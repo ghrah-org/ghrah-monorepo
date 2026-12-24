@@ -64,6 +64,7 @@ export const detailCss = `.evolution-page {
 
 .evo-hero-actions {
   display: flex;
+  align-items: center;
   gap: 8px;
   flex-wrap: wrap;
   justify-content: flex-end;
@@ -684,19 +685,6 @@ export const detailCss = `.evolution-page {
 
 .evo-check-icon.bad {
   color: var(--red, var(--color-danger));
-}
-
-.evo-actions-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.evo-actions-col {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
 }
 
 .evo-report-outcome {

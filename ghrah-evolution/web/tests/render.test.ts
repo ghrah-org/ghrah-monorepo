@@ -225,3 +225,27 @@ test("TaskView SSR：七个标签页、成员切换、原始 JSON 弹窗和报�
   assert.match(html, /<option value="ingest" selected>/);
   assert.match(html, /class="evo-raw-code"/);
 });
+
+test("TaskView 将启动与取消运行放在任务头部，首屏即可看到且不在底部重复", async () => {
+  const view = sampleView();
+  view.capabilities = { refresh: true, start: true, retry: false, cancel: false };
+  const app = createSSRApp({ render: () => h(TaskView, { view, busy: false, live: true }) });
+  const { html, warnings } = await withQuietWarnings(() => renderToString(app));
+  assert.deepEqual(warnings, []);
+
+  const hero = /class="evo-hero-actions">([\s\S]*?)<\/div>/.exec(html)?.[1];
+  assert.ok(hero, "任务头部应当存在操作按钮组");
+  assert.match(
+    hero,
+    /^<button class="evo-btn primary" type="button">启动<\/button><button class="evo-btn danger" type="button" disabled>取消运行<\/button>/,
+    "已创建任务的主操作应为可用的启动，取消运行保持禁用并紧随其后",
+  );
+  assert.match(
+    hero,
+    /<button class="evo-btn" type="button">原始数据<\/button><button class="evo-btn" type="button">导出报告<\/button><button class="evo-btn" type="button">刷新<\/button>$/,
+    "原始数据、导出报告和刷新保持为次级工具，启动是唯一的主操作",
+  );
+
+  const inspector = html.slice(html.indexOf('class="evo-inspector"'));
+  assert.doesNotMatch(inspector, /启动|取消运行|导出报告|>原始数据</, "右侧检查器不再重复运行操作");
+});
