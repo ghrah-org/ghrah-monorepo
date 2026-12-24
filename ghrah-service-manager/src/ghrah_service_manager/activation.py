@@ -100,7 +100,8 @@ async def activate(
                 **identity,
                 **({"config_revision": instance.ready.get("config_revision")} if agent else {}),
             }
-        await manager._hook(dependency, "admit", admission)
+        if dependency in core_agent_hosts or not _agent_host(manager.services[dependency]):
+            await manager._hook(dependency, "admit", admission)
         await manager._hook(dependency, "admit_executor", instance.admission(key))
     manager._check_start_intent(key)
     if service.bindings:
