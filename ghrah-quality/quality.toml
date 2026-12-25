@@ -7,30 +7,20 @@ service_kind = "quality"
 [entry]
 type = "python-module"
 artifact = "wheel"
-module = "ghrah.subject.quality"
+module = "ghrah.subject.quality.provider"
 
 [schemes.quality]
 contract = "ghrah.quality/v1"
 actions = [
     "config_get",
-    "tasks_list", "tasks_create",
-    "task_get", "task_start", "task_cancel", "task_report",
+    "tasks_list",
+    "tasks_create",
+    "task_get",
+    "task_start",
+    "task_cancel",
+    "task_report",
 ]
 
 [schemes.lifecycle]
 contract = "ghrah.service-lifecycle/v1"
 actions = ["publish_ui"]
-
-[observer.web]
-module = "quality.js"
-node = "quality.workspace"
-scheme = "quality"
-
-[observer.web.routes]
-config-get = { method = "GET", path = "/api/quality/config", action = "config_get" }
-tasks-list = { method = "GET", path = "/api/quality/tasks", action = "tasks_list" }
-tasks-create = { method = "POST", path = "/api/quality/tasks", action = "tasks_create" }
-task-get = { method = "GET", path = "/api/quality/task", action = "task_get" }
-task-start = { method = "POST", path = "/api/quality/task/start", action = "task_start" }
-task-cancel = { method = "POST", path = "/api/quality/task/cancel", action = "task_cancel" }
-task-report = { method = "GET", path = "/api/quality/task/report", action = "task_report" }
