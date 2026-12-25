@@ -23,6 +23,8 @@ from .manifest import (
 from .observer_plan import install_publications
 from .recovery import StartPolicy
 from .release_files import ReleaseFiles, release_path
+from .service_contract import RESERVED_ARGS
+from .service_preflight import check_services
 
 _RESERVED_SETTINGS = {
     "service_id",
@@ -35,14 +37,6 @@ _RESERVED_SETTINGS = {
     "instance_storage",
     "observer_publication",
     "observer_publications",
-}
-_RESERVED_ARGUMENTS = {
-    "--provider-fd",
-    "--caller-fd",
-    "--credential",
-    "--enrollment",
-    "--config-json",
-    "--windows-bootstrap",
 }
 
 
@@ -142,11 +136,6 @@ def _provider(key: str, service: dict, files: ReleaseFiles) -> dict:
     )
     definition = service["definition"]
     _fields(definition, {"component", "id", "path"})
-    declaration = files.path(definition["path"], artifact=True)
-    if not declaration.is_relative_to(files.root / "components" / _name(definition["component"])):
-        raise ValueError(f"services.{key}.definition: 定义须来自指定组件")
-    if declaration.name != f"{_name(definition['id'])}.toml":
-        raise ValueError(f"services.{key}.definition: 定义文件身份不符")
     entry = service["entry"]
     if entry["type"] == "python-module":
         _fields(entry, {"type", "path", "module"})
@@ -161,7 +150,7 @@ def _provider(key: str, service: dict, files: ReleaseFiles) -> dict:
         ):
             raise ValueError(f"services.{key}.entry: 程序不可执行")
         if not isinstance(args, list) or any(
-            not isinstance(arg, str) or arg.split("=", 1)[0] in _RESERVED_ARGUMENTS for arg in args
+            not isinstance(arg, str) or arg.split("=", 1)[0] in RESERVED_ARGS for arg in args
         ):
             raise ValueError(f"services.{key}.entry: 固定参数占用 Kernel 保留字段")
         launch = {"module": None, "executable": str(executable), "arguments": tuple(args)}
@@ -220,6 +209,8 @@ def _load_runtime_plan(
     environment: Mapping[str, str] | None,
 ) -> Distribution:
     plan = json.loads(path.read_text(encoding="utf-8"))
+    packaged = plan.get("schema") == 3
+    base = "packages" if packaged else "components"
     _fields(
         plan,
         {
@@ -230,7 +221,8 @@ def _load_runtime_plan(
             "source_commit",
             "target",
             "system",
-            "components",
+            base,
+            *({"assembly"} if packaged else set()),
             "wheels",
             "boot",
             "services",
@@ -239,8 +231,12 @@ def _load_runtime_plan(
         },
         {"project_agents", "observer_publications"},
     )
-    if plan["kind"] != "runtime-plan" or type(plan["schema"]) is not int or plan["schema"] != 2:
-        raise ValueError("需要正式的 runtime-plan Schema 2，请重新构建发行版")
+    if (
+        plan["kind"] != "runtime-plan"
+        or type(plan["schema"]) is not int
+        or plan["schema"] not in (2, 3)
+    ):
+        raise ValueError("需要正式的 runtime-plan Schema 2 或 3，请重新构建发行版")
     target = f"{platform.system().lower()}-{platform.machine().lower()}"
     if plan["target"] != target:
         raise ValueError(f"运行描述的目标与当前平台 {target} 不一致")
@@ -261,12 +257,16 @@ def _load_runtime_plan(
     if (
         wheels.get("ghrah-service-manager") != manager
         or "ghrah-init" in wheels
-        or not manager.startswith("components/ghrah-service-manager/")
+        or not manager.startswith(f"{base}/ghrah-service-manager/")
     ):
         raise ValueError("system.manager: 引导 wheel 须唯一锁定到 ghrah-service-manager")
     if wheels.get("ghrah-kernel") != system["kernel"]:
         raise ValueError("system.kernel: 引导 wheel 未锁定")
-    files = ReleaseFiles(path.parent, plan["components"])
+    files = (
+        ReleaseFiles.from_packages(path.parent, plan)
+        if packaged
+        else ReleaseFiles(path.parent, plan["components"])
+    )
     files.verify_wheels(wheels)
     files.module(system["manager"], "ghrah_service_manager")
     files.module(system["kernel"], "ghrah_kernel")
@@ -282,6 +282,7 @@ def _load_runtime_plan(
     boot = plan["boot"]
     if not set(boot) <= services.keys():
         raise ValueError("开机集合须引用普通服务")
+    check_services(plan, files)
     providers = {}
     settings = {}
     for key in sorted(instances, key=lambda key: (key != names, key)):
@@ -290,6 +291,10 @@ def _load_runtime_plan(
         if not set(providers[key]["requires_ready"]) <= services.keys():
             raise ValueError(f"services.{key}: 依赖须引用普通服务")
         settings[key] = _settings(key, instance, files, roots)
+        if packaged and instance["kind"] == "observer":
+            settings[key]["service_declaration"] = str(
+                files.path(instance["definition"]["path"], artifact=True)
+            )
     _check_names(names, services, providers, system)
     if any(providers[key]["start_policy"].max_attempts for key in templates):
         raise ValueError("Project Agent 模板使用独立的恢复策略")
@@ -299,17 +304,9 @@ def _load_runtime_plan(
     if not isinstance(publications, dict) or not publications.keys() <= services.keys():
         raise ValueError("observer_publications 只接受普通服务登记")
     install_publications(publications, providers, settings, files)
-    access = []
-    for rule in plan["access"]:
-        _fields(rule, {"subject", "resource", "actions", "sources"})
-        target_actions = {
-            action
-            for spec in providers[rule["resource"]]["schemes"].values()
-            for action in spec["actions"]
-        }
-        if not set(rule["actions"]) <= target_actions:
-            raise ValueError("access: 许可包含目标服务未声明的动作")
-        access.append({key: rule[key] for key in ("subject", "resource", "actions")})
+    access = [
+        {key: rule[key] for key in ("subject", "resource", "actions")} for rule in plan["access"]
+    ]
     raw = {
         "version": plan["version"],
         "services": boot,

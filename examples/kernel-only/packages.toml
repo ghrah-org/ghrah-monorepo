@@ -1,0 +1,29 @@
+kind = "package-distribution"
+schema = 1
+id = "kernel-only"
+version = "0.3.0-alpha.1"
+description = "用正式安装代启动 Init 和 Kernel 的空服务图。"
+
+members = [
+    "ghrah-kernel",
+    "ghrah-service-manager",
+]
+
+[profile]
+summary = "用正式安装代启动 Init 和 Kernel 的空服务图。"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+
+[system]
+runtime.id = "python"
+runtime.schema = 1
+runtime.options.version = "==3.15.*"
+
+[system.kernel]
+package = "ghrah-kernel"
+artifact = "wheel"
+
+[boot]
+enabled = []
+
+[services]

@@ -1,5 +1,5 @@
 kind = "distribution"
-schema = 3
+schema = 4
 id = "agent-room"
 version = "0.3.0-alpha.1"
 description = "独立的固定 Agent 聊天示例，包含 Observer、Room、输入框和模型配置。"
@@ -35,7 +35,9 @@ manifest = "../subject-project-v2/components/ghrah-web-style.toml"
 manifest = "../subject-project-v2/components/agentconf-settings-web.toml"
 
 [system]
-python_version = "==3.15.*"
+runtime.id = "python"
+runtime.schema = 1
+runtime.options.version = "==3.15.*"
 names = "names"
 
 [system.kernel]

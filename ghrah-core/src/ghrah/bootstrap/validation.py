@@ -12,15 +12,9 @@ from ghrah.routing.routes import RouteSpec
 def core_manifest_path() -> Path:
     """定位随源码或 wheel 发布的 Core 清单。"""
     package = Path(__file__).resolve().parents[1]
-    candidates = (
-        package / "core-management.toml",
-        package.parent / "core-management.toml",
-        package.parent.parent / "core-management.toml",
-    )
-    for candidate in candidates:
-        if candidate.is_file():
-            return candidate
-    raise FileNotFoundError("找不到 ghrah-core 的 core-management.toml 契约清单")
+    if package.parent.name == "src":
+        return package.parent.parent / "core-abilities.toml"
+    return package / "core-abilities.toml"
 
 
 def load_manifest(path: Path | None = None) -> dict[str, Any]:
@@ -31,11 +25,32 @@ def load_manifest(path: Path | None = None) -> dict[str, Any]:
 
 
 def _manifest_schemes(manifest: Mapping[str, Any]) -> Mapping[str, Mapping[str, Any]]:
-    providers = manifest.get("providers")
-    provider = providers.get("core-abilities") if isinstance(providers, Mapping) else None
-    schemes = provider.get("schemes") if isinstance(provider, Mapping) else None
+    if (
+        manifest.get("kind") != "service"
+        or manifest.get("schema") != 2
+        or manifest.get("id") != "core-abilities"
+        or manifest.get("provider") != "core"
+        or manifest.get("service_kind") != "core"
+        or manifest.get("entry")
+        != {
+            "artifact": "wheel",
+            "loader": {
+                "id": "python-module",
+                "schema": 1,
+                "options": {"module": "ghrah.project_runtime.core_management"},
+            },
+        }
+    ):
+        raise ValueError("Core 服务入口与管理宿主不一致")
+    schemes = manifest.get("schemes")
     if not isinstance(schemes, Mapping) or not schemes:
-        raise ValueError("Core 清单缺少 providers.core-abilities.schemes")
+        raise ValueError("Core 服务定义缺少 schemes")
+    # 宿主对外发布 publish_ui，内部路由沿用 Action.PUBLISH。
+    lifecycle = schemes.get("lifecycle")
+    if isinstance(lifecycle, Mapping) and lifecycle.get("actions") == ["publish_ui"]:
+        return {**schemes, "lifecycle": {**lifecycle, "actions": [Action.PUBLISH.value]}}
+    if isinstance(lifecycle, Mapping) and lifecycle.get("actions") == [Action.PUBLISH.value]:
+        raise ValueError("Core 对外生命周期动作须为 publish_ui")
     return schemes
 
 

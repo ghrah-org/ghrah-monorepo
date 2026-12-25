@@ -1,13 +1,14 @@
 kind = "service"
-schema = 1
+schema = 2
 id = "core-abilities"
 provider = "core"
 service_kind = "core"
 
 [entry]
-type = "python-module"
 artifact = "wheel"
-module = "ghrah.project_runtime.core_management"
+loader.id = "python-module"
+loader.schema = 1
+loader.options.module = "ghrah.project_runtime.core_management"
 
 [schemes.ability]
 contract = "ghrah.abilities/v1"

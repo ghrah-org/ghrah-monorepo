@@ -1,0 +1,82 @@
+kind = "package-distribution"
+schema = 1
+id = "subject-project"
+version = "0.3.0-alpha.1"
+
+members = [
+    "ghrah-core", "ghrah-kernel", "ghrah-observer", "ghrah-observer-backend",
+    "ghrah-service-manager", "ghrah-subject", "subject-project-web",
+]
+
+[profile]
+summary = "Subject 项目管理发行版"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+
+[system]
+runtime.id = "python"
+runtime.schema = 1
+runtime.options.version = "==3.15.*"
+kernel = { package = "ghrah-kernel", artifact = "wheel" }
+names = "names"
+
+[boot]
+enabled = ["names", "observer", "subject"]
+
+[resources.shell]
+package = "ghrah-observer"
+export = "shell"
+format = "web-assets"
+members = ["app.js", "index.html", "style.css", "vue.js"]
+
+[resources.style]
+package = "ghrah-observer"
+export = "style"
+format = "web-assets"
+members = ["theme.css", "tokens.json"]
+
+[resources.project]
+package = "subject-project-web"
+export = "subject"
+format = "web-assets"
+members = ["project.js"]
+
+[services.names]
+package = "ghrah-kernel"
+definition = "names"
+
+[services.observer]
+package = "ghrah-observer-backend"
+definition = "observer"
+dependencies.names = "names"
+bindings.registration = { path = "/observer", scheme = "observer" }
+
+[services.subject]
+package = "ghrah-subject"
+definition = "subject"
+bindings.project = { path = "/scheme/project/default", scheme = "project" }
+bindings.agent-templates = { path = "/scheme/agent-template/default", scheme = "agent-templates" }
+bindings.project-agent-access = { path = "/scheme/project-agent-access/default", scheme = "project-agent-access" }
+
+[projections.subject.data]
+kind = "instance-path"
+base = "data"
+path = "subject-project"
+to = "/data_dir"
+
+[projections.observer.shell]
+kind = "resource"
+resource = "shell"
+to = "/web_root"
+
+[projections.observer.style]
+kind = "resource"
+resource = "style"
+to = "/style_root"
+
+[integrations.observer.subject]
+feature = "project"
+target = "observer"
+register_binding = "registration"
+resource = "project"
+binding = "project"

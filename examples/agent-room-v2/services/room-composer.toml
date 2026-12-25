@@ -1,13 +1,14 @@
 kind = "service"
-schema = 1
+schema = 2
 id = "room-composer"
 provider = "room-composer"
 service_kind = "room-composer"
 
 [entry]
-type = "python-module"
 artifact = "wheel"
-module = "ghrah_agent_room_example.room"
+loader.id = "python-module"
+loader.schema = 1
+loader.options.module = "ghrah_agent_room_example.room"
 
 [schemes.composer]
 contract = "ghrah.room-composer/v1"

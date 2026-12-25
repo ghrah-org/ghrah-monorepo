@@ -6,7 +6,6 @@
 
 import json
 import os
-import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -29,6 +28,7 @@ from . import subject_environment
 from .lifecycle import ACTIONS, LIFECYCLE_CONTRACT, validate_services
 from .project_agent import validate_template
 from .recovery import StartPolicy
+from .service_contract import identifier as _name
 
 _NAMESPACE_SCHEME = NAMESPACE_SCHEMES[0]
 _NAMESPACE_ENTRY = "ghrah_kernel.integration.entry"
@@ -101,12 +101,6 @@ def _fields(
 ) -> None:
     if not isinstance(value, dict) or not required <= value.keys() <= required | optional:
         raise ValueError(f"配置字段须包含 {sorted(required)}，可选字段为 {sorted(optional)}")
-
-
-def _name(value: str) -> str:
-    if not isinstance(value, str) or not re.fullmatch(r"[a-z][a-z0-9-]*", value):
-        raise ValueError(f"无效标识：{value!r}")
-    return value
 
 
 def _strings(value: list) -> tuple[str, ...]:

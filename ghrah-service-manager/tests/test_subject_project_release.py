@@ -141,16 +141,31 @@ def test_subject_project_loses_names_and_reaps_whole_system(release, tmp_path):
         _assert_reaped(ready, control)
 
 
+def _write_changed_plan(path: Path, plan: dict) -> None:
+    """更新描述自身的摘要，确保反例真正进入服务契约复核。"""
+    if plan["schema"] == 3:
+        from ghrah_service_manager.package_runtime import fingerprint
+
+        plan["source_commit"] = fingerprint({k: v for k, v in plan.items() if k != "source_commit"})
+    path.write_text(json.dumps(plan), encoding="utf-8")
+
+
 def test_subject_project_rejects_a_modified_artifact_before_launch(release, tmp_path):
     copied = tmp_path / "tampered"
     shutil.copytree(release.parent, copied, symlinks=True)
-    asset = copied / "components/subject-project-web/artifacts/subject/assets/project.js"
+    plan = json.loads(release.read_bytes())
+    asset = copied / plan["observer_publications"]["subject"]["assets"] / "project.js"
     with asset.open("ab") as stream:
         stream.write(b"\n/* modified */")
     with _init(copied / release.name, tmp_path) as (process, control):
         failed = _event(process)
         assert failed["event"] == "failed" and failed["phase"] == "manifest", failed
-        assert "制品内容、权限或摘要不一致" in failed["error"]
+        diagnostic = (
+            "运行代文件、大小、模式或摘要不符"
+            if plan["schema"] == 3
+            else "制品内容、权限或摘要不一致"
+        )
+        assert diagnostic in failed["error"]
         assert "kernel_pid" not in failed and not control.exists()
         assert process.wait(timeout=5) == 1
 
@@ -161,10 +176,44 @@ def test_subject_project_rejects_an_invalid_names_role_before_launch(release, tm
     changed = copied / release.name
     plan = json.loads(changed.read_text())
     plan["system"]["names"] = "observer"
-    changed.write_text(json.dumps(plan))
+    _write_changed_plan(changed, plan)
     with _init(changed, tmp_path) as (process, control):
         failed = _event(process)
         assert failed["event"] == "failed" and failed["phase"] == "manifest", failed
         assert "system.names" in failed["error"]
+        assert "kernel_pid" not in failed and not control.exists()
+        assert process.wait(timeout=5) == 1
+
+
+@pytest.mark.parametrize(
+    "field", ["provider", "kind", "entry.module", "actions", "contract", "descriptor"]
+)
+def test_reject_definition_drift_before_launch(release, tmp_path, field):
+    """定义文件和摘要不变，仅修改计划，验证预检和正常启动均拒绝。"""
+    from ghrah_service_manager.runtime_plan import load_runtime_plan
+
+    folder = tmp_path / "changed"
+    shutil.copytree(release.parent, folder, symlinks=True)
+    path = folder / release.name
+    plan = json.loads(path.read_bytes())
+    service = plan["services"]["subject"]
+    if field == "descriptor":
+        routes = plan["observer_publications"]["subject"]["descriptor"]["routes"]
+        routes[0]["path"] = "/different"
+    elif field == "actions":
+        service["schemes"]["project"]["actions"].append("unexpected")
+    elif field == "contract":
+        service["schemes"]["project"]["contract"] = "other/v1"
+    elif field == "entry.module":
+        service["entry"]["module"] = "other"
+    else:
+        service[field] = "other"
+    _write_changed_plan(path, plan)
+    with pytest.raises(ValueError, match=field):
+        load_runtime_plan(path, data_root=tmp_path / "data", instance_root=tmp_path)
+    with _init(path, tmp_path) as (process, control):
+        failed = _event(process)
+        assert failed["event"] == "failed" and failed["phase"] == "manifest", failed
+        assert "subject" in failed["error"] and field in failed["error"]
         assert "kernel_pid" not in failed and not control.exists()
         assert process.wait(timeout=5) == 1

@@ -1,5 +1,5 @@
 kind = "distribution"
-schema = 3
+schema = 4
 id = "ghrah"
 version = "0.3.0-alpha.1"
 description = "ghrah 上游主发行版，包含 Project、Project Room、Ability、Agentconf 和 Observer。"
@@ -38,7 +38,9 @@ manifest = "../subject-project-v2/components/agentconf-settings-web.toml"
 manifest = "../subject-project-v2/components/core-ability-web.toml"
 
 [system]
-python_version = "==3.15.*"
+runtime.id = "python"
+runtime.schema = 1
+runtime.options.version = "==3.15.*"
 names = "names"
 
 [system.kernel]

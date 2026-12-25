@@ -217,7 +217,7 @@ def test_contract_rejects_repeated_action_even_when_declarations_agree(action):
     manifest = load_manifest()
     schemes = deepcopy(SCHEMES)
     next(row for row in schemes if row["name"] == "ability")["actions"].append(action)
-    manifest["providers"]["core-abilities"]["schemes"]["ability"]["actions"].append(action)
+    manifest["schemes"]["ability"]["actions"].append(action)
     with pytest.raises(ValueError, match=f"重复.*{action}"):
         validate_contract(manifest, schemes, _dispatcher().routes)
 
@@ -226,7 +226,7 @@ def test_contract_rejects_public_enum_missing_from_declarations_and_routes():
     manifest = load_manifest()
     schemes = deepcopy(SCHEMES)
     next(row for row in schemes if row["name"] == "ability")["actions"].remove("agent_list")
-    manifest["providers"]["core-abilities"]["schemes"]["ability"]["actions"].remove("agent_list")
+    manifest["schemes"]["ability"]["actions"].remove("agent_list")
     routes = dict(_dispatcher().routes)
     del routes[Action.AGENT_LIST]
     with pytest.raises(ValueError, match="agent_list"):

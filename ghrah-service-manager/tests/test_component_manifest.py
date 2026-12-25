@@ -264,7 +264,9 @@ def test_core_release_matches_registered_schemes_and_bindings():
     provider = load("ghrah-core/core-management.toml")["providers"][key]
     definition = load("ghrah-core/core-abilities.toml")
     assert definition["id"] == key
-    assert definition["entry"]["module"] == provider["module"] == core_management.__name__
+    loader = definition["entry"]["loader"]
+    assert loader["id"] == "python-module"
+    assert loader["options"]["module"] == provider["module"] == core_management.__name__
     assert find_spec("ghrah.runtime") is None
     schemes = provider["schemes"]
     assert schemes == {
@@ -277,7 +279,7 @@ def test_core_release_matches_registered_schemes_and_bindings():
     for action in ("declare_ability", "register_executor", "admit_executor", "withdraw_executor"):
         assert [name for name, spec in schemes.items() if action in spec["actions"]] == ["ability"]
     for distribution in ("ghrah", "subject-abilities-v2", "core-minimal"):
-        release = load(f"examples/{distribution}/distribution.toml")
+        release = load(f"examples/{distribution}/packages.toml")
         assert release["services"][key]["definition"] == key
         assert "core-runtime" not in release["services"]
         assert release["services"][key]["bindings"] == {

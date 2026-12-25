@@ -1,5 +1,5 @@
 kind = "component"
-schema = 3
+schema = 4
 id = "core-ability-web"
 version = "0.3.0-alpha.0"
 license = "Apache-2.0"
@@ -18,12 +18,14 @@ source_inputs = [
 
 [tasks.install]
 phase = "prepare"
-backend = "pnpm"
+backend.id = "pnpm"
+backend.schema = 1
 
 [tasks.core]
 phase = "build"
-backend = "command"
-argv = ["node", "examples/subject-project-v2/build-web.mjs", "@ghrah/core-ability-web", "ghrah-core/web"]
+backend.id = "command"
+backend.schema = 1
+backend.options.argv = ["node", "examples/subject-project-v2/build-web.mjs", "@ghrah/core-ability-web", "ghrah-core/web"]
 tools = { pnpm = "", node = "" }
 depends_on = ["install"]
 

@@ -1,0 +1,159 @@
+kind = "packaging"
+schema = 3
+targets = ["linux-x86_64"]
+
+[sources.main]
+kind = "local"
+path = "."
+include = [
+    ".python-version", "pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json", "tsconfig.web.json",
+    "ghrah-observer-web/package.json", "ghrah-observer-web/src/",
+    "ghrah-core/web/package.json", "ghrah-core/web/src/", "ghrah-core/web/tsconfig.json",
+    "ghrah-subject/web/package.json", "ghrah-subject/web/src/", "ghrah-subject/web/tsconfig.json",
+    "ghrah-agentconf-client/web/package.json", "ghrah-agentconf-client/web/src/", "ghrah-agentconf-client/web/tsconfig.json",
+    "ghrah-agent-room-example/pyproject.toml", "ghrah-agent-room-example/LICENSES/", "ghrah-agent-room-example/src/",
+    "ghrah-agentconf-client/pyproject.toml", "ghrah-agentconf-client/LICENSES/", "ghrah-agentconf-client/src/",
+    "examples/subject-project-v2/uv-build-constraints.txt",
+    "examples/subject-project-v2/services/agentconf-client.toml",
+    "ghrah-subject/agent.toml",
+    "examples/agent-room-v2/services/agent-runtime.toml",
+    "examples/agent-room-v2/services/room.toml",
+    "examples/agent-room-v2/services/room-composer.toml",
+]
+
+[build]
+tools = ["uv", "python3.15", "node", "pnpm"]
+
+[actions.install-web]
+phase = "prepare"
+cwd = "main"
+argv = ["pnpm", "install", "--offline", "--frozen-lockfile", "--ignore-scripts"]
+
+[actions.agent-room-example]
+phase = "build"
+cwd = "main"
+argv = [
+    "uv", "build", "--offline", "--no-sources", "--no-create-gitignore", "--wheel",
+    "--python", "python3.15", "--build-constraints", "examples/subject-project-v2/uv-build-constraints.txt",
+    "--out-dir", "wheels/agent-room-example", "ghrah-agent-room-example",
+]
+
+[actions.agentconf-client]
+phase = "build"
+cwd = "main"
+argv = [
+    "uv", "build", "--offline", "--no-sources", "--no-create-gitignore", "--wheel",
+    "--python", "python3.15", "--build-constraints", "examples/subject-project-v2/uv-build-constraints.txt",
+    "--out-dir", "wheels/agentconf-client", "ghrah-agentconf-client",
+]
+
+[actions.core-web]
+phase = "build"
+needs = ["install-web"]
+cwd = "main"
+argv = ["pnpm", "--dir", "ghrah-core/web", "run", "build"]
+
+[actions.agentconf-client-web]
+phase = "build"
+needs = ["install-web"]
+cwd = "main"
+argv = ["pnpm", "--dir", "ghrah-agentconf-client/web", "run", "build"]
+
+[actions.subject-web]
+phase = "build"
+needs = ["install-web"]
+cwd = "main"
+argv = ["pnpm", "--dir", "ghrah-subject/web", "run", "build"]
+
+[[stage]]
+from = "main/wheels/agent-room-example/*.whl"
+to = "lib/agent-room-example/"
+
+[[stage]]
+from = "main/wheels/agentconf-client/*.whl"
+to = "lib/agentconf-client/"
+
+[[stage]]
+from = "main/examples/agent-room-v2/services/agent-runtime.toml"
+to = "services/agent-runtime.toml"
+
+[[stage]]
+from = "main/examples/agent-room-v2/services/room.toml"
+to = "services/room.toml"
+
+[[stage]]
+from = "main/examples/agent-room-v2/services/room-composer.toml"
+to = "services/room-composer.toml"
+
+[[stage]]
+from = "main/ghrah-subject/agent.toml"
+to = "config/agent.toml"
+
+[[stage]]
+from = "main/examples/subject-project-v2/services/agentconf-client.toml"
+to = "services/agentconf-client.toml"
+
+[[stage]]
+from = "main/ghrah-subject/web/dist/room.js"
+to = "web/room/room.js"
+
+[[stage]]
+from = "main/ghrah-subject/web/dist/composer.js"
+to = "web/room/composer.js"
+
+[[stage]]
+from = "main/ghrah-core/web/dist/ability.js"
+to = "web/core/ability.js"
+
+[[stage]]
+from = "main/ghrah-agentconf-client/web/dist/connections.js"
+to = "web/agentconf/connections.js"
+
+[packages.ghrah-agent-room-example]
+version = "0.3.0-alpha.0"
+revision = 3
+summary = "固定 Agent 与聊天 Room"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+requires = [
+    { id = "ghrah-core", version = "=0.3.0-alpha.0", revision = 4 },
+    { id = "ghrah-kernel", version = "=0.1.0-alpha.0", revision = 4 },
+    { id = "ghrah-observer-backend", version = "=0.1.0-alpha.0", revision = 4 },
+    { id = "ghrah-subject", version = "=0.3.0-alpha.0", revision = 4 },
+]
+files = [
+    { path = "lib/agent-room-example/*.whl", name = "wheel", format = "wheel" },
+    { path = "config/agent.toml", name = "agent-runtime-config", format = "config-file" },
+    { path = "web/room/", export = "web", format = "web-assets", members = ["composer.js", "room.js"] },
+    { path = "services/agent-runtime.toml", format = "ghrah-service" },
+    { path = "services/room.toml", format = "ghrah-service" },
+    { path = "services/room-composer.toml", format = "ghrah-service" },
+]
+
+[packages.ghrah-agentconf-client]
+version = "0.3.0-alpha.0"
+revision = 3
+summary = "模型配置与端点目录"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+requires = [{ id = "ghrah-kernel", version = "=0.1.0-alpha.0", revision = 4 }]
+files = [
+    { path = "lib/agentconf-client/*.whl", name = "wheel", format = "wheel" },
+    { path = "services/agentconf-client.toml", format = "ghrah-service" },
+]
+
+[packages.agentconf-settings-web]
+version = "0.3.0-alpha.0"
+revision = 3
+summary = "模型连接设置界面"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+files = [{ path = "web/agentconf/", export = "agentconf", format = "web-assets", members = ["connections.js"] }]
+
+[packages.core-ability-web]
+version = "0.3.0-alpha.0"
+revision = 3
+summary = "能力管理界面"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+files = [{ path = "web/core/", export = "core", format = "web-assets", members = ["ability.js"] }]

@@ -1,9 +1,14 @@
 kind = "service"
-schema = 1
+schema = 2
 id = "subject"
 provider = "project"
 service_kind = "project"
-entry = { type = "python-module", artifact = "wheel", module = "ghrah_subject" }
+
+[entry]
+artifact = "wheel"
+loader.id = "python-module"
+loader.schema = 1
+loader.options.module = "ghrah_subject"
 
 [schemes.project]
 contract = "ghrah.projects/v1"

@@ -6,10 +6,11 @@
 
 from typing import TYPE_CHECKING
 
+from .service_contract import LIFECYCLE as LIFECYCLE_CONTRACT
+
 if TYPE_CHECKING:
     from .manifest import Service
 
-LIFECYCLE_CONTRACT = "ghrah.service-lifecycle/v1"
 AGENT_CONTRACT = "ghrah.core.agent/v1"
 ABILITIES = "ghrah.abilities/v1"
 REGISTRY = "ghrah.observer.registry/v1"

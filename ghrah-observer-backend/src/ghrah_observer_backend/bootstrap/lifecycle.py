@@ -24,8 +24,12 @@ async def run() -> None:
     async with connect_worker(
         accept_shared_mapping=True, rpc_payload_directions=("request", "result")
     ) as worker:
-        schemes = declarations()
         config = worker.configuration
+        schemes = (
+            declarations(service=Path(config["service_declaration"]))
+            if "service_declaration" in config
+            else declarations()
+        )
         identities = StaticIdentityConfig.from_dict(config["identities"])
         shell = Path(config["web_root"]).resolve(strict=True)
         for asset in ("index.html", "app.js", "style.css", "vue.js"):

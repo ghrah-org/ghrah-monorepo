@@ -18,7 +18,6 @@ from core_executor_fixture import CONTRACT, REF
 from fixture_manifest import load_manifest
 from ghrah.agent_management import ACTIONS as AGENT_ACTIONS
 from ghrah.message_management import ACTIONS as MESSAGE_ACTIONS
-from ghrah.minimal_agent import ensure_agent
 from ghrah_kernel.client import RemoteError, RpcClient
 from ghrah_kernel.endpoint import AsyncEndpoint
 from ghrah_kernel.integration.assembly import host_configuration
@@ -294,7 +293,6 @@ async def test_core_publishes_headless_ability_management_and_installs_skill(tmp
 
 
 async def _operator_calls(operator):
-    details = (await ensure_agent(operator)).value
     agent = await operator.open("/scheme/agent/default")
     ability = await operator.open("/scheme/ability/default")
     message = await operator.open("/scheme/message/default")
@@ -308,7 +306,31 @@ async def _operator_calls(operator):
             handle = ability
         return await operator.call(handle, action, args)
 
-    return details, call
+    receipt = await call(
+        "agent_create",
+        request_id="operator-agent",
+        name="Agent",
+        abilities=[
+            {
+                "package": "ghrah.core",
+                "version": "0.1.0",
+                "member": "conversation",
+                "kind": "operation",
+            }
+        ],
+    )
+    lookup = {"agent_id": receipt["agent_id"]}
+    state = await call("agent_get", **lookup)
+    instance = state["instance_id"]
+    if instance is None:
+        started = await call(
+            "agent_start",
+            **lookup,
+            instance_id=secrets.token_hex(16),
+            expected_revision=state["config_revision"],
+        )
+        instance = started["instance_id"]
+    return {**lookup, "branch_id": state["default_branch_id"], "agent_instance_id": instance}, call
 
 
 async def _send_turn(call, target, request_id, **content):

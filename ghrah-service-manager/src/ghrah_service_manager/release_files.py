@@ -40,10 +40,25 @@ class ReleaseFiles:
 
     def __init__(self, root: Path, components: dict) -> None:
         self.root = root
+        self.base = "components"
         self.artifacts: dict[Path, dict] = {}
+        self.components: dict[str, dict] = {}
         self.modules: dict[Path, tuple[Path, set[str]]] = {}
         for component, reference in components.items():
             self._component(component, reference)
+
+    @classmethod
+    def from_packages(cls, root: Path, plan: dict) -> ReleaseFiles:
+        """从运行代的精确包记录取得已核验的制品目录。"""
+        from .package_runtime import verify_packages
+
+        files = cls(root, {})
+        files.base = "packages"
+        files.components = verify_packages(root, plan)
+        for package, artifacts in files.components.items():
+            for item in artifacts.values():
+                files.artifacts[root / files.base / package / item["path"]] = item
+        return files
 
     def _component(self, component: str, reference: dict) -> None:
         if set(reference) != {"manifest", "sha256"}:
@@ -61,7 +76,8 @@ class ReleaseFiles:
             record["kind"] != "component"
             or type(record["schema"]) is not int
             or record["schema"] != 1
-            or record["component_schema"] != 3
+            or type(record["component_schema"]) is not int
+            or record["component_schema"] not in (3, 4)
             or record["id"] != component
         ):
             raise ValueError(f"components.{component}: 组件交付记录身份不符")
@@ -90,6 +106,12 @@ class ReleaseFiles:
         actual = {path for path in directory.rglob("*") if path.is_symlink() or not path.is_dir()}
         if actual != declared:
             raise ValueError(f"components.{component}: 交付目录含未核验文件")
+        self.components[component] = record["artifacts"]
+
+    def artifact_path(self, component: str, key: str) -> str:
+        """仅从指定组件的已核验交付记录解析制品键。"""
+        artifact = self.components[component][key]
+        return f"{self.base}/{component}/{artifact['path']}"
 
     def path(self, value: str, *, artifact: bool = False) -> Path:
         """返回经过核验的制品或制品内的资源。"""

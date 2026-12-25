@@ -184,7 +184,7 @@ def test_project_agent_and_message_contracts_match_components_and_distributions(
     }
     lookup = "agent_creation_get"
     assert lookup in agent["actions"] and lookup not in project["actions"]
-    minimal = load("examples/core-minimal/distribution.toml")
+    minimal = load("examples/core-minimal/packages.toml")
     assert all(lookup not in rule["actions"] for rule in minimal["access"])
     old = {"project_" + name for name in shared}
     assert shared <= set(agent["actions"])

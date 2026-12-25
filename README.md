@@ -232,20 +232,45 @@ v0.3.0 开发期间不迁移旧数据库。当前 Core 使用 v45，Subject 项�
 - `settings.core-abilities.mcp_servers` 按安装快照中的服务器名称配置。每项设置 Streamable HTTP 的 `url`，可用 `bearer_env` 指定凭证所在的环境变量。
 - `settings.core-abilities.agentconf_mcp = true` 启用 Agentconf MCP，只读打开配置库。也可通过 `agentconf_db_path` 指定路径并启用。显式声明在 `mcp_servers` 中的同名服务优先，其余按 Agentconf 服务名称查找。
 
-### 在没有 Subject 和 Observer 的环境中启动 Core
+### 从软件包生成发行版
 
-[最小发行版](examples/core-minimal/distribution.toml)启用命名服务 `names`、管理宿主 `core-abilities` 和引导服务 `minimal-agent`。它与主发行版使用同一份 Core 服务定义，执行槽上限为 1。从包含这些改动的提交构建并安装到新实例。
+使用 Python 3.15、uv、Node 26 和 pnpm 12，安装匹配的 `mei==0.1.0a2` 和 `ghrah-toolchain==0.3.0a1`。准备好离线依赖缓存，在本仓库根目录执行。`MINIMAL_REPO` 指向独立 ghrah-minimal-agent 仓库。以下命令在空目录打包，默认校验提交和工作副本。未提交的本地试验可给四次 `mei recipe build` 增加 `--development`，产物只供本机验收。
 
 ```sh
-ghrah build --repo . --ref commit:HEAD \
-  --distribution-manifest examples/core-minimal/distribution.toml --out ./dist/core-minimal
-ghrah distro install minimal --release ./dist/core-minimal
+work=$(mktemp -d)
+for recipe in subject-project extensions recipe; do
+  mei recipe build "ghrah/$recipe.toml" --out "$work/$recipe"
+done
+mei recipe build "$MINIMAL_REPO" --out "$work/minimal"
+python scripts/build_package_releases.py --out "$work/batch" --profile-revision 4 \
+  --layout examples/kernel-only/packages.toml --layout examples/core-minimal/packages.toml \
+  --layout examples/subject-project-v2/packages.toml --layout examples/agent-room-v2/packages.toml \
+  --layout examples/ghrah/packages.toml --layout examples/subject-abilities-v2/packages.toml \
+  "$work"/*/archives/*.ghpkg
+```
+
+`batch/index` 含全部被选中的成员和组合包。每个版本的装配声明位于对应示例目录的 `packages.toml`。发布新内容时须递增相关包及组合包修订号。历史清单命令只服务于尚未迁移的调用方。
+
+离线复装验收会执行归档中的服务。只对已审核的本机产物操作，保持声明的端口可用。`PREVIOUS` 是已保存的旧交付目录集合，每个子目录含运行计划及原文件。验收使用批次内的全新根，已有验收目录会被拒绝。Linux 下为 Unix 套接字选择短临时目录。
+
+```sh
+python scripts/verify_package_releases.py "$work/batch"
+python scripts/check_component_manifests.py --package-batch "$work/batch" \
+  --previous-releases "$PREVIOUS" --observed "$work/batch/observed" --report "$work/comparison.json"
+```
+
+### 在没有 Subject 和 Observer 的环境中启动 Core
+
+[最小发行版](examples/core-minimal/packages.toml)启用命名服务 `names`、管理宿主 `core-abilities` 和引导服务 `minimal-agent`。它与主发行版使用同一份 Core 服务定义，执行槽上限为 1。从包含这些改动的提交构建并安装到新实例。
+
+```sh
+ghrah distro install minimal --release "$work/batch/releases/core-minimal"
 ghrah start minimal
 ghrah distro status minimal --json
 ghrah distro logs minimal
 ```
 
-后台启动后，等待实例进入 `running`，在日志的 `ready` 事件中查看 `services.minimal-agent.details`。首次启动时，[引导服务](ghrah-core/src/ghrah/minimal_agent.py)创建默认 Agent 并授予对话能力。重启后 `agent_id` 和默认 `branch_id` 保持不变。单独重启引导服务会复用运行中的 `agent_instance_id`，重启整个发行版后则产生新实例。用 `ghrah distro stop minimal` 停机。
+后台启动后，等待实例进入 `running`，在日志的 `ready` 事件中查看 `services.minimal-agent.details`。首次启动时，独立的 `ghrah-minimal-agent` 引导服务创建默认 Agent 并授予对话能力。重启后 `agent_id` 和默认 `branch_id` 保持不变。单独重启引导服务会复用运行中的 `agent_instance_id`，重启整个发行版后则产生新实例。用 `ghrah distro stop minimal` 停机。
 
 新版使用实例数据根下的 `managed-core/` 和 `managed-abilities/`。旧单 Agent 入口的创建归属和外部发送者标识不同，请保留原有 `core/` 和 `abilities/`，不要直接把原数据库复制进新目录。
 

@@ -212,8 +212,8 @@ def test_validate_contract_accepts_runtime_view_and_reports_every_difference() -
     validate_contract(manifest, SCHEMES, routes)
 
     broken = copy.deepcopy(manifest)
-    broken["providers"]["core-abilities"]["schemes"]["lifecycle"]["actions"] = ["publish_v2"]
-    broken["providers"]["core-abilities"]["schemes"]["agent"]["actions"].append("not_an_action")
+    broken["schemes"]["lifecycle"]["actions"] = ["publish_v2"]
+    broken["schemes"]["agent"]["actions"].append("not_an_action")
     with pytest.raises(ValueError) as error:
         validate_contract(broken, SCHEMES, routes)
     issues = str(error.value).splitlines()

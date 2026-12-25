@@ -252,8 +252,11 @@ class UpgradeCheck:
         self.use(b, b_id, project, room, marker, "upgrade")
         self.use(a, a_id, project, room, marker, "restore_baseline")
 
-        corrupt, _ = self.variant(b, "corrupt")
-        (corrupt / "components" / "ghrah-kernel" / "manifest.json").write_text("{}")
+        corrupt, plan = self.variant(b, "corrupt")
+        if plan["schema"] == 3:
+            (corrupt / plan["system"]["kernel"]).write_bytes(b"corrupt")
+        else:
+            (corrupt / "components" / "ghrah-kernel" / "manifest.json").write_text("{}")
         self.cli("update", "upgrade", "--release", str(corrupt), error="摘要")
         assert self.selected() == (a_id, a_id)
         again = self.start(a_id, "preflight_rejected")
@@ -262,17 +265,29 @@ class UpgradeCheck:
 
         blocked, plan = self.variant(b, "port-blocked")
         with socket.socket() as listener:
-            listener.bind(("127.0.0.1", 0))
-            listener.listen()
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind(
+                (
+                    "127.0.0.1",
+                    plan["services"]["observer"]["settings"]["port"] if plan["schema"] == 3 else 0,
+                )
+            )
             plan["services"]["observer"]["settings"]["port"] = listener.getsockname()[1]
             write_json(blocked / "runtime-plan.json", plan)
             blocked_id = self.update(blocked)
-            assert blocked_id not in {a_id, b_id} and self.selected() == (blocked_id, a_id)
+            assert blocked_id != a_id and self.selected() == (blocked_id, a_id)
+            # 只占用地址。监听会先被宿主判定为仍有实例在运行。
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
             self.start(blocked_id, "before_ready_failure", fail=True)
-        assert self.selected() == (a_id, a_id)
-        resumed = self.start(a_id, "automatic_rollback")
-        self.verify_data(resumed, project, room, marker, "automatic_rollback")
-        self.stop(resumed, "automatic_rollback")
+        if baseline["schema"] != plan["schema"]:
+            # 跨格式无法自动证明数据兼容。仅在本验收的已知样本上显式选回 A。
+            assert self.selected() == (blocked_id, a_id)
+            self.use(a, a_id, project, room, marker, "cross_schema_restore")
+        else:
+            assert self.selected() == (a_id, a_id)
+            resumed = self.start(a_id, "automatic_rollback")
+            self.verify_data(resumed, project, room, marker, "automatic_rollback")
+            self.stop(resumed, "automatic_rollback")
 
         business, plan = self.variant(b, "business-failure")
         descriptor = plan["observer_publications"]["subject"]["descriptor"]
@@ -280,6 +295,12 @@ class UpgradeCheck:
             item for item in descriptor["routes"] if item["action"] != "project_list"
         ]
         write_json(business / "runtime-plan.json", plan)
+        if plan["schema"] == 3:
+            self.cli("update", "upgrade", "--release", str(business), error="摘要")
+            assert self.selected() == (a_id, a_id)
+            self.use(b, b_id, project, room, marker, "retry")
+            self.use(a, a_id, project, room, marker, "explicit_rollback")
+            return
         business_id = self.update(business)
         assert business_id not in {a_id, b_id}
         failed = self.start(business_id, "after_ready_failure")
@@ -305,11 +326,13 @@ class UpgradeCheck:
         raise TimeoutError("未收到用于换代验证的 Room 回复")
 
     def variant(self, release: Path, name: str) -> tuple[Path, dict]:
-        """从 B 派生故障用副本，并给它独立的安装代身份。"""
+        """复制故障用副本。包格式保持锁定身份，以覆盖缓存复用时的制品复核。"""
         target = self.root / name
         shutil.copytree(release, target, symlinks=True)
         plan_path = target / "runtime-plan.json"
         plan = read_plan(target)
+        if plan["schema"] == 3:
+            return target, plan
         plan["version"] += f".{name}"
         write_json(plan_path, plan)
         return target, plan

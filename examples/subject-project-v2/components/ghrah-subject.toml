@@ -1,5 +1,5 @@
 kind = "component"
-schema = 3
+schema = 4
 id = "ghrah-subject"
 version = "0.3.0-alpha.0"
 license = "Apache-2.0"
@@ -21,19 +21,21 @@ source_inputs = [
     "examples/subject-project-v2/services/subject-settings.toml",
     "examples/subject-project-v2/services/subject.toml",
 ]
-uv_constraints = "examples/subject-project-v2/uv-build-constraints.txt"
 depends_on = ["ghrah-core", "ghrah-kernel"]
 
 [tasks.verify-inputs]
 phase = "prepare"
-backend = "command"
-argv = ["uv", "run", "--no-project", "python", "examples/subject-project-v2/check-inputs.py", "ghrah-core", "ghrah-kernel"]
+backend.id = "command"
+backend.schema = 1
+backend.options.argv = ["uv", "run", "--no-project", "python", "examples/subject-project-v2/check-inputs.py", "ghrah-core", "ghrah-kernel"]
 
 [tasks.wheel]
 phase = "build"
-backend = "uv"
+backend.id = "uv"
+backend.schema = 1
 cwd = "ghrah-subject"
-member = "ghrah-subject"
+backend.options.member = "ghrah-subject"
+backend.options.constraints = "examples/subject-project-v2/uv-build-constraints.txt"
 depends_on = ["verify-inputs"]
 
 [artifacts.wheel]

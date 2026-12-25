@@ -1,10 +1,15 @@
 kind = "service"
-schema = 1
+schema = 2
 id = "observer"
 provider = "observer"
 service_kind = "observer"
-entry = { type = "python-module", artifact = "wheel", module = "ghrah_observer_backend" }
 dependencies.names = { definition = "names", component = "ghrah-kernel" }
+
+[entry]
+artifact = "wheel"
+loader.id = "python-module"
+loader.schema = 1
+loader.options.module = "ghrah_observer_backend"
 
 [schemes.observer]
 contract = "ghrah.observer.registry/v1"

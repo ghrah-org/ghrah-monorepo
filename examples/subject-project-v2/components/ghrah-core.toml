@@ -1,5 +1,5 @@
 kind = "component"
-schema = 3
+schema = 4
 id = "ghrah-core"
 version = "0.3.0-alpha.0"
 license = "Apache-2.0"
@@ -12,18 +12,17 @@ source_inputs = [
     "ghrah-*/pyproject.toml",
     "ghrah-core/src",
     "ghrah-core/LICENSES",
-    "examples/core-minimal/services/minimal-agent.toml",
     "ghrah-core/core-abilities.toml",
-    "ghrah-core/core-management.toml",
 ]
-uv_constraints = "examples/subject-project-v2/uv-build-constraints.txt"
 depends_on = ["ghrah-kernel"]
 
 [tasks.wheel]
 phase = "build"
-backend = "uv"
+backend.id = "uv"
+backend.schema = 1
 cwd = "ghrah-core"
-member = "ghrah-core"
+backend.options.member = "ghrah-core"
+backend.options.constraints = "examples/subject-project-v2/uv-build-constraints.txt"
 
 [artifacts.wheel]
 kind = "package"
@@ -35,8 +34,3 @@ path = "*.whl"
 kind = "assets"
 format = "ghrah-service"
 path = "ghrah-core/core-abilities.toml"
-
-[artifacts.minimal-agent]
-kind = "assets"
-format = "ghrah-service"
-path = "examples/core-minimal/services/minimal-agent.toml"

@@ -37,12 +37,16 @@ def _schemes(data: dict, source: Path) -> list[dict]:
 
 
 def declarations(component: Path | None = None, service: Path | None = None) -> list[dict]:
-    """安装态读取包内声明，源码态读取组件根的同一文件。构建时另查实际服务制品。"""
+    """显式服务定义可独立校验。旧交付继续核对组件清单及对应服务。"""
+    if component is None and service is not None:
+        return _service_schemes(service)
     if component is None:
         package = Path(__file__).resolve().parents[1]
-        component = package / "component.toml"
-        if package.parent.name == "src" and (package.parents[1] / "pyproject.toml").is_file():
-            component = package.parents[1] / "component.toml"
+        if package.parent.name == "src":
+            return _service_schemes(
+                package.parents[2] / "examples/subject-project-v2/services/observer.toml"
+            )
+        return _service_schemes(package / "observer.toml")
     data = tomllib.loads(component.read_text())
     provider = data.get("providers", {}).get("observer", {})
     if (
@@ -63,13 +67,27 @@ def declarations(component: Path | None = None, service: Path | None = None) -> 
         raise ValueError(f"{component} 的 Observer 入口或绑定不符")
     schemes = _schemes(provider, component)
     if service is not None:
-        definition = tomllib.loads(service.read_text())
-        if (
-            definition.get("entry")
-            != {"module": provider["module"], "type": "python-module", "artifact": "wheel"}
-            or definition.get("provider") != provider["provider"]
-            or definition.get("service_kind") != provider["kind"]
-        ):
-            raise ValueError(f"{service} 的 Observer 服务入口不符")
-        _schemes(definition, service)
+        _service_schemes(service)
     return schemes
+
+
+def _service_schemes(service: Path) -> list[dict]:
+    definition = tomllib.loads(service.read_text(encoding="utf-8"))
+    if (
+        definition.get("kind") != "service"
+        or definition.get("schema") != 2
+        or definition.get("id") != "observer"
+        or definition.get("entry")
+        != {
+            "artifact": "wheel",
+            "loader": {
+                "id": "python-module",
+                "schema": 1,
+                "options": {"module": "ghrah_observer_backend"},
+            },
+        }
+        or definition.get("provider") != "observer"
+        or definition.get("service_kind") != "observer"
+    ):
+        raise ValueError(f"{service} 的 Observer 服务入口不符")
+    return _schemes(definition, service)

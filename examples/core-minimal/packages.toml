@@ -1,35 +1,40 @@
-kind = "distribution"
-schema = 3
+kind = "package-distribution"
+schema = 1
 id = "core-minimal"
 version = "0.3.0-alpha.2"
 description = "使用管理宿主引导单槽 Agent，无需 Subject 和 Observer。"
 
-[components.ghrah-core]
-manifest = "../subject-project-v2/components/ghrah-core.toml"
+members = [
+    "ghrah-core",
+    "ghrah-kernel",
+    "ghrah-minimal-agent",
+    "ghrah-service-manager",
+]
 
-[components.ghrah-kernel]
-manifest = "../subject-project-v2/components/ghrah-kernel.toml"
-
-[components.ghrah-service-manager]
-manifest = "../subject-project-v2/components/ghrah-service-manager.toml"
+[profile]
+summary = "使用管理宿主引导单槽 Agent，无需 Subject 和 Observer。"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
 
 [system]
-python_version = "==3.15.*"
+runtime.id = "python"
+runtime.schema = 1
+runtime.options.version = "==3.15.*"
 names = "names"
 
 [system.kernel]
-component = "ghrah-kernel"
+package = "ghrah-kernel"
 artifact = "wheel"
 
 [boot]
 enabled = ["names", "core-abilities", "minimal-agent"]
 
 [services.names]
-component = "ghrah-kernel"
-definition = "definition"
+package = "ghrah-kernel"
+definition = "names"
 
 [services.core-abilities]
-component = "ghrah-core"
+package = "ghrah-core"
 definition = "core-abilities"
 
 [services.core-abilities.bindings.agent]
@@ -45,7 +50,7 @@ path = "/scheme/ability/default"
 scheme = "ability"
 
 [services.minimal-agent]
-component = "ghrah-core"
+package = "ghrah-minimal-agent"
 definition = "minimal-agent"
 
 [services.minimal-agent.dependencies]

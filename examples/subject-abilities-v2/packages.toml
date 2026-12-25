@@ -1,0 +1,358 @@
+kind = "package-distribution"
+schema = 1
+id = "subject-abilities"
+version = "0.3.0-alpha.1"
+
+members = [
+    "agentconf-settings-web",
+    "core-ability-web",
+    "ghrah-agentconf-client",
+    "ghrah-core",
+    "ghrah-kernel",
+    "ghrah-observer",
+    "ghrah-observer-backend",
+    "ghrah-service-manager",
+    "ghrah-subject",
+    "subject-project-web",
+]
+
+[profile]
+summary = "Subject 能力与项目管理示例"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+
+[resources.shell]
+package = "ghrah-observer"
+export = "shell"
+format = "web-assets"
+members = ["app.js", "index.html", "style.css", "vue.js"]
+
+[resources.style]
+package = "ghrah-observer"
+export = "style"
+format = "web-assets"
+members = ["theme.css", "tokens.json"]
+
+[resources.workspace-abilities]
+package = "ghrah-subject"
+export = "workspace-abilities"
+format = "ability-definitions"
+members = ["fs/0.2.0/ability.yaml", "fs/0.3.0/ability.yaml", "fs/ability.yaml", "host.toml", "shell/ability.yaml"]
+
+[resources.agentconf]
+package = "agentconf-settings-web"
+export = "agentconf"
+format = "web-assets"
+members = ["connections.js"]
+
+[resources.core]
+package = "core-ability-web"
+export = "core"
+format = "web-assets"
+members = ["ability.js"]
+
+[resources.subject]
+package = "subject-project-web"
+export = "subject"
+format = "web-assets"
+members = ["agent-manager.js", "instance.js", "navigation.js", "project.js", "room-card.js", "settings.js", "template-page.js"]
+
+[system]
+runtime.id = "python"
+runtime.schema = 1
+runtime.options.version = "==3.15.*"
+names = "names"
+
+[system.kernel]
+package = "ghrah-kernel"
+artifact = "wheel"
+
+[boot]
+enabled = ["names", "observer", "subject", "subject-agent-manager", "subject-navigation", "subject-instance-settings", "subject-settings", "subject-agent-templates", "core-abilities", "agentconf-client"]
+
+[services.names]
+package = "ghrah-kernel"
+definition = "names"
+
+[services.observer]
+package = "ghrah-observer-backend"
+definition = "observer"
+
+[services.observer.dependencies]
+names = "names"
+
+[services.observer.bindings.registration]
+path = "/observer"
+scheme = "observer"
+
+[services.subject]
+package = "ghrah-subject"
+definition = "subject"
+
+[services.subject.bindings.project]
+path = "/scheme/project/default"
+scheme = "project"
+
+[services.subject.bindings.agent-templates]
+path = "/scheme/agent-template/default"
+scheme = "agent-templates"
+
+[services.subject.bindings.project-agent-access]
+path = "/scheme/project-agent-access/default"
+scheme = "project-agent-access"
+
+[services.subject-agent-manager]
+package = "ghrah-subject"
+definition = "subject-agent-manager"
+
+[services.subject-navigation]
+package = "ghrah-subject"
+definition = "subject-navigation"
+
+[services.subject-instance-settings]
+package = "ghrah-subject"
+definition = "subject-instance-settings"
+
+[services.subject-settings]
+package = "ghrah-subject"
+definition = "subject-settings"
+
+[services.subject-agent-templates]
+package = "ghrah-subject"
+definition = "subject-agent-templates"
+
+[services.core-abilities]
+package = "ghrah-core"
+definition = "core-abilities"
+
+[services.core-abilities.bindings.message]
+path = "/scheme/message/default"
+scheme = "message"
+
+[services.core-abilities.bindings.agent]
+path = "/scheme/agent/default"
+scheme = "agent"
+
+[services.core-abilities.bindings.ability]
+path = "/scheme/ability/default"
+scheme = "ability"
+
+[services.agentconf-client]
+package = "ghrah-agentconf-client"
+definition = "agentconf-client"
+
+[services.agentconf-client.bindings.agentconf]
+path = "/scheme/agentconf/default"
+scheme = "agentconf"
+
+[templates.project-agent-runtime]
+package = "ghrah-subject"
+definition = "project-agent-runtime"
+
+[templates.project-agent-runtime.dependencies]
+core-abilities = "core-abilities"
+subject = "subject"
+
+[settings.observer]
+# 服务清单只接受固定字节数。这些受管 POST 路由按运行时 RPC 请求额度接收正文。
+rpc_request_actions.subject = [
+    "project_agent_create", "project_agent_configure", "project_agent_branch_configure",
+    "project_agent_ability_update_members", "template_create", "template_update",
+    "room_human_input_respond",
+]
+
+[settings.subject]
+agent_creation_recovery = true
+executor_target = "core-abilities"
+template_management = true
+room_chat = true
+workspace_protected_roots = ["~/.agentconf"]
+ability_catalog = "/scheme/ability/default"
+agentconf_catalog = "/scheme/agentconf/default"
+agentconf_api_formats = ["openai.chat_completions", "openai.responses", "anthropic.messages"]
+
+[settings.core-abilities]
+agentconf_mcp = true
+
+[settings.core-abilities.executors.subject]
+path = "/scheme/subject/workspace-tools"
+contract = "ghrah.subject.workspace-tools/v1"
+allowed_packages = ["ghrah.fs", "ghrah.shell"]
+
+[projections.observer.web-root]
+kind = "resource"
+resource = "shell"
+to = "/web_root"
+
+[projections.observer.style-root]
+kind = "resource"
+resource = "style"
+to = "/style_root"
+
+[projections.subject.data-dir]
+kind = "instance-path"
+base = "data"
+path = "subject-project"
+to = "/data_dir"
+
+[projections.subject.ability-install-root]
+kind = "instance-path"
+base = "data"
+path = "abilities"
+to = "/ability_install_root"
+
+[projections.subject.agentconf-db]
+kind = "instance-path"
+base = "data"
+path = "agentconf.sqlite3"
+to = "/agentconf_db_path"
+
+[projections.core-abilities.data-dir]
+kind = "instance-path"
+base = "data"
+path = "core-management"
+to = "/data_dir"
+
+[projections.core-abilities.workspace-ability-root]
+kind = "resource"
+resource = "workspace-abilities"
+to = "/executors/subject/artifact_root"
+
+[projections.core-abilities.ability-install-root]
+kind = "instance-path"
+base = "data"
+path = "abilities"
+to = "/ability_install_root"
+
+[[access]]
+subject = "subject"
+resource = "agentconf-client"
+actions = ["model_endpoint_names"]
+reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
+
+[[access]]
+subject = "subject"
+resource = "core-abilities"
+actions = [
+    "catalog_list", "catalog_groups", "agent_create", "agent_creation_get", "agent_get", "agent_configure",
+    "agent_retire", "project_agent_branch_default", "room_message_append", "room_transcript_read",
+    "room_history_archive", "room_branch_check", "room_input_respond", "project_agent_usage",
+    "project_agent_branch_directory", "project_agent_chain_branches",
+    "project_agent_chain_history", "project_agent_chain_node",
+    "project_agent_chain_topology", "project_agent_chain_turn", "project_agent_ability_list",
+    "project_agent_ability_grant", "project_agent_ability_revoke", "project_agent_ability_update_members", "project_agent_ability_bind",
+    "project_agent_ability_unbind",
+    "project_agent_chain_fork",
+    "project_agent_branch_configuration", "project_agent_branch_configure", "project_agent_branch_update",
+    "agent_turn_pause", "agent_turn_resume", "agent_turn_abort",
+    "agent_execution_configure", "project_agent_branch_compact",
+    "project_agent_branch_compaction_status", "agent_branch_create", "project_agent_branch_transcript",
+    "message_send_from",
+    "message_get_sent", "message_commit_managed",
+]
+reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
+
+[[access]]
+subject = "project-agent-runtime"
+resource = "core-abilities"
+actions = ["project_agent_model", "room_model_attachment", "project_model_input"]
+reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
+
+[[access]]
+subject = "core-abilities"
+resource = "project-agent-runtime"
+actions = ["step"]
+reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
+
+[[access]]
+subject = "core-abilities"
+resource = "subject"
+actions = [
+    "room_attachment_read", "project_agent_turn_admission",
+    "project_agent_managed_message_send",
+]
+reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
+
+[project_agents]
+subject = "subject"
+template = "project-agent-runtime"
+
+[[access]]
+subject = "observer"
+resource = "subject"
+actions = ["template_archive", "template_create", "template_endpoints", "template_get", "template_list", "template_member_options", "template_members", "template_revisions", "template_update"]
+reason = "沿用既有 Observer 授权，模板动作同时出现在 Project 和 Agent 模板 Scheme"
+
+[integrations.observer.agentconf-client]
+feature = "web"
+target = "observer"
+register_binding = "registration"
+resource = "agentconf"
+binding = "agentconf"
+placement = { parent = "subject-settings", slot = "connections" }
+
+[integrations.observer.core-abilities]
+feature = "web"
+target = "observer"
+register_binding = "registration"
+resource = "core"
+binding = "ability"
+placement = { parent = "subject-settings", slot = "ability" }
+
+[integrations.observer.subject]
+feature = "abilities"
+target = "observer"
+register_binding = "registration"
+resource = "subject"
+binding = "project"
+
+[integrations.observer.subject-agent-manager]
+feature = "web"
+target = "observer"
+register_binding = "registration"
+resource = "subject"
+placement = { parent = "subject", slot = "agent-manager" }
+
+[integrations.observer.subject-agent-templates]
+feature = "web"
+target = "observer"
+register_binding = "registration"
+resource = "subject"
+placement = { parent = "subject-settings", slot = "agent-templates" }
+
+[integrations.observer.subject-instance-settings]
+feature = "web"
+target = "observer"
+register_binding = "registration"
+resource = "subject"
+placement = { parent = "subject-navigation", slot = "instance" }
+
+[integrations.observer.subject-navigation]
+feature = "web"
+target = "observer"
+register_binding = "registration"
+resource = "subject"
+placement = { parent = "subject", slot = "navigation" }
+
+[integrations.observer.subject-settings]
+feature = "web"
+target = "observer"
+register_binding = "registration"
+resource = "subject"
+placement = { parent = "subject-instance-settings", slot = "settings" }
+
+[services.subject.bindings.workspace-tools]
+path = "/scheme/subject/workspace-tools"
+scheme = "workspace-tools"
+
+[[access]]
+subject = "subject"
+resource = "core-abilities"
+actions = ["register_executor"]
+reason = "Subject 发布发行版核定的 Workspace 执行器"
+
+[[access]]
+subject = "core-abilities"
+resource = "subject"
+actions = ["execute", "plan"]
+reason = "Core 调用已登记的 Subject Workspace 工具"

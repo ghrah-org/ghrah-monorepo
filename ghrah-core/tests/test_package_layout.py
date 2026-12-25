@@ -43,14 +43,13 @@ def test_canonical_modules_live_under_src_ghrah() -> None:
     assert (PACKAGE / "legacy" / "core" / "__init__.py").is_file()
     assert (PACKAGE / "bootstrap" / "application.py").is_file()
     assert (PACKAGE / "routing" / "routes.py").is_file()
-    assert (PACKAGE / "minimal_agent.py").is_file()
+    assert not (PACKAGE / "minimal_agent.py").exists()
     assert (PACKAGE / "builtin_abilities" / "core" / "ability.yaml").is_file()
 
 
 def test_canonical_import_paths_resolve() -> None:
     """Core 公共模块与根模块均可通过 ghrah 前缀导入。"""
     modules = (
-        "ghrah.minimal_agent",
         "ghrah.model",
         "ghrah.legacy.core",
         "ghrah.legacy.agents.entity.directory",

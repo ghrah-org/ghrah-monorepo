@@ -1,5 +1,5 @@
 kind = "component"
-schema = 3
+schema = 4
 id = "ghrah-observer-backend"
 version = "0.1.0-alpha.0"
 license = "Apache-2.0"
@@ -11,6 +11,7 @@ source_inputs = [
     "uv.lock",
     "ghrah-*/pyproject.toml",
     "ghrah-observer-backend/src",
+    "ghrah-observer-backend/hatch_build.py",
     "ghrah-observer-backend/component.toml",
     "examples/subject-project-v2/check-observer.py",
     "examples/subject-project-v2/components/ghrah-observer-backend.toml",
@@ -18,24 +19,27 @@ source_inputs = [
     "examples/subject-project-v2/check-inputs.py",
     "examples/subject-project-v2/services/observer.toml",
 ]
-uv_constraints = "examples/subject-project-v2/uv-build-constraints.txt"
 depends_on = ["ghrah-kernel"]
 
 [tasks.verify-inputs]
 phase = "prepare"
-backend = "command"
-argv = ["uv", "run", "--no-project", "python", "examples/subject-project-v2/check-inputs.py", "ghrah-kernel"]
+backend.id = "command"
+backend.schema = 1
+backend.options.argv = ["uv", "run", "--no-project", "python", "examples/subject-project-v2/check-inputs.py", "ghrah-kernel"]
 
 [tasks.verify-observer]
 phase = "prepare"
-backend = "command"
-argv = ["uv", "run", "--no-project", "python", "examples/subject-project-v2/check-observer.py"]
+backend.id = "command"
+backend.schema = 1
+backend.options.argv = ["uv", "run", "--no-project", "python", "examples/subject-project-v2/check-observer.py"]
 
 [tasks.wheel]
 phase = "build"
-backend = "uv"
+backend.id = "uv"
+backend.schema = 1
 cwd = "ghrah-observer-backend"
-member = "ghrah-observer-backend"
+backend.options.member = "ghrah-observer-backend"
+backend.options.constraints = "examples/subject-project-v2/uv-build-constraints.txt"
 depends_on = ["verify-inputs", "verify-observer"]
 
 [artifacts.wheel]

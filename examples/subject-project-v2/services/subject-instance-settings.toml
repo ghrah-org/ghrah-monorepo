@@ -1,13 +1,14 @@
 kind = "service"
-schema = 1
+schema = 2
 id = "subject-instance-settings"
 provider = "instance"
 service_kind = "instance-settings"
 
 [entry]
-type = "python-module"
 artifact = "wheel"
-module = "ghrah_subject.navigation_nodes"
+loader.id = "python-module"
+loader.schema = 1
+loader.options.module = "ghrah_subject.navigation_nodes"
 
 [schemes.lifecycle]
 contract = "ghrah.service-lifecycle/v1"

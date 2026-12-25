@@ -1,0 +1,170 @@
+kind = "package-distribution"
+schema = 1
+id = "agent-room"
+version = "0.3.0-alpha.1"
+description = "独立的固定 Agent 聊天示例，包含 Observer、Room、输入框和模型配置。"
+
+members = [
+    "agentconf-settings-web",
+    "ghrah-agent-room-example",
+    "ghrah-agentconf-client",
+    "ghrah-core",
+    "ghrah-kernel",
+    "ghrah-observer",
+    "ghrah-observer-backend",
+    "ghrah-service-manager",
+    "ghrah-subject",
+]
+
+[profile]
+summary = "独立的固定 Agent 聊天示例，包含 Observer、Room、输入框和模型配置。"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+
+[resources.shell]
+package = "ghrah-observer"
+export = "shell"
+format = "web-assets"
+members = ["app.js", "index.html", "style.css", "vue.js"]
+
+[resources.style]
+package = "ghrah-observer"
+export = "style"
+format = "web-assets"
+members = ["theme.css", "tokens.json"]
+
+[resources.web]
+package = "ghrah-agent-room-example"
+export = "web"
+format = "web-assets"
+members = ["composer.js", "room.js"]
+
+[resources.agentconf]
+package = "agentconf-settings-web"
+export = "agentconf"
+format = "web-assets"
+members = ["connections.js"]
+
+[system]
+runtime.id = "python"
+runtime.schema = 1
+runtime.options.version = "==3.15.*"
+names = "names"
+
+[system.kernel]
+package = "ghrah-kernel"
+artifact = "wheel"
+
+[boot]
+enabled = ["names", "agent-runtime", "observer", "room", "room-composer", "agentconf-client"]
+
+[services.names]
+package = "ghrah-kernel"
+definition = "names"
+
+[services.agent-runtime]
+package = "ghrah-agent-room-example"
+definition = "agent-runtime"
+
+[services.agent-runtime.dependencies]
+names = "names"
+
+[services.agent-runtime.bindings.agent]
+path = "/scheme/agent/default"
+scheme = "agent"
+
+[services.agent-runtime.bindings.message]
+path = "/scheme/message/default"
+scheme = "message"
+
+[services.agentconf-client]
+package = "ghrah-agentconf-client"
+definition = "agentconf-client"
+
+[services.agentconf-client.bindings.agentconf]
+path = "/scheme/agentconf/default"
+scheme = "agentconf"
+
+[services.observer]
+package = "ghrah-observer-backend"
+definition = "observer"
+
+[services.observer.dependencies]
+names = "names"
+
+[services.observer.bindings.registration]
+path = "/observer"
+scheme = "observer"
+
+[services.room]
+package = "ghrah-agent-room-example"
+definition = "room"
+
+[services.room.dependencies]
+agent-runtime = "agent-runtime"
+
+[services.room.bindings.chat]
+path = "/room/default"
+scheme = "room"
+
+[services.room-composer]
+package = "ghrah-agent-room-example"
+definition = "room-composer"
+
+[services.room-composer.dependencies]
+agent-runtime = "agent-runtime"
+
+[services.room-composer.bindings.composer]
+path = "/room/composer"
+scheme = "composer"
+
+[projections.observer.web-root]
+kind = "resource"
+resource = "shell"
+to = "/web_root"
+
+[projections.observer.style-root]
+kind = "resource"
+resource = "style"
+to = "/style_root"
+
+[projections.agent-runtime.data-dir]
+kind = "instance-path"
+base = "data"
+path = "agent-room"
+to = "/data_dir"
+
+[[access]]
+subject = "room"
+resource = "agent-runtime"
+actions = ["list"]
+reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
+
+[[access]]
+subject = "room-composer"
+resource = "agent-runtime"
+actions = ["append"]
+reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
+
+[integrations.observer.room]
+feature = "web"
+target = "observer"
+register_binding = "registration"
+resource = "web"
+binding = "chat"
+
+[integrations.observer.room-composer]
+feature = "web"
+target = "observer"
+register_binding = "registration"
+resource = "web"
+binding = "composer"
+placement = { parent = "room", slot = "composer" }
+
+[integrations.observer.agentconf-client]
+feature = "web"
+target = "observer"
+register_binding = "registration"
+resource = "agentconf"
+binding = "agentconf"
+placement = { parent = "room", slot = "connections" }

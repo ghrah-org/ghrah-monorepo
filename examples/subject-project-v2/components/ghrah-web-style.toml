@@ -1,5 +1,5 @@
 kind = "component"
-schema = 3
+schema = 4
 id = "ghrah-web-style"
 version = "0.3.0-alpha.0"
 license = "Apache-2.0"
@@ -15,12 +15,14 @@ source_inputs = [
 
 [tasks.install]
 phase = "prepare"
-backend = "pnpm"
+backend.id = "pnpm"
+backend.schema = 1
 
 [tasks.style]
 phase = "build"
-backend = "command"
-argv = ["node", "examples/subject-project-v2/build-web.mjs", "@ghrah/web-style", "ghrah-web-style"]
+backend.id = "command"
+backend.schema = 1
+backend.options.argv = ["node", "examples/subject-project-v2/build-web.mjs", "@ghrah/web-style", "ghrah-web-style"]
 tools = { pnpm = "", node = "" }
 depends_on = ["install"]
 

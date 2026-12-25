@@ -34,7 +34,7 @@ DESC = {"component": "app", "node": "node", "module": "app.js", "routes": [ROUTE
 
 def test_declared_actions_and_facades():
     schemes = declarations(COMPONENT, SERVICE)
-    assert schemes == declarations()
+    assert schemes == declarations() == declarations(service=SERVICE)
     assert {a for spec in schemes for a in spec["actions"]} == set(Action) == ROUTES.keys()
     specs = tuple(ROUTES.values())
     with pytest.raises(TypeError):
@@ -55,6 +55,7 @@ def test_declared_actions_and_facades():
         (COMPONENT, '"register"', '"register", "register"'),
         (COMPONENT, 'scheme = "observer"', 'scheme = "lifecycle"'),
         (COMPONENT, "registry/v1", "registry/v2"),
+        (SERVICE, 'id = "observer"', 'id = "unrelated"'),
         (SERVICE, '"register"', '"ready"'),
         (SERVICE, '"admit",', '"admit", "register",'),
         (SERVICE, "ghrah_observer_backend", "missing"),
@@ -300,7 +301,9 @@ async def test_publish_ui_preserves_evidence_on_close_error():
     assert caller.close.await_count == 2
 
 
-@pytest.mark.parametrize("mode", ["empty", "missing", "denied", "conflict"])
+@pytest.mark.parametrize(
+    "mode", ["empty", "service", "bad-service", "missing", "denied", "conflict"]
+)
 async def test_startup_checks_before_listen(tmp_path, monkeypatch, mode):
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
@@ -327,10 +330,14 @@ async def test_startup_checks_before_listen(tmp_path, monkeypatch, mode):
         yield SimpleNamespace(configuration=config, caller=None, endpoint=None, enrollment=None)
 
     monkeypatch.setattr(lifecycle, "connect_worker", worker)
-    if mode != "empty":
+    if mode == "service":
+        config["service_declaration"] = str(SERVICE)
+    if mode not in ("empty", "service"):
         listen = Mock()
         monkeypatch.setattr(lifecycle.web, "TCPSite", listen)
-        if mode == "missing":
+        if mode == "bad-service":
+            config["service_declaration"] = str(tmp_path / "missing.toml")
+        elif mode == "missing":
             monkeypatch.setattr(
                 lifecycle, "declarations", lambda: declarations(tmp_path / "absent.toml")
             )

@@ -1,5 +1,5 @@
 kind = "component"
-schema = 3
+schema = 4
 id = "ghrah-agent-room-example"
 version = "0.3.0-alpha.0"
 license = "Apache-2.0"
@@ -22,22 +22,25 @@ source_inputs = [
     "ghrah-subject/web",
     "examples/subject-project-v2/build-web.mjs",
 ]
-uv_constraints = "examples/subject-project-v2/uv-build-constraints.txt"
 
 [tasks.wheel]
 phase = "build"
-backend = "uv"
+backend.id = "uv"
+backend.schema = 1
 cwd = "ghrah-agent-room-example"
-member = "ghrah-agent-room-example"
+backend.options.member = "ghrah-agent-room-example"
+backend.options.constraints = "examples/subject-project-v2/uv-build-constraints.txt"
 
 [tasks.install]
 phase = "prepare"
-backend = "pnpm"
+backend.id = "pnpm"
+backend.schema = 1
 
 [tasks.web]
 phase = "build"
-backend = "command"
-argv = ["node", "examples/subject-project-v2/build-web.mjs", "@ghrah/subject-web", "ghrah-subject/web", "room.js", "composer.js"]
+backend.id = "command"
+backend.schema = 1
+backend.options.argv = ["node", "examples/subject-project-v2/build-web.mjs", "@ghrah/subject-web", "ghrah-subject/web", "room.js", "composer.js"]
 tools = { pnpm = "", node = "" }
 depends_on = ["install"]
 

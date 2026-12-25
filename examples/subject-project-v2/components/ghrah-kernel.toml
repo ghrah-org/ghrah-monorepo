@@ -1,5 +1,5 @@
 kind = "component"
-schema = 3
+schema = 4
 id = "ghrah-kernel"
 version = "0.1.0-alpha.0"
 license = "Apache-2.0"
@@ -15,13 +15,14 @@ source_inputs = [
     "ghrah-kernel/README.md",
     "examples/subject-project-v2/services/names.toml",
 ]
-uv_constraints = "examples/subject-project-v2/uv-build-constraints.txt"
 
 [tasks.wheel]
 phase = "build"
-backend = "uv"
+backend.id = "uv"
+backend.schema = 1
 cwd = "ghrah-kernel"
-member = "ghrah-kernel"
+backend.options.member = "ghrah-kernel"
+backend.options.constraints = "examples/subject-project-v2/uv-build-constraints.txt"
 
 [artifacts.wheel]
 kind = "package"

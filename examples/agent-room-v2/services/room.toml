@@ -1,13 +1,14 @@
 kind = "service"
-schema = 1
+schema = 2
 id = "room"
 provider = "room"
 service_kind = "room"
 
 [entry]
-type = "python-module"
 artifact = "wheel"
-module = "ghrah_agent_room_example.room"
+loader.id = "python-module"
+loader.schema = 1
+loader.options.module = "ghrah_agent_room_example.room"
 
 [schemes.room]
 contract = "ghrah.room-chat/v1"

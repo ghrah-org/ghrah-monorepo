@@ -1,0 +1,222 @@
+kind = "packaging"
+schema = 3
+targets = ["linux-x86_64"]
+
+[sources.main]
+kind = "local"
+path = "."
+include = [
+    ".python-version", "pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json", "tsconfig.web.json",
+    "ghrah-observer-web/package.json", "ghrah-observer-web/src/",
+    "ghrah-subject/web/package.json", "ghrah-subject/web/src/", "ghrah-subject/web/tsconfig.json",
+    "examples/subject-project-v2/uv-build-constraints.txt",
+    "examples/subject-project-v2/services/names.toml", "examples/subject-project-v2/services/subject.toml",
+    "examples/subject-project-v2/services/project-agent-runtime.toml",
+    "examples/subject-project-v2/services/subject-agent-manager.toml",
+    "examples/subject-project-v2/services/subject-agent-templates.toml",
+    "examples/subject-project-v2/services/subject-instance-settings.toml",
+    "examples/subject-project-v2/services/subject-navigation.toml",
+    "examples/subject-project-v2/services/subject-settings.toml",
+    "ghrah-core/core-abilities.toml", "ghrah-kernel/README.md", "ghrah-service-manager/README.md",
+    "ghrah-kernel/pyproject.toml", "ghrah-kernel/LICENSES/", "ghrah-kernel/src/",
+    "ghrah-service-manager/pyproject.toml", "ghrah-service-manager/LICENSES/", "ghrah-service-manager/src/",
+    "ghrah-core/pyproject.toml", "ghrah-core/LICENSES/", "ghrah-core/src/",
+    "ghrah-subject/pyproject.toml", "ghrah-subject/LICENSES/", "ghrah-subject/src/",
+]
+
+[build]
+tools = ["uv", "python3.15", "node", "pnpm"]
+
+[actions.install-web]
+phase = "prepare"
+cwd = "main"
+argv = ["pnpm", "install", "--offline", "--frozen-lockfile", "--ignore-scripts"]
+
+[actions.project]
+phase = "build"
+needs = ["install-web"]
+cwd = "main"
+argv = ["pnpm", "--dir", "ghrah-subject/web", "run", "build"]
+
+[actions.kernel]
+phase = "build"
+cwd = "main"
+argv = [
+    "uv", "build", "--offline", "--no-sources", "--no-create-gitignore", "--wheel",
+    "--python", "python3.15", "--build-constraints", "examples/subject-project-v2/uv-build-constraints.txt",
+    "--out-dir", "wheels/kernel", "ghrah-kernel",
+]
+
+[actions.service-manager]
+phase = "build"
+cwd = "main"
+argv = [
+    "uv", "build", "--offline", "--no-sources", "--no-create-gitignore", "--wheel",
+    "--python", "python3.15", "--build-constraints", "examples/subject-project-v2/uv-build-constraints.txt",
+    "--out-dir", "wheels/service-manager", "ghrah-service-manager",
+]
+
+[actions.core]
+phase = "build"
+cwd = "main"
+argv = [
+    "uv", "build", "--offline", "--no-sources", "--no-create-gitignore", "--wheel",
+    "--python", "python3.15", "--build-constraints", "examples/subject-project-v2/uv-build-constraints.txt",
+    "--out-dir", "wheels/core", "ghrah-core",
+]
+
+[actions.subject]
+phase = "build"
+cwd = "main"
+argv = [
+    "uv", "build", "--offline", "--no-sources", "--no-create-gitignore", "--wheel",
+    "--python", "python3.15", "--build-constraints", "examples/subject-project-v2/uv-build-constraints.txt",
+    "--out-dir", "wheels/subject", "ghrah-subject",
+]
+
+[[stage]]
+from = "main/wheels/kernel/*.whl"
+to = "lib/kernel/"
+
+[[stage]]
+from = "main/wheels/service-manager/*.whl"
+to = "lib/service-manager/"
+
+[[stage]]
+from = "main/wheels/core/*.whl"
+to = "lib/core/"
+
+[[stage]]
+from = "main/wheels/subject/*.whl"
+to = "lib/subject/"
+
+[[stage]]
+from = "main/examples/subject-project-v2/services/names.toml"
+to = "services/names.toml"
+
+[[stage]]
+from = "main/ghrah-core/core-abilities.toml"
+to = "services/core-abilities.toml"
+
+[[stage]]
+from = "main/examples/subject-project-v2/services/subject.toml"
+to = "services/subject.toml"
+
+[[stage]]
+from = "main/examples/subject-project-v2/services/project-agent-runtime.toml"
+to = "services/project-agent-runtime.toml"
+
+[[stage]]
+from = "main/examples/subject-project-v2/services/subject-agent-manager.toml"
+to = "services/subject-agent-manager.toml"
+
+[[stage]]
+from = "main/examples/subject-project-v2/services/subject-agent-templates.toml"
+to = "services/subject-agent-templates.toml"
+
+[[stage]]
+from = "main/examples/subject-project-v2/services/subject-instance-settings.toml"
+to = "services/subject-instance-settings.toml"
+
+[[stage]]
+from = "main/examples/subject-project-v2/services/subject-navigation.toml"
+to = "services/subject-navigation.toml"
+
+[[stage]]
+from = "main/examples/subject-project-v2/services/subject-settings.toml"
+to = "services/subject-settings.toml"
+
+[[stage]]
+from = "main/ghrah-subject/src/ghrah_subject/ability_packages/"
+to = "abilities/workspace/"
+
+[[stage]]
+from = "main/ghrah-subject/web/dist/agent-manager.js"
+to = "web/project/agent-manager.js"
+
+[[stage]]
+from = "main/ghrah-subject/web/dist/instance.js"
+to = "web/project/instance.js"
+
+[[stage]]
+from = "main/ghrah-subject/web/dist/navigation.js"
+to = "web/project/navigation.js"
+
+[[stage]]
+from = "main/ghrah-subject/web/dist/project.js"
+to = "web/project/project.js"
+
+[[stage]]
+from = "main/ghrah-subject/web/dist/room-card.js"
+to = "web/project/room-card.js"
+
+[[stage]]
+from = "main/ghrah-subject/web/dist/settings.js"
+to = "web/project/settings.js"
+
+[[stage]]
+from = "main/ghrah-subject/web/dist/template-page.js"
+to = "web/project/template-page.js"
+
+[packages.ghrah-kernel]
+version = "0.1.0-alpha.0"
+revision = 4
+summary = "微内核与命名服务"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+files = [
+    { path = "lib/kernel/*.whl", name = "wheel", format = "wheel" },
+    { path = "services/names.toml", format = "ghrah-service" },
+]
+
+[packages.ghrah-service-manager]
+version = "0.1.0-alpha.0"
+revision = 3
+summary = "服务管理器与引导程序"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+requires = [{ id = "ghrah-kernel", version = "=0.1.0-alpha.0", revision = 4 }]
+files = [
+    { path = "lib/service-manager/*.whl", name = "wheel", format = "wheel" },
+]
+
+[packages.ghrah-core]
+version = "0.3.0-alpha.0"
+revision = 4
+summary = "Core 执行环境和能力服务"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+requires = [{ id = "ghrah-kernel", version = "=0.1.0-alpha.0", revision = 4 }]
+files = [
+    { path = "lib/core/*.whl", name = "wheel", format = "wheel" },
+    { path = "services/core-abilities.toml", format = "ghrah-service" },
+]
+
+[packages.ghrah-subject]
+version = "0.3.0-alpha.0"
+revision = 4
+summary = "Subject 项目服务"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+requires = [{ id = "ghrah-core", version = "=0.3.0-alpha.0", revision = 4 }, { id = "ghrah-kernel", version = "=0.1.0-alpha.0", revision = 4 }]
+files = [
+    { path = "lib/subject/*.whl", name = "wheel", format = "wheel" },
+    { path = "services/subject.toml", format = "ghrah-service" },
+    { path = "services/project-agent-runtime.toml", format = "ghrah-service" },
+    { path = "services/subject-agent-manager.toml", format = "ghrah-service" },
+    { path = "services/subject-agent-templates.toml", format = "ghrah-service" },
+    { path = "services/subject-instance-settings.toml", format = "ghrah-service" },
+    { path = "services/subject-navigation.toml", format = "ghrah-service" },
+    { path = "services/subject-settings.toml", format = "ghrah-service" },
+    { path = "abilities/workspace/", export = "workspace-abilities", format = "ability-definitions", members = ["fs/0.2.0/ability.yaml","fs/0.3.0/ability.yaml","fs/ability.yaml","host.toml","shell/ability.yaml"] },
+]
+
+[packages.subject-project-web]
+version = "0.3.0-alpha.0"
+revision = 4
+summary = "Subject 项目管理界面"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+files = [
+    { path = "web/project/", export = "subject", format = "web-assets", members = ["agent-manager.js","instance.js","navigation.js","project.js","room-card.js","settings.js","template-page.js"] },
+]

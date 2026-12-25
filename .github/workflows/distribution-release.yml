@@ -31,6 +31,7 @@ env:
   PRODUCT_COMMIT: ${{ inputs.product_commit }}
   TOOLCHAIN_COMMIT: ${{ inputs.toolchain_commit }}
   MEI_COMMIT: ${{ inputs.mei_commit }}
+  MEI_REPO: ${{ github.workspace }}/mei
   GHRAH_RELEASE_ARTIFACT_SUFFIX: ghrah
 
 jobs:

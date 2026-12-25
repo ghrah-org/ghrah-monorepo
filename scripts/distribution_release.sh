@@ -26,6 +26,7 @@ verify_python_version() {
 prepare() (
   local repo=$1 commit=$2 output=$3 python python_version
   local mei=null export_options=()
+  export SOURCE_DATE_EPOCH=315532800
   verify_commit "$repo" "$commit"
   python=$(uv python find --system "${UV_PYTHON:-$python_request}")
   python_version=$("$python" -c 'import platform; print(platform.python_version())')
@@ -34,11 +35,27 @@ prepare() (
   cd -- "$repo"
   if grep -q '^name = "mei"$' uv.lock; then
     : "${MEI_COMMIT:?当前工具链需要提供 mei 仓库和完整提交号}"
-    verify_commit ../mei "$MEI_COMMIT"
-    uv build --python "$python" --wheel --out-dir "$output" \
-      --build-constraints ../mei/uv-build-constraints.txt ../mei
+    : "${MEI_REPO:?需要指定 mei 仓库的绝对路径}"
+    verify_commit "$MEI_REPO" "$MEI_COMMIT"
+    uv build --no-sources --python "$python" --wheel --out-dir "$output" \
+      --build-constraints "$MEI_REPO/uv-build-constraints.txt" "$MEI_REPO"
     local mei_wheels=("$output"/mei-*.whl)
     [[ ${#mei_wheels[@]} == 1 && -f ${mei_wheels[0]} ]]
+    "$python" - "${mei_wheels[0]}" <<'PY'
+import hashlib
+import sys
+import tomllib
+from pathlib import Path
+
+wheel = Path(sys.argv[1])
+packages = tomllib.loads(Path("uv.lock").read_text())["package"]
+entry, = (record for record in packages if record["name"] == "mei")
+digest = "sha256:" + hashlib.sha256(wheel.read_bytes()).hexdigest()
+if not any(w["filename"] == wheel.name and w["hash"] == digest for w in entry.get("wheels", ())):
+    raise SystemExit("mei wheel 与工具链锁定版本或摘要不一致")
+PY
+    mkdir -p wheelhouse
+    cp -- "${mei_wheels[0]}" wheelhouse/
     mei=$(jq -n --arg commit "$MEI_COMMIT" --arg wheel "$(basename -- "${mei_wheels[0]}")" \
       --arg digest "$(digest "${mei_wheels[0]}")" \
       '{commit:$commit, wheel:$wheel, wheel_sha256:$digest}')
@@ -46,7 +63,7 @@ prepare() (
   fi
   uv export --locked --python "$python" --no-dev --no-emit-project "${export_options[@]}" \
     --format requirements.txt --output-file "$output/requirements.txt"
-  uv build --python "$python" --wheel --out-dir "$output" .
+  uv build --no-sources --build-constraints uv-build-constraints.txt --python "$python" --wheel --out-dir "$output" .
   local wheels=("$output"/ghrah_toolchain-*.whl)
   [[ ${#wheels[@]} == 1 && -f ${wheels[0]} ]]
   jq -n --arg commit "$commit" --arg lock "$(digest uv.lock)" --argjson mei "$mei" \

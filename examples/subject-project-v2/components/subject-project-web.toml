@@ -1,5 +1,5 @@
 kind = "component"
-schema = 3
+schema = 4
 id = "subject-project-web"
 version = "0.3.0-alpha.0"
 license = "Apache-2.0"
@@ -17,12 +17,14 @@ source_inputs = [
 
 [tasks.install]
 phase = "prepare"
-backend = "pnpm"
+backend.id = "pnpm"
+backend.schema = 1
 
 [tasks.subject]
 phase = "build"
-backend = "command"
-argv = [
+backend.id = "command"
+backend.schema = 1
+backend.options.argv = [
     "node", "examples/subject-project-v2/build-web.mjs", "@ghrah/subject-web", "ghrah-subject/web",
     "project.js", "agent-manager.js", "navigation.js", "instance.js", "settings.js", "template-page.js", "room-card.js",
 ]

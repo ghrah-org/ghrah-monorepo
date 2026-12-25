@@ -1,0 +1,82 @@
+kind = "packaging"
+schema = 3
+targets = ["linux-x86_64"]
+
+[sources.main]
+kind = "local"
+path = "."
+include = [
+    ".python-version", "pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json", "tsconfig.web.json",
+    "ghrah-observer-backend/pyproject.toml", "ghrah-observer-backend/hatch_build.py",
+    "ghrah-observer-backend/LICENSES/", "ghrah-observer-backend/src/",
+    "ghrah-observer-web/package.json", "ghrah-observer-web/tsconfig.json",
+    "ghrah-observer-web/build.mts", "ghrah-observer-web/src/",
+    "ghrah-web-style/package.json", "ghrah-web-style/build.mts", "ghrah-web-style/tokens.json",
+    "examples/subject-project-v2/uv-build-constraints.txt",
+    "examples/subject-project-v2/services/observer.toml",
+]
+
+[build]
+tools = ["uv", "python3.15", "node", "pnpm"]
+
+[actions.install-web]
+phase = "prepare"
+cwd = "main"
+argv = ["pnpm", "install", "--offline", "--frozen-lockfile", "--ignore-scripts"]
+
+[actions.backend]
+phase = "build"
+cwd = "main"
+argv = ["uv", "build", "--offline", "--no-sources", "--no-create-gitignore", "--wheel", "--python", "python3.15", "--build-constraints", "examples/subject-project-v2/uv-build-constraints.txt", "--out-dir", "wheels", "ghrah-observer-backend"]
+
+[actions.shell]
+phase = "build"
+needs = ["install-web"]
+cwd = "main"
+argv = ["pnpm", "--dir", "ghrah-observer-web", "run", "build"]
+
+[actions.theme]
+phase = "build"
+needs = ["install-web"]
+cwd = "main"
+argv = ["pnpm", "--dir", "ghrah-web-style", "run", "build"]
+
+[[stage]]
+from = "main/wheels/*.whl"
+to = "lib/observer/"
+
+[[stage]]
+from = "main/examples/subject-project-v2/services/observer.toml"
+to = "services/observer.toml"
+
+[[stage]]
+from = "main/ghrah-observer-web/dist/"
+to = "web/shell/"
+
+[[stage]]
+from = "main/ghrah-web-style/dist/"
+to = "web/theme/"
+
+[packages.ghrah-observer-backend]
+version = "0.1.0-alpha.0"
+revision = 4
+summary = "Observer 服务实现和发布接口"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+requires = [{ id = "ghrah-kernel", version = "=0.1.0-alpha.0" }]
+files = [
+  { path = "lib/observer/*.whl", name = "wheel", format = "wheel" },
+  { path = "services/observer.toml", format = "ghrah-service" },
+]
+
+[packages.ghrah-observer]
+version = "0.3.0-alpha.0"
+revision = 2
+summary = "带默认主题的 Observer Web 壳"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+requires = [{ id = "ghrah-observer-backend", version = "=0.1.0-alpha.0", revision = 3 }]
+files = [
+  { path = "web/shell/", export = "shell", format = "web-assets", members = ["index.html", "app.js", "style.css", "vue.js"] },
+  { path = "web/theme/", export = "style", format = "web-assets", members = ["theme.css", "tokens.json"] },
+]

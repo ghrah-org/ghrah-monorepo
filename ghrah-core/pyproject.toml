@@ -22,4 +22,4 @@ only-include = ["src"]
 sources = ["src"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"core-management.toml" = "core-management.toml"
+"core-abilities.toml" = "ghrah/core-abilities.toml"
