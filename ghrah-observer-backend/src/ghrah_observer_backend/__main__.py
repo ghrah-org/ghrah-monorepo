@@ -64,7 +64,7 @@ async def run() -> None:
             await web.TCPSite(runner, "127.0.0.1", config.get("port", 0)).start()
             host, port = runner.addresses[0]
             url = f"http://{host}:{port}"
-            embedded.public_url = url
+            embedded.bind_public_url(url)
 
             def open_registry(context: ProviderContext, path: str) -> dict:
                 if path != "/":

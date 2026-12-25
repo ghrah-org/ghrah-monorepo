@@ -19,6 +19,7 @@ class _FakeService:
     def __init__(self, root: Path) -> None:
         self.config = EvolutionConfig(root=root)
         self.created: dict[str, Any] | None = None
+        self.interface_base: str | None = None
 
     def create(self, **kwargs: Any) -> dict[str, Any]:
         self.created = dict(kwargs)
@@ -62,6 +63,7 @@ class _FakeService:
         return {"task_id": task_id, "job": "started"}
 
     async def list_trajectories(self, **kwargs: Any) -> list[dict[str, Any]]:
+        self.interface_base = kwargs.get("interface_url")
         return [{"session_id": "s1", "project_id": "p1", "title": "demo"}]
 
     async def list_abilities(self) -> list[dict[str, Any]]:
@@ -173,3 +175,15 @@ def test_router_contract(tmp_path: Path) -> None:
     artifact = client.get("/api/v1/evolution/tasks/t1/artifacts/task.json")
     assert artifact.status_code == 404
     assert client.get("/api/v1/evolution/config").status_code == 200
+
+
+def test_interface_origin_prefers_observer_origin(tmp_path: Path) -> None:
+    service = _FakeService(tmp_path)
+    app = FastAPI()
+    app.state.interface_origin = "http://127.0.0.1:4112"
+    app.include_router(create_router(service))  # type: ignore[arg-type]
+
+    response = TestClient(app).get("/api/v1/evolution/catalog/trajectories")
+
+    assert response.status_code == 200
+    assert service.interface_base == "http://127.0.0.1:4112"

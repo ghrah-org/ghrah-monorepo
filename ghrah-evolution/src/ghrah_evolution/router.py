@@ -59,6 +59,8 @@ def create_router(
         """取 Observer 源站作轨迹接口 base；不含同源反代的挂载前缀。"""
         if configured := resolved.config.interface_url:
             return configured
+        if origin := getattr(request.app.state, "interface_origin", None):
+            return str(origin)
         url = request.url
         return f"{url.scheme}://{url.netloc}"
 

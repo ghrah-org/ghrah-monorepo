@@ -25,6 +25,7 @@ class _Runtime:
     name: str
     server: Any
     task: asyncio.Task
+    app: Any
 
 
 class EmbeddedModules:
@@ -74,7 +75,7 @@ class EmbeddedModules:
                 else:
                     server.should_exit = True
                     raise RuntimeError(f"原生模块 {name} 未能在启动期限内就绪")
-                self.runtimes[name] = _Runtime(name, server, task)
+                self.runtimes[name] = _Runtime(name, server, task, app)
             except Exception:
                 _LOGGER.exception("原生模块 %s 启动失败", name)
 
@@ -133,6 +134,12 @@ class EmbeddedModules:
                     os.environ.pop(key, None)
                 else:
                     os.environ[key] = value
+
+    def bind_public_url(self, url: str) -> None:
+        """下发 Observer 源站，供内嵌模块回调宿主 HTTP 入口。"""
+        self.public_url = url
+        for runtime in self.runtimes.values():
+            runtime.app.state.interface_origin = url
 
     def handles(self, path: str) -> bool:
         """判断路径是否属于内嵌模块。"""
