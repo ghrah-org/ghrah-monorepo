@@ -16,8 +16,8 @@ from ghrah_evolution.catalog import EvolutionCatalog
 from ghrah_evolution.core import normalize_session
 from ghrah_evolution.interface import InterfaceError, TrajectoryInterface
 
-PROJECT_ID = "p1"
-AGENT_ID = "a1"
+PROJECT_ID = "0123456789abcdef0123456789abcdef"
+AGENT_ID = "fedcba9876543210fedcba9876543210"
 BRANCH_ID = "b1"
 SESSION_ID = f"{PROJECT_ID}:{AGENT_ID}:{BRANCH_ID}"
 
@@ -103,16 +103,40 @@ class _FakeCaller:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.closed: list[str] = []
         self.failure: CoreError | None = None
+        self._paths: dict[str, str] = {}
 
     async def open(self, path: str, *, actions: list[str]) -> str:
         self.opened.append((path, list(actions)))
-        return f"h-{len(self.opened)}"
+        handle = f"h-{len(self.opened)}"
+        self._paths[handle] = path
+        return handle
 
     async def invoke(
         self, handle: str, action: str, args: dict[str, Any], *, timeout_ms: int
     ) -> Any:
+        self._assert_project_scope(action, args, self._paths[handle])
         self.calls.append((action, dict(args)))
         return f"i-{len(self.calls)}"
+
+    def _assert_project_scope(self, action: str, body: dict[str, Any], path: str) -> None:
+        """按 Subject project 资源规则约束动作、资源路径与请求体。"""
+        root = "/scheme/project/default"
+        agents = f"{root}/projects/{PROJECT_ID}/agents"
+        member = f"{agents}/{AGENT_ID}"
+        if action == "project_list":
+            assert (path, body) == (root, {})
+            return
+        assert body.get("project_id") == PROJECT_ID
+        if action == "project_agent_list":
+            assert path == agents
+            return
+        assert body.get("agent_id") == AGENT_ID
+        assert path == member
+        assert action in {
+            "project_agent_chain_branches",
+            "project_agent_chain_history",
+            "project_agent_chain_turn",
+        }
 
     async def wait(self, invocation: Any, *, timeout_ms: int) -> Any:
         if self.failure is not None:
@@ -152,8 +176,18 @@ def test_list_branches_reads_projects_agents_and_branch_counts() -> None:
     assert [record["project_name"] for record in records] == ["项目一"]
     assert records[0]["agent_name"] == "助手"
     assert records[0]["branch"]["branch_id"] == BRANCH_ID
-    assert {path for path, _ in caller.opened} == {"/scheme/project/default"}
-    assert caller.calls[0] == ("project_list", {})
+    root = "/scheme/project/default"
+    agents = f"{root}/projects/{PROJECT_ID}/agents"
+    member = f"{agents}/{AGENT_ID}"
+    assert {path for path, _ in caller.opened} == {root, agents, member}
+    assert caller.calls == [
+        ("project_list", {}),
+        ("project_agent_list", {"project_id": PROJECT_ID}),
+        (
+            "project_agent_chain_branches",
+            {"project_id": PROJECT_ID, "agent_id": AGENT_ID},
+        ),
+    ]
     assert caller.closed  # 每次打开都在结束时关闭
 
 
@@ -169,13 +203,24 @@ def test_catalog_lists_trajectories_from_interface() -> None:
 
 def test_resolve_pages_history_and_writes_readable_snapshot(tmp_path: Path) -> None:
     catalog = EvolutionCatalog()
+    caller = _FakeCaller()
     items = asyncio.run(
         catalog.resolve_trajectories(
             selections=((PROJECT_ID, SESSION_ID),),
-            interface=_interface(),
+            interface=_interface(caller),
             snapshot_root=tmp_path,
         )
     )
+    chain_calls = [
+        (action, body) for action, body in caller.calls if action.startswith("project_agent_chain_")
+    ]
+    assert {action for action, _ in chain_calls} == {
+        "project_agent_chain_branches",
+        "project_agent_chain_history",
+        "project_agent_chain_turn",
+    }
+    assert all(body["project_id"] == PROJECT_ID for _, body in chain_calls)
+    assert any(body.get("before") for action, body in chain_calls if action.endswith("history"))
     assert len(items) == 1
     snapshot = items[0]
     assert snapshot.node_count == 4
