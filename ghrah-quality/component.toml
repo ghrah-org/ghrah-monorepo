@@ -55,4 +55,4 @@ path = "assets"
 [artifacts.quality]
 kind = "assets"
 format = "ghrah-service"
-path = "ghrah-quality/quality.toml"
+path = "quality.toml"
