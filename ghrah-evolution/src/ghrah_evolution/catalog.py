@@ -15,13 +15,18 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote, urlparse
 
 import yaml
 
+from ghrah_evolution.interface import InterfaceError, TrajectoryInterface
+from ghrah_evolution.project_directory import SqliteProjectDirectory
+from ghrah_evolution.snapshot import snapshot_directory
+
 __all__ = ["CatalogError", "EvolutionCatalog", "SqliteProjectDirectory", "TrajectoryItem"]
+
+INTERFACE_PLACEHOLDER = Path("<observer>")
 
 
 class CatalogError(ValueError):
@@ -97,41 +102,6 @@ def _ability_names(nodes: list[sqlite3.Row]) -> tuple[str, ...]:
     return tuple(sorted(names))
 
 
-class SqliteProjectDirectory:
-    """从 Subject 权威库只读枚举项目，提供目录所需的最小记录形状。"""
-
-    def __init__(self, path: Path) -> None:
-        """记录 Subject 数据库路径。"""
-        self._path = path
-
-    async def list(self, *, archived: bool = False) -> list[Any]:
-        """列出未删除项目；归档项目仅在调用者明确要求时包含。"""
-        if not self._path.is_file():
-            return []
-        source = self._path.resolve().as_uri() + "?mode=ro"
-        connection = sqlite3.connect(source, uri=True)
-        connection.row_factory = sqlite3.Row
-        try:
-            rows = connection.execute(
-                "SELECT project_id, name, project_root_locator, archived_at, deleted_at, "
-                "status FROM subject_projects WHERE deleted_at IS NULL "
-                "ORDER BY project_id"
-            ).fetchall()
-        finally:
-            connection.close()
-        return [
-            SimpleNamespace(
-                project_id=str(row["project_id"]),
-                name=str(row["name"]),
-                project_root_locator=str(row["project_root_locator"] or ""),
-            )
-            for row in rows
-            if row["status"] != "deleted"
-            and row["archived_at"] is None
-            and (archived or row["status"] != "archived")
-        ]
-
-
 class EvolutionCatalog:
     """只读目录查询；轨迹由 Subject 直接读取 action-chain SQLite。"""
 
@@ -152,7 +122,13 @@ class EvolutionCatalog:
             project_store = self._project_store_provider()
         return project_store
 
-    async def list_trajectories(self) -> list[TrajectoryItem]:
+    async def list_trajectories(
+        self,
+        *,
+        interface: TrajectoryInterface | None = None,
+    ) -> list[TrajectoryItem]:
+        if interface is not None:
+            return [item for _, item in await self._interface_records(interface)]
         project_store = self._project_store_value()
         if project_store is None:
             raise CatalogError("轨迹目录需要 ProjectStore")
@@ -181,6 +157,8 @@ class EvolutionCatalog:
         session_ids: tuple[str, ...] = (),
         *,
         selections: tuple[tuple[str, str], ...] = (),
+        interface: TrajectoryInterface | None = None,
+        snapshot_root: Path | None = None,
     ) -> list[TrajectoryItem]:
         """解析轨迹选择，支持同一任务聚合多个 project。
 
@@ -189,6 +167,13 @@ class EvolutionCatalog:
         """
         if not session_ids and not selections:
             raise CatalogError("至少选择一条轨迹链")
+        if interface is not None:
+            return await self._resolve_via_interface(
+                interface,
+                session_ids=session_ids,
+                selections=selections,
+                snapshot_root=snapshot_root,
+            )
         all_items = await self.list_trajectories()
         if selections:
             by_key = {(item.project_id, item.session_id): item for item in all_items}
@@ -215,6 +200,79 @@ class EvolutionCatalog:
         if missing:
             raise CatalogError(f"轨迹不存在: {', '.join(missing)}")
         return [by_session[session_id] for session_id in session_ids]
+
+    async def _interface_records(
+        self, interface: TrajectoryInterface
+    ) -> list[tuple[dict[str, Any], TrajectoryItem]]:
+        """读取 Observer 接口上的全部轨迹分支及其目录信息。"""
+        try:
+            records = await interface.listing()
+        except InterfaceError as exc:
+            raise CatalogError(str(exc)) from exc
+        items: list[tuple[dict[str, Any], TrajectoryItem]] = []
+        for record in records:
+            item = TrajectoryItem(
+                session_id=str(record["session_id"]),
+                project_id=str(record["project_id"]),
+                project_name=str(record.get("project_name") or ""),
+                branch_id=str(record["branch_id"]),
+                title=str(record["title"]),
+                node_count=int(record["node_count"]),
+                started_at=str(record["started_at"]),
+                updated_at=str(record["updated_at"]),
+                ability_names=(),
+                source_db=INTERFACE_PLACEHOLDER,
+            )
+            items.append((record, item))
+        return items
+
+    async def _resolve_via_interface(
+        self,
+        interface: TrajectoryInterface,
+        *,
+        session_ids: tuple[str, ...],
+        selections: tuple[tuple[str, str], ...],
+        snapshot_root: Path | None,
+    ) -> list[TrajectoryItem]:
+        """把选中的分支拉取成会话快照，供后续阶段只读消费。"""
+        records = await self._interface_records(interface)
+        by_key = {(item.project_id, item.session_id): (record, item) for record, item in records}
+        keys = list(selections) or [(item.project_id, item.session_id) for _, item in records]
+        if selections:
+            missing = [f"{pid}/{sid}" for pid, sid in selections if (pid, sid) not in by_key]
+            if missing:
+                raise CatalogError(f"轨迹不存在: {', '.join(missing)}")
+        elif session_ids:
+            by_session = {}
+            for _, item in records:
+                by_session.setdefault(item.session_id, item)
+            missing = [session_id for session_id in session_ids if session_id not in by_session]
+            if missing:
+                raise CatalogError(f"轨迹不存在: {', '.join(missing)}")
+            keys = [(by_session[sid].project_id, sid) for sid in session_ids]
+        directory = snapshot_directory(snapshot_root or Path.cwd())
+        selected = [by_key[key] for key in keys]
+        try:
+            snapshots = await interface.snapshots(directory, [record for record, _ in selected])
+        except InterfaceError as exc:
+            raise CatalogError(str(exc)) from exc
+        resolved: list[TrajectoryItem] = []
+        for (_, item), snapshot in zip(selected, snapshots, strict=True):
+            resolved.append(
+                TrajectoryItem(
+                    session_id=item.session_id,
+                    project_id=item.project_id,
+                    project_name=item.project_name,
+                    branch_id=item.branch_id,
+                    title=snapshot.title,
+                    node_count=snapshot.node_count,
+                    started_at=snapshot.started_at,
+                    updated_at=snapshot.updated_at,
+                    ability_names=snapshot.ability_names,
+                    source_db=snapshot.path,
+                )
+            )
+        return resolved
 
     def list_abilities(self) -> list[dict[str, Any]]:
         latest: dict[str, dict[str, Any]] = {}

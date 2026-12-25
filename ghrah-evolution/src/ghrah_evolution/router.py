@@ -70,8 +70,15 @@ def create_router(
         }
 
     @router.get("/catalog/trajectories")
-    async def list_trajectories(limit: int = 200, offset: int = 0) -> list[dict[str, Any]]:
-        return await _call(resolved.list_trajectories, limit=limit, offset=offset)
+    async def list_trajectories(
+        request: Request, limit: int = 200, offset: int = 0
+    ) -> list[dict[str, Any]]:
+        return await _call(
+            resolved.list_trajectories,
+            limit=limit,
+            offset=offset,
+            interface_url=str(request.base_url),
+        )
 
     @router.get("/catalog/abilities")
     async def list_abilities() -> list[dict[str, Any]]:
@@ -98,7 +105,7 @@ def create_router(
         )
 
     @router.post("/tasks", status_code=status.HTTP_201_CREATED)
-    async def create_task(body: CreateTaskBody) -> dict[str, Any]:
+    async def create_task(request: Request, body: CreateTaskBody) -> dict[str, Any]:
         if body.mode is not None and body.mode not in {"ingest", "full"}:
             raise HTTPException(status_code=400, detail="mode 只能是 ingest 或 full")
         if body.selections or body.session_ids:
@@ -112,6 +119,7 @@ def create_router(
                 model_endpoint=body.model_endpoint,
                 task_id=body.task_id,
                 mode=body.mode,
+                interface_url=str(request.base_url),
             )
         if body.source_db and body.ability_root:
             return await _call(

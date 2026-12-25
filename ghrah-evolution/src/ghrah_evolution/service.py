@@ -38,6 +38,7 @@ from ghrah_evolution.core import (
 )
 from ghrah_evolution.core.domain.errors import EvolutionError, TaskStateError
 from ghrah_evolution.core.tasks.report import build_report_from_states
+from ghrah_evolution.interface import TrajectoryInterface
 from ghrah_evolution.service_ability import (
     _ability_base,
     _check_report,
@@ -89,7 +90,7 @@ class EvolutionService:
         self.config = config
         self._jobs: dict[str, asyncio.Task[None]] = {}
         self._cancel_events: dict[str, threading.Event] = {}
-        self._trajectory_cache: tuple[float, list[dict[str, Any]]] | None = None
+        self._trajectory_cache: tuple[str, float, list[dict[str, Any]]] | None = None
         if project_store is None and project_store_provider is None:
             default_db = (
                 config.subject_db or Path.home() / ".ghrah" / "workbench" / "data" / "subject.db"
@@ -187,7 +188,9 @@ class EvolutionService:
         model_endpoint: str | None = None,
         task_id: str | None = None,
         mode: str | None = None,
+        interface_url: str | None = None,
     ) -> dict[str, Any]:
+        base = interface_url or self.config.interface_url
         selection_ids = tuple(dict.fromkeys(session_ids or []))
         selection_pairs = tuple(
             (str(item["project_id"]), str(item["session_id"])) for item in (selections or [])
@@ -195,6 +198,8 @@ class EvolutionService:
         trajectories = await self.catalog.resolve_trajectories(
             selection_ids,
             selections=selection_pairs,
+            interface=TrajectoryInterface(base) if base else None,
+            snapshot_root=self.config.root,
         )
         selected_ability = self.catalog.resolve_ability(ability_full_name)
         package_root = Path(str(selected_ability["package_root"]))
@@ -240,10 +245,15 @@ class EvolutionService:
         *,
         limit: int = 200,
         offset: int = 0,
+        interface_url: str | None = None,
     ) -> list[dict[str, Any]]:
+        base = interface_url or self.config.interface_url
         now = time.monotonic()
-        if self._trajectory_cache is None or now - self._trajectory_cache[0] > 10:
-            items = await self.catalog.list_trajectories()
+        cache = self._trajectory_cache
+        if cache is None or cache[0] != base or now - cache[1] > 10:
+            items = await self.catalog.list_trajectories(
+                interface=TrajectoryInterface(base) if base else None
+            )
             payload = [
                 {
                     "session_id": item.session_id,
@@ -259,8 +269,8 @@ class EvolutionService:
                 }
                 for item in items
             ]
-            self._trajectory_cache = (now, payload)
-        payload = self._trajectory_cache[1]
+            self._trajectory_cache = (base, now, payload)
+        payload = self._trajectory_cache[2]
         start = max(0, offset)
         return payload[start : start + max(1, min(limit, 500))]
 
@@ -268,7 +278,23 @@ class EvolutionService:
         return self.catalog.list_abilities()
 
     def list_models(self) -> list[dict[str, Any]]:
-        """返回已装配的受管模型端点；未配置真实端点时不伪造模型。"""
+        """返回 Agentconf 中可执行的 Chat Completions 端点；库不可读时退回静态配置。"""
+        from ghrah_evolution.model_endpoints import EndpointResolutionError, list_chat_endpoints
+
+        try:
+            items = list_chat_endpoints(self.config.agentconf_db)
+        except EndpointResolutionError:
+            logger.exception("读取 Agentconf 端点目录失败，退回静态模型配置")
+            items = []
+        if items:
+            return [
+                {
+                    "name": item["name"],
+                    "model_name": item["model_name"],
+                    "api_format": item["api_format"],
+                }
+                for item in items
+            ]
         if not self.config.model_chat_completions_url or not self.config.model_name:
             return []
         return [
@@ -474,26 +500,51 @@ class EvolutionService:
         event.set()
         return {"task_id": task_id, "cancelled": True}
 
+    def _chat_target(self, endpoint: str) -> tuple[str, str, str | None]:
+        """把任务所选端点名解析为可直接提交的完整地址、模型名与密钥。"""
+        from ghrah_evolution.model_endpoints import EndpointResolutionError, resolve_chat_endpoint
+
+        if not endpoint:
+            raise EvolutionError("未选择模型端点，无法执行演化推理")
+        try:
+            resolved = resolve_chat_endpoint(self.config.agentconf_db, endpoint)
+        except EndpointResolutionError as exc:
+            static = self.config.model_chat_completions_url
+            if static and self.config.model_name == endpoint:
+                return static, endpoint, None
+            raise EvolutionError(str(exc)) from exc
+        return resolved.url, resolved.model, resolved.api_key
+
+    def _default_endpoint(self) -> str:
+        """未显式选择时取 Agentconf 中第一个可执行端点。"""
+        items = self.list_models()
+        if items:
+            return str(items[0]["name"])
+        return str(self.config.model_name or "")
+
     def _run_sync(self, task_id: str) -> None:
         with self._store() as store:
             context = store.get_context(task_id).context
         request = context.get("request") or {}
-        endpoint = str(request.get("model_endpoint") or self.config.model_name or "").strip()
+        endpoint = str(request.get("model_endpoint") or "").strip()
         mode = str(request.get("mode") or self.config.mode)
         cancel_event = self._cancel_events.get(task_id) or threading.Event()
-        logger.info("[evolution:%s] run start mode=%s endpoint=%s", task_id, mode, endpoint)
         try:
+            url, model, api_key = self._chat_target(endpoint or self._default_endpoint())
+            logger.info(
+                "[evolution:%s] run start mode=%s endpoint=%s model=%s",
+                task_id,
+                mode,
+                endpoint or model,
+                model,
+            )
             from ghrah_evolution.core.prompts.gateway import GatewayChatFormat
 
-            configured = self.config.model_name
-            if configured and endpoint and configured != endpoint:
-                raise EvolutionError(f"未装配模型端点: {endpoint}")
-            if not self.config.model_chat_completions_url or not configured:
-                raise EvolutionError("未装配受管模型端点，无法执行演化推理")
             chat_format = GatewayChatFormat(
                 self.config.gateway_db or (self.config.root / "gateway.sqlite3"),
-                url=self.config.model_chat_completions_url,
-                model=configured,
+                url=url,
+                model=model,
+                api_key=api_key,
                 api_key_env=self.config.model_api_key_env,
             )
             completion = ChatFormatCompletion(chat_format)

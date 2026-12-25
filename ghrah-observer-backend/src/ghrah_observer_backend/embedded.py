@@ -114,6 +114,7 @@ class EmbeddedModules:
                 "GHRAH_EVOLUTION_MODEL_CHAT_COMPLETIONS_URL": item.get("chat_completions_url"),
                 "GHRAH_EVOLUTION_MODEL_NAME": item.get("model_name"),
                 "GHRAH_EVOLUTION_MODEL_API_KEY_ENV": item.get("model_api_key_env"),
+                "GHRAH_EVOLUTION_AGENTCONF_DB": item.get("agentconf_db_path"),
             }
         )
         if roots := item.get("ability_roots"):

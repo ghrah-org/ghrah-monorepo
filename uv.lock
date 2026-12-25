@@ -378,6 +378,7 @@ name = "ghrah-evolution"
 version = "0.3.0a0"
 source = { editable = "ghrah-evolution" }
 dependencies = [
+    { name = "agentconf" },
     { name = "fastapi" },
     { name = "ghrah-core" },
     { name = "ghrah-model-gateway" },
@@ -390,6 +391,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "agentconf", specifier = ">=0.4.0,<0.5" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "ghrah-core", editable = "ghrah-core" },
     { name = "ghrah-model-gateway", editable = "ghrah-model-gateway" },

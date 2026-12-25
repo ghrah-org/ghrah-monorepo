@@ -37,6 +37,8 @@ class EvolutionConfig:
     model_chat_completions_url: str | None = None
     model_name: str | None = None
     model_api_key_env: str | None = None
+    agentconf_db: Path | None = None
+    interface_url: str | None = None
 
     @classmethod
     def from_env(cls) -> EvolutionConfig:
@@ -90,7 +92,15 @@ class EvolutionConfig:
                 or os.environ.get("GHRAH_MODEL_API_KEY_ENV")
                 or None
             ),
+            agentconf_db=_optional_path(os.environ.get("GHRAH_EVOLUTION_AGENTCONF_DB")),
+            interface_url=os.environ.get("GHRAH_EVOLUTION_INTERFACE_URL") or None,
         )
+
+
+def _optional_path(value: str | None) -> Path | None:
+    """把可选环境变量读成绝对路径；空值表示交给调用方决定默认位置。"""
+    text = (value or "").strip()
+    return Path(text).expanduser().resolve() if text else None
 
 
 def _ensure_within(path: Path, roots: tuple[Path, ...], label: str) -> None:

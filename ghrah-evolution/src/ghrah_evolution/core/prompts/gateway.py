@@ -29,6 +29,7 @@ class GatewayChatFormat(ChatFormat):
         url: str | None = None,
         model: str | None = None,
         api_key_env: str | None = None,
+        api_key: str | None = None,
         max_output_tokens: int = 8192,
         timeout_seconds: int = 120,
         transport: Any | None = None,
@@ -39,6 +40,7 @@ class GatewayChatFormat(ChatFormat):
         self._url = url
         self._model = model or "managed-model"
         self._api_key_env = api_key_env
+        self._api_key = api_key
         self._max_output_tokens = max_output_tokens
         self._timeout_seconds = timeout_seconds
         self._transport = transport
@@ -79,7 +81,9 @@ class GatewayChatFormat(ChatFormat):
             import httpx2
 
             client = httpx2.AsyncClient()
-            api_key = os.environ.get(self._api_key_env) if self._api_key_env else None
+            api_key = self._api_key or (
+                os.environ.get(self._api_key_env) if self._api_key_env else None
+            )
             from ghrah_model_gateway import ChatCompletionsTransport
 
             transport = ChatCompletionsTransport(client, self._url, self._model, api_key=api_key)
