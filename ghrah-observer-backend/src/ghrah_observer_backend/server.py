@@ -58,6 +58,8 @@ def application(
     lenders: frozenset[str] = frozenset(),
     adapters: Adapters | None = None,
     programs: Adapters | None = None,
+    borrow_hosts: frozenset[str] = frozenset(),
+    borrow_programs: frozenset[str] = frozenset(),
 ) -> web.Application:
     """提供 Web 壳、组件产物、目录和动态路由。"""
     app = web.Application(client_max_size=DEFAULT_REQUEST_BODY_BYTES)
@@ -104,6 +106,8 @@ def application(
             adapters=bindings,
             programs=tuple(launchers),
             displays=displays,
+            borrow_hosts=borrow_hosts,
+            borrow_programs=borrow_programs,
         ),
     )
     app.router.add_get("/desktop", index)

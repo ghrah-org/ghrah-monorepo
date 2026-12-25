@@ -20,7 +20,7 @@ class ApplicationInstance:
 
 
 class Role(StrEnum):
-    """实体创建时确定的结构角色。原生顶层没有 Web 内容槽。"""
+    """实体创建时确定的结构角色。原生顶层没有自有 Web 内容槽，仅可接纳借入项。"""
 
     WINDOW = "window/v1"
     SINGLE_WINDOW = "single-window/v1"
@@ -95,8 +95,8 @@ def _check_loans(
         if location.slot != "guest":
             continue
         host = surfaces.get(location.parent)
-        if host is None or host.role is not Role.WINDOW or len(items) != 1:
-            raise ValueError("仅普通窗口可以接纳单项外借内容")
+        if host is None or host.role not in (Role.WINDOW, Role.NATIVE_WINDOW) or len(items) != 1:
+            raise ValueError("仅普通窗口和原生窗口可以接纳单项外借内容")
         if items[0] not in guests or surfaces[items[0]].owner == host.owner:
             raise ValueError("跨实例挂载必须有唯一接纳")
 

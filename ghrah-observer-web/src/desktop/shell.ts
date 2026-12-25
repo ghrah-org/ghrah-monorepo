@@ -30,7 +30,7 @@ function statusMessage(session: Session) {
   ]);
 }
 
-function useContent(session: Session, loans: ReturnType<typeof useLoans>) {
+function useContent(session: Session, loans: ReturnType<typeof useLoans>, selected: Map<string, string>) {
   const base = createHost(session.api);
   const views = useViews(base, t);
   watch(session.snapshot, snapshot => views.update(snapshot ? activeNodes(snapshot) : [], snapshot?.desktop,
@@ -43,10 +43,21 @@ function useContent(session: Session, loans: ReturnType<typeof useLoans>) {
       contentId: { type: String, required: true },
     },
     setup(props) {
+      const containingWindow = () => session.snapshot.value?.windows.find(win =>
+        win.tabs.some(tab => tab.id === props.contentId));
       const host = Object.freeze({
         ...base, contentId: props.contentId,
         get borrowed() {
           return session.snapshot.value?.windows.some(win => win.guest?.surface === props.contentId);
+        },
+        get hosting() {
+          return !!containingWindow()?.guest;
+        },
+        quote(text: string) {
+          const win = containingWindow();
+          if (!win?.guest) return false;
+          const accept = loans.quote(win.guest, props.contentId, () => selected.get(win.id));
+          return accept ? accept(text) : false;
         },
         offer: (value: ObserverOffer) => loans.offer(props.contentId, value),
       });
@@ -97,7 +108,7 @@ export const Desktop = defineComponent({
     const { session, wm, entries, controls, selected, windows } = useDesktop();
     const settings = usePreferences();
     const loans = useLoans(session);
-    const Content = useContent(session, loans);
+    const Content = useContent(session, loans, selected);
     return () => {
       const list = entries.value;
       const byWindow = new Map(windows.value.map(win => [win.id, win]));
@@ -114,7 +125,8 @@ export const Desktop = defineComponent({
           // 先更新所有窗口目标，再移动独立内容。移入新窗和归还时复用同一份组件状态。
           h(Fragment, windows.value.map(win =>
             application(byEntry.get(win.entry)!, win, wm, selected, session.send, session.writable.value,
-              !win.single && win.entry === editor ? loans.toolbar(win) : null))),
+              !win.single && (win.entry === editor || (session.snapshot.value?.hosts ?? []).includes(win.entry))
+                ? loans.toolbar(win) : null))),
           h(Fragment, list.flatMap(item => item.app?.contents.map(tab => {
             const parent = tab.source?.parent;
             const guest = parent ? byWindow.get(parent)?.guest : undefined;

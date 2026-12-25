@@ -7,15 +7,17 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
-from ghrah_observer_backend.catalog import Catalog, Node
+from ghrah_observer_backend.catalog import Catalog, Node, Program
+from ghrah_observer_backend.desktop.native import Operation, Signal, WindowEvent
 from ghrah_observer_backend.desktop.protocol import dispatch, encode
 from ghrah_observer_backend.desktop.state import EDITOR, Desktop
-from ghrah_observer_backend.desktop.topology import Topology
+from ghrah_observer_backend.desktop.topology import Role, Topology
 from ghrah_observer_backend.desktop.tree import Location
 
 SOURCE = Node("project", "a", "subject", "1" * 32, "/components/subject/project.js", "main", None)
 OTHER = Node("other", "b", "other", "2" * 32, "/components/other/other.js", "main", None)
 CATALOG = Catalog(1, (SOURCE, OTHER))
+HOST = Node("host", "c", "host", "3" * 32, "/components/host/host.js", "main", None)
 SAMPLE = Path(__file__).parents[2] / "contracts/observer/desktop-loan.json"
 
 
@@ -188,3 +190,42 @@ def test_other_desktop_and_late_confirmation_cannot_reclaim_content():
     assert closed.topology.attachment.children_of(window, "guest") == (room,)
     returned = _send(d, "return", room, binding=binding)
     assert not returned.loans and returned.attachment.parent_of(room) is None
+
+
+def test_configured_hosts_accept_room_and_native_guest_is_allowed():
+    d = Desktop(
+        Catalog(1, (SOURCE, HOST)), lenders=frozenset({"subject"}), borrow_hosts=frozenset({"host"})
+    )
+    _, home, room = _launch(d, SOURCE.publication)
+    _, window, _ = _launch(d, HOST.publication)
+    t = _lend(d, room, home, window)
+    assert t.attachment.children_of(window, "guest") == (room,)
+    payload = encode(d.snapshot())
+    assert payload["hosts"] == [HOST.publication]
+    assert payload["lenders"] == [SOURCE.publication]
+
+    program = Program("4" * 32, "Blender")
+    native = Desktop(
+        Catalog(1, (SOURCE,), (program,)),
+        native_entries=frozenset({program.publication}),
+        lenders=frozenset({"subject"}),
+        borrow_programs=frozenset({"Blender"}),
+    )
+    _send(native, "launch", SOURCE.publication)
+    _send(native, "launch", program.publication)
+    owner = next(
+        a.id for a in native.snapshot().topology.instances if a.entry == SOURCE.publication
+    )
+    native_app = next(
+        a.id for a in native.snapshot().topology.instances if a.entry == program.publication
+    )
+    assert native.observe(native_app, Signal.STARTED) is None
+    assert native.observe(native_app, WindowEvent(1, Operation.MAP, 1, "Blender")) is None
+    snap = native.snapshot()
+    host = snap.topology.owned_by(native_app, Role.NATIVE_WINDOW)[0]
+    home = snap.topology.windows_of(owner)[0]
+    room = snap.topology.owned_by(owner, Role.CONTENT)[0]
+    t = _lend(native, room, home, host)
+    assert t.attachment.children_of(host, "guest") == (room,)
+    payload = encode(native.snapshot())
+    assert payload["hosts"] == [program.publication]

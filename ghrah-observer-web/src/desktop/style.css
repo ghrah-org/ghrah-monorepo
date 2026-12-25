@@ -15,7 +15,7 @@
 }
 .obs-desktop.compact { --tile: 34px; }
 .obs-landscape { position: absolute; z-index: -1; width: 100%; height: 100%; }
-:is(.obs-bar, .obs-title, .obs-tabs, .obs-launcher, .obs-dock, .obs-settings, .obs-shortcuts) button {
+:is(.obs-bar, .obs-title, .obs-tabs, .obs-hostbar, .obs-launcher, .obs-dock, .obs-settings, .obs-shortcuts) button {
   font: inherit;
   color: inherit;
   background: transparent;
@@ -31,7 +31,7 @@
 :is(.obs-bar, .obs-launcher, .obs-dock, .obs-shortcuts) button:is(:hover, [aria-expanded="true"]) {
   background: #ffffff21;
 }
-:is(.obs-bar, .obs-title, .obs-tabs, .obs-launcher, .obs-dock, .obs-settings, .obs-shortcuts) button:disabled {
+:is(.obs-bar, .obs-title, .obs-tabs, .obs-hostbar, .obs-launcher, .obs-dock, .obs-settings, .obs-shortcuts) button:disabled {
   opacity: .5;
   cursor: default;
 }
@@ -177,7 +177,12 @@
 .obs-title button:hover, .obs-settings button:hover { background: #8195a72f; }
 .obs-title button:last-child:hover { color: white; background: #bc4141; }
 .obs-window:has(> .obs-tabs) { grid-template-rows: 36px 32px minmax(0, 1fr); }
+.obs-window.has-hostbar { grid-template-rows: 36px auto minmax(0, 1fr); }
 .obs-content { min-width: 0; overflow: hidden; }
+.obs-content > .obs-display { height: 100%; }
+.obs-hostbar { display: flex; align-items: center; gap: 8px; padding: 4px 8px; font-size: 12px;
+  background: light-dark(#eef1f4, #252c33); border-bottom: 1px solid #687d901f; }
+.obs-hostbar select { max-width: 180px; font: inherit; border-radius: 6px; padding: 3px; }
 .obs-view { height: 100%; overflow: auto; }
 .obs-native { display: grid; place-content: center; justify-items: center; gap: 8px; padding: 16px; text-align: center; }
 .obs-native span { opacity: .75; }

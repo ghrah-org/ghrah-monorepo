@@ -120,6 +120,12 @@ class Candidate:
             raise StaleTargetError
         return item
 
+    def _host(self, key: str) -> DesktopSurface:
+        item = self._items.get(key)
+        if item is None or item.role not in (Role.WINDOW, Role.NATIVE_WINDOW):
+            raise StaleTargetError
+        return item
+
     def add_tab(self, window: str) -> None:
         """为普通窗口创建同来源的新内容。"""
         content = self._create(self._window(window).owner, Role.CONTENT)
@@ -200,7 +206,7 @@ class Candidate:
         source, dest = action.source, action.destination
         if source.slot != "tabs" or dest.slot != "guest" or self._slots.get(dest):
             raise StaleTargetError
-        host = self._window(dest.parent)
+        host = self._host(dest.parent)
         owner = self._detach(key, source)
         if host.owner == owner or (self._items[key].publication, host.publication) not in allowed:
             raise StaleTargetError

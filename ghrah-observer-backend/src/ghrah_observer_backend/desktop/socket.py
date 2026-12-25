@@ -26,6 +26,8 @@ async def serve_desktop(
     adapters: Adapters,
     programs: tuple[Program, ...],
     displays: Displays,
+    borrow_hosts: frozenset[str] = frozenset(),
+    borrow_programs: frozenset[str] = frozenset(),
 ) -> web.WebSocketResponse:
     """一个连接一张桌面。会话状态变化即推送，无需等待下一次结构修订。"""
     if request.headers.get("Origin") != f"{request.scheme}://{request.host}":
@@ -35,7 +37,13 @@ async def serve_desktop(
     close_code = 1000
     catalog = replace(registry.catalog(), programs=programs)
     native = frozenset(catalog.roots.intersection(adapters))
-    desktop = Desktop(catalog, lenders=lenders, native_entries=native)
+    desktop = Desktop(
+        catalog,
+        lenders=lenders,
+        native_entries=native,
+        borrow_hosts=borrow_hosts,
+        borrow_programs=borrow_programs,
+    )
     outgoing: asyncio.Queue[dict[str, object]] = asyncio.Queue(maxsize=MAX_PENDING)
 
     async def send() -> None:

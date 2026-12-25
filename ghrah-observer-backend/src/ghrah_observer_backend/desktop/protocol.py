@@ -183,13 +183,15 @@ def encode(
         "revision": snapshot.revision,
         **structure(snapshot),
         "editor": bool(snapshot.lenders),
-        "lenders": sorted(source for source, _ in snapshot.allowed),
+        "lenders": sorted({source for source, _ in snapshot.allowed}),
         "loans": [asdict(loan) for loan in snapshot.topology.loans],
         "native": sorted(snapshot.native_entries),
         "sessions": [_session(session, streams or {}) for session in snapshot.sessions],
     }
     if snapshot.catalog.programs:
         result["programs"] = [asdict(p) for p in snapshot.catalog.programs]
+    if snapshot.hosts:
+        result["hosts"] = sorted(snapshot.hosts)
     if launch_failed is not None:
         result["launchFailed"] = launch_failed
     if receipt is not None:

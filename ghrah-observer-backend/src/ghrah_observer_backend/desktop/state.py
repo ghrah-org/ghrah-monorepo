@@ -51,6 +51,8 @@ class Snapshot:
     lenders: frozenset[str] = frozenset()
     native_entries: frozenset[str] = frozenset()
     sessions: tuple[NativeSession, ...] = ()
+    borrow_hosts: frozenset[str] = frozenset()
+    borrow_programs: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         native = {a.id for a in self.topology.instances if a.entry in self.native_entries}
@@ -83,14 +85,35 @@ class Snapshot:
 
     @property
     def allowed(self) -> frozenset[tuple[str, str]]:
-        """将发行版允许的来源绑定到本次目录中的精确根发布。"""
-        return frozenset(
-            (n.publication, EDITOR)
+        """将发行版允许的来源绑定到本次目录中的精确根发布和接纳入口。"""
+        sources = frozenset(
+            n.publication
             for n in self.catalog.nodes
             if n.parent is None
             and n.component in self.lenders
             and n.publication not in self.native_entries
         )
+        hosts = set(self.hosts)
+        if self.lenders:
+            hosts.add(EDITOR)
+        return frozenset((source, host) for source in sources for host in hosts)
+
+    @property
+    def hosts(self) -> frozenset[str]:
+        """发行版显式允许接纳 Room 的外部窗口入口。"""
+        nodes = {
+            n.publication
+            for n in self.catalog.nodes
+            if n.parent is None
+            and n.component in self.borrow_hosts
+            and n.publication not in self.native_entries
+        }
+        programs = {
+            program.publication
+            for program in self.catalog.programs
+            if program.title in self.borrow_programs
+        }
+        return frozenset(nodes | programs)
 
 
 def _available(catalog: Catalog, lenders: frozenset[str]) -> set[str]:
@@ -109,6 +132,8 @@ class Desktop:
         *,
         lenders: frozenset[str] = frozenset(),
         native_entries: frozenset[str] = frozenset(),
+        borrow_hosts: frozenset[str] = frozenset(),
+        borrow_programs: frozenset[str] = frozenset(),
     ) -> None:
         if not native_entries.issubset(catalog.roots):
             raise ValueError("原生入口必须是当前目录中的精确根发布")
@@ -120,6 +145,8 @@ class Desktop:
             Topology(uuid4().hex, (), (), {}),
             frozenset(lenders),
             frozenset(native_entries),
+            borrow_hosts=borrow_hosts,
+            borrow_programs=borrow_programs,
         )
 
     def snapshot(self) -> Snapshot:
@@ -143,6 +170,8 @@ class Desktop:
                 current.lenders,
                 entries,
                 active,
+                current.borrow_hosts,
+                current.borrow_programs,
             )
 
     def observe(self, instance: str, fact: NativeFact) -> Rejection | None:

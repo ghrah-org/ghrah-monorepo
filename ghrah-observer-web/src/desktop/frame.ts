@@ -47,20 +47,29 @@ export function application(item: Entry, win: DesktopWindow, wm: Windows, select
   const native = session?.windows.get(win.id);
   const request = waiting(session?.exit) ? session?.exit : native?.close ?? session?.exit;
   const status = session?.phase === "syncing" ? t.syncing : request ? t[request] : t.noPicture;
+  const hostbar = loanControl && (win.native || win.single)
+    ? h("div", { class: "obs-hostbar" }, [loanControl]) : null;
+  const nativeView = hidden ? null : native?.stream ? h(Display, {
+    key: native.stream, token: native.stream, title: native.title || item.title,
+    notice: request ? t[request] : undefined,
+  }) : native ? h("div", { class: "obs-native", role: "status" }, [
+    h("strong", t.nativeWindow), h("span", status),
+  ]) : null;
   return h("section", {
-    key: win.id, class: ["obs-window", { maximized: frame.maximized, front: frame.id === wm.front.value }],
+    key: win.id, class: ["obs-window", {
+      maximized: frame.maximized, front: frame.id === wm.front.value, "has-hostbar": !!hostbar,
+    }],
     "aria-label": native?.title || item.title, hidden, inert: hidden, tabindex: -1,
     style: geometry(frame), "data-window": frame.id,
     onPointerdownCapture: () => wm.raise(frame.id),
     onFocusin: () => { if (!hidden) wm.raise(frame.id); },
   }, [
     titlebar(item, frame, wm, send, writable),
+    hostbar,
     !win.native && !win.single && tabBar(item.app!, win, selected, send, writable, loanControl),
-    native?.stream ? (!hidden && h(Display, {
-      key: native.stream, token: native.stream, title: native.title || item.title,
-      notice: request ? t[request] : undefined,
-    })) : native ? h("div", { class: "obs-native", role: "status" }, [
-      h("strong", t.nativeWindow), h("span", status),
+    win.native ? h("div", { class: ["obs-panes", { paired: !!win.guest }] }, [
+      h("div", { class: "obs-content", id: "obs-slot-" + win.id }, [nativeView]),
+      win.guest && h("aside", { class: "obs-content", "aria-label": t.guest, id: "obs-guest-" + win.id }),
     ]) : h("div", { class: ["obs-panes", { paired: !!win.guest }] }, [
       h("div", { class: "obs-content", id: "obs-slot-" + win.id },
         win.tabs.length ? [] : [h("p", { class: "obs-empty" }, t.emptyWindow)]),

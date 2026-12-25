@@ -6,6 +6,7 @@ import { decodeTopology, readStructure } from "../src/desktop/topology.ts";
 
 const contracts = new URL("../../contracts/observer/", import.meta.url);
 const { entry, structure } = JSON.parse(readFileSync(new URL("native-replay.json", contracts), "utf8"));
+const loanFixture = JSON.parse(readFileSync(new URL("desktop-loan.json", contracts), "utf8"));
 const entries = new Set<string>([entry]);
 const [main, result] = structure.surfaces;
 const [root] = structure.slots;
@@ -26,7 +27,7 @@ test("后端两轮渲染的结构投影保留同一所有者、独立结果窗�
   assert.deepEqual(empty.windows, []);
 });
 
-test("原生窗没有子槽，Web 与原生入口不能混用窗口角色", () => {
+test("未配置接纳的原生窗没有可挂载子槽，Web 与原生入口仍不能混用窗口角色", () => {
   for (const slot of ["tabs", "content", "guest"]) {
     assert.equal(read({ slots: [root, { parent: main.id, slot, children: [] }] }), null);
   }
@@ -34,6 +35,30 @@ test("原生窗没有子槽，Web 与原生入口不能混用窗口角色", () =
   assert.equal(read({ surfaces: [main, { ...result, role: "window/v1" }] }), null);
   assert.equal(readStructure(structure, entries, new Set()), null);
   assert.equal(readStructure(structure, entries, entries, [], entries), null);
+});
+
+test("配置接纳入口的原生窗可以接纳一项外借内容", () => {
+  const program = "a".repeat(32);
+  const nativeLoan = {
+    ...loanFixture,
+    apps: [loanFixture.apps[0], { ...loanFixture.apps[1], entry: program }],
+    surfaces: [
+      loanFixture.surfaces[0], loanFixture.surfaces[1],
+      { ...loanFixture.surfaces[2], publication: program, role: "native-window/v1" },
+    ],
+    slots: [loanFixture.slots[0], loanFixture.slots[1], loanFixture.slots[3]],
+    programs: [{ publication: program, title: "Blender" }],
+    native: [program],
+    sessions: [{
+      instance: loanFixture.apps[1].id, phase: "running", exit: null,
+      windows: [{ surface: loanFixture.surfaces[2].id, mapping: 1, title: "Blender", close: null }],
+    }],
+    hosts: [program],
+  };
+  const current = decodeTopology(JSON.stringify(nativeLoan))!;
+  assert.deepEqual(current.hosts, [program]);
+  assert.equal(current.windows[1]!.native, true);
+  assert.deepEqual(current.windows[1]!.guest, loanFixture.loans[0]);
 });
 
 const snapshot = JSON.parse(readFileSync(new URL("desktop-native.json", contracts), "utf8"));

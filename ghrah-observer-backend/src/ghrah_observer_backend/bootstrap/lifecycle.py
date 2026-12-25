@@ -63,12 +63,25 @@ async def run() -> None:
             not isinstance(key, str) or key not in assets for key in lenders
         ):
             raise ValueError("desktop_lenders 必须为已配置的构件名称列表")
+        borrow_hosts = config.get("desktop_borrow_hosts", [])
+        if not isinstance(borrow_hosts, list) or any(
+            not isinstance(key, str) or key not in assets for key in borrow_hosts
+        ):
+            raise ValueError("desktop_borrow_hosts 必须为已配置的构件名称列表")
+        launchers = programs(config.get("desktop_blender"))
+        borrow_programs = config.get("desktop_borrow_programs", [])
+        if not isinstance(borrow_programs, list) or any(
+            not isinstance(key, str) or key not in launchers for key in borrow_programs
+        ):
+            raise ValueError("desktop_borrow_programs 必须为已配置的原生程序标题列表")
         app = application(
             registry,
             shell,
             theme_css,
             lenders=frozenset(lenders),
-            programs=programs(config.get("desktop_blender")),
+            programs=launchers,
+            borrow_hosts=frozenset(borrow_hosts),
+            borrow_programs=frozenset(borrow_programs),
         )
         runner = web.AppRunner(app, shutdown_timeout=0.25)
         await runner.setup()

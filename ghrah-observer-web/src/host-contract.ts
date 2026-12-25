@@ -24,6 +24,10 @@ export interface ObserverHost {
   offer?(value: ObserverOffer): () => void;
   /** 同一内容及其子树共享一个宿主。移动、保管与恢复不换宿主，普通页面无桌面内容标识。 */
   readonly contentId?: string;
+  /** 当前内容的所在窗口是否接纳了一份外借 Room。 */
+  readonly hosting?: boolean;
+  /** 将宿主窗口内的当前选区交给所接纳的 Room 草稿。 */
+  quote?(text: string): boolean;
   request(path: string, method?: "GET" | "POST", options?: ObserverRequestOptions): Promise<unknown>;
   upload(path: string, file: File, options?: ObserverUploadOptions): Promise<unknown>;
   readonly connection: ObserverConnection;

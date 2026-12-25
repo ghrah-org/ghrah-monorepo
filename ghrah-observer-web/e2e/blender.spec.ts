@@ -40,7 +40,8 @@ const test = base.extend<{ runtime: Awaited<ReturnType<typeof start>> }>({
     try {
       const manifest = await writeAgentconfManifest(directory, join(directory, "agentconf.db"));
       const bridge = join(root, "ghrah-observer-backend/build/observer-x11");
-      const config = "desktop_blender = { bridge = " + JSON.stringify(bridge) + ", xvfb = " + JSON.stringify(xvfb) + " }";
+      const config = "desktop_blender = { bridge = " + JSON.stringify(bridge) + ", xvfb = " + JSON.stringify(xvfb) + " }"
+        + '\ndesktop_borrow_programs = ["Blender"]';
       const source = await readFile(manifest, "utf8");
       await writeFile(manifest, source.replace("[settings.observer]", "[settings.observer]\n" + config));
       const runtime = await start(manifest, join(directory, "control.sock"));
@@ -124,8 +125,15 @@ test("Linux 私有 Blender 逐窗呈现、输入与独立撤回", async ({ runti
     await draft.fill("请检查立方体的光照");
     await subject.click();
     await expect(draft).toBeHidden();
+    const borrow = render.getByRole("combobox", { name: "借入标签" });
+    await borrow.selectOption({ label: "渲染讨论 · 标签 1" });
+    const guest = render.getByRole("complementary", { name: "借入内容" });
+    await expect(guest.getByLabel("消息", { exact: true })).toHaveValue("请检查立方体的光照");
+    await expect(output).toBeInViewport();
+    await draft.fill("在渲染窗口续写");
     await render.getByRole("button", { name: "关闭窗口" }).click();
     await expect(windows).toHaveCount(1, { timeout: 15000 });
+    await expect(draft).toBeHidden();
     await expect(scene).toHaveAttribute("data-window", id!);
     await scene.getByRole("button", { name: "最小化" }).click();
     await blender.click();
@@ -141,7 +149,7 @@ test("Linux 私有 Blender 逐窗呈现、输入与独立撤回", async ({ runti
     await expect(page.locator(".obs-native, .obs-display")).toHaveCount(0);
     await expect(blender).toBeEnabled();
     await subject.click();
-    await expect(draft).toHaveValue("请检查立方体的光照");
+    await expect(draft).toHaveValue("在渲染窗口续写");
     expect(errors).toEqual([]);
     expect(streams.filter(stream => stream.frames > 0).length).toBeGreaterThanOrEqual(3);
     console.log("逐窗收帧与键鼠消息数", streams);

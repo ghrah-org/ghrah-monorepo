@@ -60,6 +60,7 @@ export interface DesktopSnapshot extends Snapshot {
   readonly desktop: string;
   readonly editor: boolean;
   readonly lenders: readonly string[];
+  readonly hosts: readonly string[];
   readonly windows: readonly DesktopWindow[];
   readonly apps: readonly Instance[];
 }
@@ -93,7 +94,8 @@ function surfacesOf(items: unknown[], apps: Map<string, Owner>, ids: Set<string>
   return surfaces;
 }
 
-function readLoans(rows: unknown[], items: Map<string, Surface>, lenders: Set<string>, ids: Set<string>) {
+function readLoans(rows: unknown[], items: Map<string, Surface>, lenders: Set<string>,
+  hosts: Set<string>, ids: Set<string>) {
   const loans = new Map<string, Loan>();
   for (const row of rows) {
     if (!fields(row, ["surface", "binding", "destination", "origin"])) return null;
@@ -104,7 +106,8 @@ function readLoans(rows: unknown[], items: Map<string, Surface>, lenders: Set<st
     if (!fields(destination, ["parent", "slot"]) || destination.slot !== "guest"
       || !identity(destination.parent)) return null;
     const host = items.get(destination.parent);
-    if (host?.role !== "window/v1" || host.owner.entry !== editor) return null;
+    if (!host || (host.role !== "window/v1" && host.role !== "native-window/v1")
+      || !hosts.has(host.owner.entry)) return null;
     let home: Location | null = null;
     if (origin !== null) {
       if (!fields(origin, ["parent", "slot"]) || origin.slot !== "tabs" || !identity(origin.parent)) return null;
@@ -171,19 +174,24 @@ export function decodeTopology(data: string): DesktopSnapshot | null {
     lenders.add(key);
   }
   if (enabled) entries.add(editor);
-  const tree = readStructure(input, entries, new Set(native), loans, lenders);
+  const hostRows = input.hosts === undefined ? [] : input.hosts;
+  if (!Array.isArray(hostRows) || !hostRows.every(identity)) return null;
+  const hosts = new Set(hostRows);
+  for (const key of hosts) if (!entries.has(key)) return null;
+  const tree = readStructure(input, entries, new Set(native), loans, lenders, hosts);
   if (!tree) return null;
   const apps = readSessions(input.sessions, tree.apps);
   if (!apps) return null;
   if (launchFailed !== undefined && (!identity(launchFailed) || !native.includes(launchFailed)
     || apps.some(a => a.entry === launchFailed))) return null;
-  return { ...decoded.base, ...tree, apps, programs, launchFailed, editor: enabled, lenders: [...lenders] };
+  return { ...decoded.base, ...tree, apps, programs, launchFailed, editor: enabled,
+    lenders: [...lenders], hosts: [...hosts] };
 }
 
 /** 只读结构投影。入口类别由宿主提供，不能从首窗猜测零窗实例的类型。 */
 export function readStructure(
   input: Record<string, unknown>, entries: ReadonlySet<string>, native: ReadonlySet<string>,
-  rows: unknown[] = [], lenders: Set<string> = new Set(),
+  rows: unknown[] = [], lenders: Set<string> = new Set(), hosts: Set<string> = new Set(),
 ): Pick<DesktopSnapshot, "desktop" | "windows" | "apps"> | null {
   const { desktop, surfaces, slots } = input;
   if (!identity(desktop) || !Array.isArray(input.apps) || !Array.isArray(surfaces) || !Array.isArray(slots)) return null;
@@ -193,7 +201,9 @@ export function readStructure(
   if (!apps) return null;
   const items = surfacesOf(surfaces, apps, ids);
   if (!items) return null;
-  const loans = readLoans(rows, items, lenders, ids);
+  const allowedHosts = new Set(hosts);
+  allowedHosts.add(editor);
+  const loans = readLoans(rows, items, lenders, allowedHosts, ids);
   if (!loans) return null;
   const tree = attachments(slots, desktop, items, loans);
   if (!tree) return null;
