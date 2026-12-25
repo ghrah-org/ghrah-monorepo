@@ -31,8 +31,11 @@ class _Runtime:
 class EmbeddedModules:
     """启动配置声明的原生模块，并把浏览器请求转发到各自应用。"""
 
-    def __init__(self, config: dict[str, dict[str, Any]]) -> None:
+    def __init__(
+        self, config: dict[str, dict[str, Any]], *, caller: Any = None
+    ) -> None:
         self.config = config
+        self.caller = caller
         self.runtimes: dict[str, _Runtime] = {}
         self.public_url: str | None = None
 
@@ -127,7 +130,7 @@ class EmbeddedModules:
                     os.environ.pop(key, None)
                 else:
                     os.environ[key] = str(value)
-            return create_app()
+            return create_app(caller=self.caller)
         finally:
             for key, value in saved.items():
                 if value is None:

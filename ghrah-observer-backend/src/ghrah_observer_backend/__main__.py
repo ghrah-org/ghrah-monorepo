@@ -41,7 +41,7 @@ async def run() -> None:
             theme_css = Path(config["style_root"]).resolve() / "theme.css"
             if not theme_css.is_file():
                 raise ValueError(f"缺少样式组件构建产物：{theme_css}")
-        embedded = EmbeddedModules(config.get("embedded", {}))
+        embedded = EmbeddedModules(config.get("embedded", {}), caller=worker.caller)
         assets = {
             key: Path(value).resolve(strict=True) for key, value in config["asset_roots"].items()
         }

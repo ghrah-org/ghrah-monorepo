@@ -21,6 +21,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from ghrah_evolution.interface import CallerPort
 from ghrah_evolution.router import create_router
 from ghrah_evolution.service import EvolutionConfig, EvolutionService
 from ghrah_evolution.worker import EvolutionWorker
@@ -28,9 +29,13 @@ from ghrah_evolution.worker import EvolutionWorker
 __all__ = ["create_app"]
 
 
-def create_app() -> FastAPI:
-    """构造只含 Evolution 路由的 app。"""
-    service = EvolutionService(EvolutionConfig.from_env())
+def create_app(*, caller: CallerPort | None = None) -> FastAPI:
+    """构造只含 Evolution 路由的 app。
+
+    宿主在同进程内运行本应用时注入内核 caller，轨迹读取因此经数据属主的
+    方案完成；独立进程启动时 caller 为空，轨迹目录接口会明确报错。
+    """
+    service = EvolutionService(EvolutionConfig.from_env(), caller=caller)
     worker = EvolutionWorker(service)
 
     @asynccontextmanager

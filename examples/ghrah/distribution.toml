@@ -322,8 +322,8 @@ template = "project-agent-runtime"
 [[access]]
 subject = "observer"
 resource = "subject"
-actions = ["template_archive", "template_create", "template_endpoints", "template_get", "template_list", "template_member_options", "template_members", "template_revisions", "template_update"]
-reason = "沿用既有 Observer 授权，模板动作同时出现在 Project 和 Agent 模板 Scheme"
+actions = ["template_archive", "template_create", "template_endpoints", "template_get", "template_list", "template_member_options", "template_members", "template_revisions", "template_update", "project_list", "project_agent_list", "project_agent_chain_branches", "project_agent_chain_history", "project_agent_chain_turn"]
+reason = "沿用既有 Observer 授权；模板动作同时出现在 Project 和 Agent 模板 Scheme，轨迹动作供内嵌自进化工作台读取执行轨迹"
 
 [[access]]
 subject = "evolution"
