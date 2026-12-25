@@ -1,22 +1,25 @@
 # SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
 #
 # SPDX-License-Identifier: Apache-2.0
-"""通过 Observer 的 Subject 接口读取项目轨迹，并落成自进化可读的会话快照。
+"""经内核 IPC 读取执行轨迹，并落成自进化可读的会话快照。
 
-自进化运行在同源 Observer 内，轨迹事实由 Subject 接口权威提供；本模块只做
-HTTP 读取与格式转换，不直接打开任何 action-chain 数据库。
+轨迹事实由 Core 的 ActionChain 端口权威提供，项目与 Agent 由 Subject 提供；
+自进化只通过调用端点读取，不打开任何其他组件的数据库。
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
-import httpx
+from ghrah.legacy.errors import CoreError
+from ghrah.project_runtime.contracts import PROJECT_MOUNT
+from ghrah.project_runtime.provider_calls import call_provider
 
 from ghrah_evolution.snapshot import build_rows, snapshot_path, write_snapshot
 
 __all__ = [
+    "CallerPort",
     "InterfaceError",
     "TrajectoryInterface",
     "TrajectorySnapshot",
@@ -24,7 +27,28 @@ __all__ = [
 
 
 class InterfaceError(RuntimeError):
-    """Subject 接口不可读或返回错误。"""
+    """轨迹接口不可达、拒绝调用或返回结构非法。"""
+
+
+class CallerPort(Protocol):
+    """调用端点只需要打开、调用、等待与关闭四类操作。"""
+
+    async def open(self, path: str, *, actions: list[str]) -> str:
+        """打开目标服务上的动作句柄。"""
+
+    async def invoke(
+        self, handle: str, action: str, args: dict[str, Any], *, timeout_ms: int
+    ) -> Any:
+        """发起一次动作调用。"""
+
+    async def wait(self, invocation: Any, *, timeout_ms: int) -> Any:
+        """等待调用回执。"""
+
+    async def cancel(self, invocation: Any) -> None:
+        """取消调用。"""
+
+    async def close(self, handle: str) -> None:
+        """关闭句柄。"""
 
 
 class TrajectorySnapshot:
@@ -53,36 +77,30 @@ class TrajectorySnapshot:
 
 
 class TrajectoryInterface:
-    """Subject 轨迹接口的只读客户端。"""
+    """执行轨迹的只读调用端点；项目、Agent 与链历史同属数据属主的 ``project`` 方案。"""
 
     def __init__(
         self,
-        base_url: str,
+        caller: CallerPort,
         *,
-        timeout: float = 30.0,
-        transport: httpx.AsyncBaseTransport | None = None,
+        mount: str = PROJECT_MOUNT,
+        timeout_ms: int = 30_000,
     ) -> None:
-        self._base = base_url.rstrip("/")
-        self._timeout = timeout
-        self._transport = transport
+        self._caller = caller
+        self._mount = mount
+        self._timeout_ms = timeout_ms
 
-    # ------------------------------------------------------------------ HTTP
+    # ------------------------------------------------------------------- IPC
 
     async def _call(self, action: str, body: dict[str, Any]) -> dict[str, Any]:
-        url = f"{self._base}/api/subject/project/{action.replace('_', '-')}"
         try:
-            async with httpx.AsyncClient(
-                timeout=self._timeout, transport=self._transport
-            ) as client:
-                response = await client.post(url, json=body)
-        except httpx.HTTPError as exc:
-            raise InterfaceError(f"轨迹接口不可达: {url}: {exc}") from exc
-        if response.status_code >= 400:
-            raise InterfaceError(f"轨迹接口拒绝 {action}: {response.status_code}")
-        try:
-            payload = response.json()
-        except ValueError as exc:
-            raise InterfaceError(f"轨迹接口返回非 JSON: {action}") from exc
+            payload = await call_provider(
+                self._caller, self._mount, action, body, timeout_ms=self._timeout_ms
+            )
+        except CoreError as exc:
+            raise InterfaceError(f"轨迹接口拒绝 {action}: {exc.code}") from exc
+        except (OSError, TimeoutError) as exc:
+            raise InterfaceError(f"轨迹接口不可达: {self._mount}") from exc
         if not isinstance(payload, dict):
             raise InterfaceError(f"轨迹接口返回结构非法: {action}")
         return payload
@@ -102,50 +120,31 @@ class TrajectoryInterface:
         """列出项目内 Agent。"""
         return self._items(await self._call("project_agent_list", {"project_id": project_id}))
 
-    async def branches(self, project_id: str, agent_id: str) -> list[dict[str, Any]]:
+    async def branches(self, agent_id: str) -> list[dict[str, Any]]:
         """列出 Agent 的轨迹分支。"""
-        return self._items(
-            await self._call(
-                "project_agent_chain_branches",
-                {"project_id": project_id, "agent_id": agent_id},
-            )
-        )
+        return self._items(await self._call("project_agent_chain_branches", {"agent_id": agent_id}))
 
     async def history(
-        self,
-        project_id: str,
-        agent_id: str,
-        branch_id: str,
-        *,
-        before: str | None = None,
+        self, agent_id: str, branch_id: str, *, before: str | None = None
     ) -> dict[str, Any]:
         """读取一页链历史（倒序），返回该页节点与游标。"""
-        body: dict[str, Any] = {
-            "project_id": project_id,
-            "agent_id": agent_id,
-            "branch_id": branch_id,
-        }
+        body: dict[str, Any] = {"agent_id": agent_id, "branch_id": branch_id}
         if before is not None:
             body["before"] = before
         return await self._call("project_agent_chain_history", body)
 
     async def turn(
-        self,
-        project_id: str,
-        agent_id: str,
-        branch_id: str,
-        turn_id: str,
+        self, agent_id: str, branch_id: str, turn_id: str, *, project_id: str | None = None
     ) -> dict[str, Any]:
         """读取轮次详情（用户输入、步骤输出与最终回复）。"""
-        return await self._call(
-            "project_agent_chain_turn",
-            {
-                "project_id": project_id,
-                "agent_id": agent_id,
-                "branch_id": branch_id,
-                "turn_id": turn_id,
-            },
-        )
+        body: dict[str, Any] = {
+            "agent_id": agent_id,
+            "branch_id": branch_id,
+            "turn_id": turn_id,
+        }
+        if project_id is not None:
+            body["project_id"] = project_id
+        return await self._call("project_agent_chain_turn", body)
 
     async def list_branches(self) -> list[dict[str, Any]]:
         """列出项目轨迹：返回项目、Agent 与分支的平铺记录。"""
@@ -158,7 +157,7 @@ class TrajectoryInterface:
                 aid = str(agent.get("agent_id") or "")
                 if not aid:
                     continue
-                for branch in await self.branches(pid, aid):
+                for branch in await self.branches(aid):
                     records.append(
                         {
                             "project_id": pid,
@@ -181,7 +180,7 @@ class TrajectoryInterface:
             if not branch_id:
                 continue
             try:
-                page = await self.history(project_id, agent_id, branch_id)
+                page = await self.history(agent_id, branch_id)
             except InterfaceError:
                 continue
             events = self._items(page)
@@ -215,7 +214,7 @@ class TrajectoryInterface:
         if not turn_id:
             return fallback
         try:
-            turn = await self.turn(project_id, agent_id, branch_id, turn_id)
+            turn = await self.turn(agent_id, branch_id, turn_id, project_id=project_id)
         except InterfaceError:
             return fallback
         text = str(turn.get("text") or "").strip()
@@ -255,7 +254,7 @@ class TrajectoryInterface:
         branch_id = str(branch.get("branch_id") or "")
         if not branch_id:
             raise InterfaceError("分支缺少 branch_id")
-        events, first_page = await self._events(project_id, agent_id, branch_id)
+        events, first_page = await self._events(agent_id, branch_id)
         if not events:
             raise InterfaceError("分支没有链节点")
         turns: dict[str, dict[str, Any]] = {}
@@ -263,7 +262,7 @@ class TrajectoryInterface:
             turn_id = str(event.get("turn_id") or "")
             if not turn_id or turn_id in turns:
                 continue
-            turns[turn_id] = await self.turn(project_id, agent_id, branch_id, turn_id)
+            turns[turn_id] = await self.turn(agent_id, branch_id, turn_id, project_id=project_id)
         session_id = f"{project_id}:{agent_id}:{branch_id}"
         rows = build_rows(session_id, events, turns)
         title = _title(turns) or agent_name or "未命名轨迹"
@@ -293,13 +292,13 @@ class TrajectoryInterface:
         )
 
     async def _events(
-        self, project_id: str, agent_id: str, branch_id: str
+        self, agent_id: str, branch_id: str
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         events: list[dict[str, Any]] = []
         first_page: dict[str, Any] = {}
         before: str | None = None
         for _ in range(200):
-            page = await self.history(project_id, agent_id, branch_id, before=before)
+            page = await self.history(agent_id, branch_id, before=before)
             items = self._items(page)
             if not items:
                 break

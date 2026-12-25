@@ -126,6 +126,10 @@ definition = "agentconf-client"
 component = "ghrah-evolution"
 definition = "evolution"
 
+[services.evolution.bindings.evolution]
+path = "/scheme/evolution/default"
+scheme = "evolution"
+
 [services.quality]
 component = "ghrah-quality"
 definition = "quality"
@@ -320,6 +324,12 @@ subject = "observer"
 resource = "subject"
 actions = ["template_archive", "template_create", "template_endpoints", "template_get", "template_list", "template_member_options", "template_members", "template_revisions", "template_update"]
 reason = "沿用既有 Observer 授权，模板动作同时出现在 Project 和 Agent 模板 Scheme"
+
+[[access]]
+subject = "evolution"
+resource = "subject"
+actions = ["project_list", "project_agent_list", "project_agent_chain_branches", "project_agent_chain_history", "project_agent_chain_turn"]
+reason = "自进化经数据属主读取执行轨迹"
 
 [integrations.observer.agentconf-client]
 feature = "web"

@@ -29,9 +29,7 @@ def _config(service: EvolutionService, _payload: EmptyInput) -> dict[str, Any]:
 
 
 def _catalog_trajectories(service: EvolutionService, payload: CatalogTrajectoriesInput) -> Any:
-    return service.list_trajectories(
-        limit=payload.limit, offset=payload.offset, interface_url=payload.interface_url
-    )
+    return service.list_trajectories(limit=payload.limit, offset=payload.offset)
 
 
 def _catalog_abilities(service: EvolutionService, _payload: EmptyInput) -> Any:
@@ -67,7 +65,6 @@ def _tasks_create(service: EvolutionService, payload: TasksCreateInput) -> Any:
             model_endpoint=payload.model_endpoint,
             task_id=payload.task_id,
             mode=payload.mode,
-            interface_url=payload.interface_url,
         )
     if payload.source_db and payload.ability_root:
         return service.create(

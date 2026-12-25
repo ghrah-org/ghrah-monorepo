@@ -34,13 +34,11 @@ class EvolutionConfig:
     install_root: Path | None = None
     mode: str = "ingest"
     api_token: str | None = None
-    subject_db: Path | None = None
     gateway_db: Path | None = None
     model_chat_completions_url: str | None = None
     model_name: str | None = None
     model_api_key_env: str | None = None
     agentconf_db: Path | None = None
-    interface_url: str | None = None
 
     @classmethod
     def from_env(cls) -> EvolutionConfig:
@@ -62,9 +60,6 @@ class EvolutionConfig:
             for part in raw_roots.split(os.pathsep)
             if part.strip()
         )
-        raw_subject_db = os.environ.get(
-            "GHRAH_EVOLUTION_SUBJECT_DB", "~/.ghrah/workbench/data/subject.db"
-        )
         return cls(
             root=root.resolve(),
             default_model=model,
@@ -73,7 +68,6 @@ class EvolutionConfig:
             install_root=install_root.resolve(),
             mode=mode,
             api_token=api_token,
-            subject_db=Path(raw_subject_db).expanduser().resolve(),
             gateway_db=Path(
                 os.environ.get("GHRAH_EVOLUTION_GATEWAY_DB", str(root / "gateway.sqlite3"))
             )
@@ -95,7 +89,6 @@ class EvolutionConfig:
                 or None
             ),
             agentconf_db=_optional_path(os.environ.get("GHRAH_EVOLUTION_AGENTCONF_DB")),
-            interface_url=os.environ.get("GHRAH_EVOLUTION_INTERFACE_URL") or None,
         )
 
     @classmethod
@@ -127,16 +120,12 @@ class EvolutionConfig:
             install_root=path_of("install_root", base.install_root),
             mode=str(raw.get("mode") or base.mode),
             api_token=raw.get("api_token") or None,
-            subject_db=path_of("subject_db", base.subject_db),
             gateway_db=path_of("gateway_db", base.gateway_db),
             model_chat_completions_url=raw.get("model_chat_completions_url")
             or base.model_chat_completions_url,
             model_name=raw.get("model_name") or base.model_name,
             model_api_key_env=raw.get("model_api_key_env") or base.model_api_key_env,
             agentconf_db=path_of("agentconf_db", base.agentconf_db),
-            interface_url=str(raw["interface_url"])
-            if raw.get("interface_url")
-            else base.interface_url,
         )
 
 

@@ -35,9 +35,9 @@ SCHEMES: tuple[dict[str, Any], ...] = (
 
 async def main() -> None:
     """接管内核连接，按声明的动作服务请求。"""
-    async with connect_worker(requires_ns_root=False) as worker:
+    async with connect_worker(requires_ns_root=True) as worker:
         config = EvolutionConfig.from_mapping(worker.configuration)
-        service = EvolutionService(config)
+        service = EvolutionService(config, caller=worker.caller)
         dispatcher = Dispatcher(service, build_routes(HANDLERS))
 
         def open_resource(context: Any, path: str) -> dict[str, Any]:

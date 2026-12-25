@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from ghrah_evolution.catalog import EvolutionCatalog, SqliteProjectDirectory
+from ghrah_evolution.catalog import EvolutionCatalog
 from ghrah_evolution.core import (
     ChatFormatCompletion,
     ModelClusterJudge,
@@ -38,7 +38,7 @@ from ghrah_evolution.core import (
 )
 from ghrah_evolution.core.domain.errors import EvolutionError, TaskStateError
 from ghrah_evolution.core.tasks.report import build_report_from_states
-from ghrah_evolution.interface import TrajectoryInterface
+from ghrah_evolution.interface import CallerPort, TrajectoryInterface
 from ghrah_evolution.service_ability import (
     _ability_base,
     _check_report,
@@ -84,23 +84,26 @@ class EvolutionService:
         self,
         config: EvolutionConfig,
         *,
+        caller: CallerPort | None = None,
         project_store: Any | None = None,
         project_store_provider: Any | None = None,
     ) -> None:
         self.config = config
+        self._caller = caller
         self._jobs: dict[str, asyncio.Task[None]] = {}
         self._cancel_events: dict[str, threading.Event] = {}
         self._trajectory_cache: tuple[str, float, list[dict[str, Any]]] | None = None
-        if project_store is None and project_store_provider is None:
-            default_db = (
-                config.subject_db or Path.home() / ".ghrah" / "workbench" / "data" / "subject.db"
-            )
-            project_store = SqliteProjectDirectory(default_db)
         self.catalog = EvolutionCatalog(
             project_store=project_store,
             project_store_provider=project_store_provider,
             ability_roots=config.ability_roots,
         )
+
+    def _interface(self) -> TrajectoryInterface | None:
+        """没有调用端点时不做轨迹读取，由目录层报告缺失。"""
+        if self._caller is None:
+            return None
+        return TrajectoryInterface(self._caller)
 
     def _store(self) -> TaskStore:
         return TaskStore(self.config.root / "evolution.db")
@@ -188,9 +191,7 @@ class EvolutionService:
         model_endpoint: str | None = None,
         task_id: str | None = None,
         mode: str | None = None,
-        interface_url: str | None = None,
     ) -> dict[str, Any]:
-        base = interface_url or self.config.interface_url
         selection_ids = tuple(dict.fromkeys(session_ids or []))
         selection_pairs = tuple(
             (str(item["project_id"]), str(item["session_id"])) for item in (selections or [])
@@ -198,7 +199,7 @@ class EvolutionService:
         trajectories = await self.catalog.resolve_trajectories(
             selection_ids,
             selections=selection_pairs,
-            interface=TrajectoryInterface(base) if base else None,
+            interface=self._interface(),
             snapshot_root=self.config.root,
         )
         selected_ability = self.catalog.resolve_ability(ability_full_name)
@@ -245,15 +246,12 @@ class EvolutionService:
         *,
         limit: int = 200,
         offset: int = 0,
-        interface_url: str | None = None,
     ) -> list[dict[str, Any]]:
-        base = interface_url or self.config.interface_url
+        key = "ipc"
         now = time.monotonic()
         cache = self._trajectory_cache
-        if cache is None or cache[0] != base or now - cache[1] > 10:
-            items = await self.catalog.list_trajectories(
-                interface=TrajectoryInterface(base) if base else None
-            )
+        if cache is None or cache[0] != key or now - cache[1] > 10:
+            items = await self.catalog.list_trajectories(interface=self._interface())
             payload = [
                 {
                     "session_id": item.session_id,
@@ -269,7 +267,7 @@ class EvolutionService:
                 }
                 for item in items
             ]
-            self._trajectory_cache = (base, now, payload)
+            self._trajectory_cache = (key, now, payload)
         payload = self._trajectory_cache[2]
         start = max(0, offset)
         return payload[start : start + max(1, min(limit, 500))]

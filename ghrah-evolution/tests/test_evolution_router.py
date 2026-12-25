@@ -177,13 +177,13 @@ def test_router_contract(tmp_path: Path) -> None:
     assert client.get("/api/v1/evolution/config").status_code == 200
 
 
-def test_interface_origin_prefers_observer_origin(tmp_path: Path) -> None:
+def test_catalog_trajectories_uses_service_without_request_context(tmp_path: Path) -> None:
     service = _FakeService(tmp_path)
     app = FastAPI()
-    app.state.interface_origin = "http://127.0.0.1:4112"
     app.include_router(create_router(service))  # type: ignore[arg-type]
 
     response = TestClient(app).get("/api/v1/evolution/catalog/trajectories")
 
     assert response.status_code == 200
-    assert service.interface_base == "http://127.0.0.1:4112"
+    assert response.json()[0]["session_id"] == "s1"
+    assert service.interface_base is None

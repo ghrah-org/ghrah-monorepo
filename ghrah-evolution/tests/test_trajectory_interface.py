@@ -1,15 +1,17 @@
 # SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
 #
 # SPDX-License-Identifier: Apache-2.0
-"""Observer 轨迹接口到自进化快照的端到端测试（不联网）。"""
+"""经内核调用读取轨迹并落成自进化快照的端到端测试。"""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
+from typing import Any
 
-import httpx
 import pytest
+from ghrah.legacy.errors import CoreError
 from ghrah_evolution.catalog import EvolutionCatalog
 from ghrah_evolution.core import normalize_session
 from ghrah_evolution.interface import InterfaceError, TrajectoryInterface
@@ -75,54 +77,87 @@ _TURN = {
     ],
 }
 
-
-def _handler(request: httpx.Request) -> httpx.Response:
-    action = request.url.path.rsplit("/", 1)[-1]
-    body = json.loads(request.content or b"{}")
-    if action == "project-list":
-        return httpx.Response(200, json={"items": [{"project_id": PROJECT_ID, "name": "项目一"}]})
-    if action == "project-agent-list":
-        return httpx.Response(200, json={"items": [{"agent_id": AGENT_ID, "name": "助手"}]})
-    if action == "project-agent-chain-branches":
-        return httpx.Response(
-            200,
-            json={
-                "items": [
-                    {
-                        "branch_id": BRANCH_ID,
-                        "name": "main",
-                        "head_node_id": "n4",
-                        "received_at": "2026-01-01T00:00:00Z",
-                        "activity_at": "2026-01-01T00:00:04Z",
-                    }
-                ]
-            },
-        )
-    if action == "project-agent-chain-history":
-        page = _EVENTS[2:] if body.get("before") is None else _EVENTS[:2]
-        cursor = None if body.get("before") is not None else str(page[-1]["sequence"])
-        return httpx.Response(200, json={"items": list(reversed(page)), "next_cursor": cursor})
-    if action == "project-agent-chain-turn":
-        return httpx.Response(200, json=_TURN)
-    return httpx.Response(404, json={"error": "NOT_FOUND"})
+_BRANCH = {
+    "branch_id": BRANCH_ID,
+    "name": "main",
+    "head_node_id": "n4",
+    "received_at": "2026-01-01T00:00:00Z",
+    "activity_at": "2026-01-01T00:00:04Z",
+}
 
 
-def _interface() -> TrajectoryInterface:
-    return TrajectoryInterface("http://observer.test", transport=httpx.MockTransport(_handler))
+class _Reply:
+    """冒充内核回执：只暴露 ``call_provider`` 读取的字段。"""
+
+    def __init__(self, value: dict[str, Any]) -> None:
+        self.error = None
+        self.delivery_status = "DELIVERED"
+        self.value = value
+
+
+class _FakeCaller:
+    """按动作名应答的调用端点，记录每次打开与调用。"""
+
+    def __init__(self) -> None:
+        self.opened: list[tuple[str, list[str]]] = []
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.closed: list[str] = []
+        self.failure: CoreError | None = None
+
+    async def open(self, path: str, *, actions: list[str]) -> str:
+        self.opened.append((path, list(actions)))
+        return f"h-{len(self.opened)}"
+
+    async def invoke(
+        self, handle: str, action: str, args: dict[str, Any], *, timeout_ms: int
+    ) -> Any:
+        self.calls.append((action, dict(args)))
+        return f"i-{len(self.calls)}"
+
+    async def wait(self, invocation: Any, *, timeout_ms: int) -> Any:
+        if self.failure is not None:
+            raise self.failure
+        return _Reply(self._answer(self.calls[-1][0], self.calls[-1][1]))
+
+    async def cancel(self, invocation: Any) -> None:  # pragma: no cover - 不触发取消
+        raise AssertionError("不应取消调用")
+
+    async def close(self, handle: str) -> None:
+        self.closed.append(handle)
+
+    @staticmethod
+    def _answer(action: str, body: dict[str, Any]) -> dict[str, Any]:
+        if action == "project_list":
+            return {"items": [{"project_id": PROJECT_ID, "name": "项目一"}]}
+        if action == "project_agent_list":
+            return {"items": [{"agent_id": AGENT_ID, "name": "助手"}]}
+        if action == "project_agent_chain_branches":
+            return {"items": [_BRANCH]}
+        if action == "project_agent_chain_history":
+            page = _EVENTS[2:] if body.get("before") is None else _EVENTS[:2]
+            cursor = None if body.get("before") is not None else str(page[-1]["sequence"])
+            return {"items": list(reversed(page)), "next_cursor": cursor}
+        if action == "project_agent_chain_turn":
+            return dict(_TURN)
+        raise CoreError("NOT_FOUND", action)
+
+
+def _interface(caller: _FakeCaller | None = None) -> TrajectoryInterface:
+    return TrajectoryInterface(caller or _FakeCaller())
 
 
 def test_list_branches_reads_projects_agents_and_branch_counts() -> None:
-    import asyncio
-
-    records = asyncio.run(_interface().list_branches())
+    caller = _FakeCaller()
+    records = asyncio.run(_interface(caller).list_branches())
     assert [record["project_name"] for record in records] == ["项目一"]
     assert records[0]["agent_name"] == "助手"
     assert records[0]["branch"]["branch_id"] == BRANCH_ID
+    assert {path for path, _ in caller.opened} == {"/scheme/project/default"}
+    assert caller.calls[0] == ("project_list", {})
+    assert caller.closed  # 每次打开都在结束时关闭
 
 
 def test_catalog_lists_trajectories_from_interface() -> None:
-    import asyncio
-
     items = asyncio.run(EvolutionCatalog().list_trajectories(interface=_interface()))
     assert len(items) == 1
     item = items[0]
@@ -133,8 +168,6 @@ def test_catalog_lists_trajectories_from_interface() -> None:
 
 
 def test_resolve_pages_history_and_writes_readable_snapshot(tmp_path: Path) -> None:
-    import asyncio
-
     catalog = EvolutionCatalog()
     items = asyncio.run(
         catalog.resolve_trajectories(
@@ -161,20 +194,16 @@ def test_resolve_pages_history_and_writes_readable_snapshot(tmp_path: Path) -> N
     assert any(line.content == "结构见下" for line in trajectory.transcript)
 
 
-def test_interface_reports_unreachable_or_rejected_calls() -> None:
-    import asyncio
-
-    def reject(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(400, json={"error": "INVALID_ARGUMENT"})
-
-    interface = TrajectoryInterface("http://observer.test", transport=httpx.MockTransport(reject))
-    with pytest.raises(InterfaceError):
-        asyncio.run(interface.list_projects())
+def test_interface_reports_rejected_calls() -> None:
+    caller = _FakeCaller()
+    caller.failure = CoreError("ACCESS_DENIED", "缺少许可")
+    with pytest.raises(InterfaceError) as excinfo:
+        asyncio.run(_interface(caller).list_projects())
+    assert "ACCESS_DENIED" in str(excinfo.value)
+    assert caller.closed
 
 
 def test_catalog_reports_missing_selection() -> None:
-    import asyncio
-
     with pytest.raises(Exception) as excinfo:
         asyncio.run(
             EvolutionCatalog().resolve_trajectories(

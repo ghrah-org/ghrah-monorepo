@@ -64,13 +64,11 @@ def test_every_action_has_exactly_one_route() -> None:
 def test_dispatch_decodes_and_reports_effect() -> None:
     dispatcher, service = _dispatcher()
     value, effect = asyncio.run(
-        dispatcher.dispatch("catalog_trajectories", {"limit": 5, "interface_url": "http://o"})
+        dispatcher.dispatch("catalog_trajectories", {"limit": 5, "offset": 3})
     )
     assert value == [{"trajectory_id": "t1"}]
     assert effect == "NO_EFFECT"
-    assert service.calls == [
-        ("list_trajectories", {"limit": 5, "offset": 0, "interface_url": "http://o"})
-    ]
+    assert service.calls == [("list_trajectories", {"limit": 5, "offset": 3})]
 
 
 def test_dispatch_accepts_enum_and_reports_write_effect() -> None:

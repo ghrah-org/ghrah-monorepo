@@ -24,11 +24,10 @@ class EmptyInput:
 
 @dataclass(frozen=True, slots=True)
 class CatalogTrajectoriesInput:
-    """轨迹目录查询；``interface_url`` 为空时回落到服务配置。"""
+    """轨迹目录查询；轨迹经内核调用读取数据属主。"""
 
     limit: int = 200
     offset: int = 0
-    interface_url: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +60,6 @@ class TasksCreateInput:
     model_endpoint: str | None = None
     task_id: str | None = None
     mode: str | None = None
-    interface_url: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
