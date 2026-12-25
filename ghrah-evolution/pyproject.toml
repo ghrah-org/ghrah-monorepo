@@ -7,6 +7,7 @@ dependencies = [
     "agentconf>=0.4.0,<0.5",
     "fastapi>=0.115",
     "ghrah-core",
+    "ghrah-kernel",
     "ghrah-model-gateway>=0.3.0a0",
     "httpx>=0.28",
     "pydantic>=2.10",

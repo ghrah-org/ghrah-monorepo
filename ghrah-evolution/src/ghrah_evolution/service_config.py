@@ -13,9 +13,11 @@ import base64
 import binascii
 import json
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 _DEFAULT_MODEL = "deepseek-v4.1-flash-阿里云"
 _STAGE_ORDER = ("ingest", "analysis", "synthesis", "aggregate", "evaluation")
@@ -94,6 +96,47 @@ class EvolutionConfig:
             ),
             agentconf_db=_optional_path(os.environ.get("GHRAH_EVOLUTION_AGENTCONF_DB")),
             interface_url=os.environ.get("GHRAH_EVOLUTION_INTERFACE_URL") or None,
+        )
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, Any]) -> EvolutionConfig:
+        """从内核下发的配置构造；缺省项与 :meth:`from_env` 保持一致。"""
+        import os
+
+        base = cls.from_env()
+
+        def path_of(key: str, fallback: Path | None) -> Path | None:
+            value = raw.get(key)
+            if value in (None, ""):
+                return fallback
+            return Path(str(value)).expanduser().resolve()
+
+        roots = raw.get("ability_roots")
+        if isinstance(roots, str):
+            parts: list[str] = roots.split(os.pathsep)
+        elif isinstance(roots, (list, tuple)):
+            parts = [str(item) for item in roots]
+        else:
+            parts = []
+        ability_roots = tuple(Path(part).expanduser().resolve() for part in parts if part.strip())
+        return cls(
+            root=path_of("root", base.root) or base.root,
+            default_model=str(raw.get("default_model") or base.default_model),
+            projects_root=path_of("projects_root", base.projects_root),
+            ability_roots=ability_roots or base.ability_roots,
+            install_root=path_of("install_root", base.install_root),
+            mode=str(raw.get("mode") or base.mode),
+            api_token=raw.get("api_token") or None,
+            subject_db=path_of("subject_db", base.subject_db),
+            gateway_db=path_of("gateway_db", base.gateway_db),
+            model_chat_completions_url=raw.get("model_chat_completions_url")
+            or base.model_chat_completions_url,
+            model_name=raw.get("model_name") or base.model_name,
+            model_api_key_env=raw.get("model_api_key_env") or base.model_api_key_env,
+            agentconf_db=path_of("agentconf_db", base.agentconf_db),
+            interface_url=str(raw["interface_url"])
+            if raw.get("interface_url")
+            else base.interface_url,
         )
 
 
