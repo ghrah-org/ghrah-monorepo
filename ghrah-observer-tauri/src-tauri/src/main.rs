@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 mod connection;
+mod platform;
+use platform::STARTUP;
 
 use connection::Connection;
 use std::{
@@ -18,7 +21,11 @@ use tauri::{
 };
 
 enum Source {
-    Installed { name: String, tool: PathBuf },
+    Installed {
+        name: String,
+        tool: PathBuf,
+    },
+    #[cfg(target_os = "linux")]
     Bundled(PathBuf, String),
 }
 
@@ -26,6 +33,18 @@ impl Source {
     fn arguments() -> Result<Self, String> {
         let args: Vec<_> = env::args().skip(1).collect();
         match args.as_slice() {
+            [] if cfg!(any(windows, target_os = "macos")) => {
+                let home = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                    .ok_or("缺少用户目录")?;
+                let tool = PathBuf::from(home)
+                    .join(".local/bin")
+                    .join(if cfg!(windows) { "ghrah.exe" } else { "ghrah" });
+                Ok(Self::Installed {
+                    name: "ghrah".into(),
+                    tool,
+                })
+            }
+            #[cfg(target_os = "linux")]
             [flag, sockets @ ..] if flag == "--bundled" && sockets.len() <= 1 => {
                 let exe = env::current_exe().map_err(|e| e.to_string())?;
                 Ok(Self::Bundled(
@@ -49,21 +68,35 @@ impl Source {
         }
     }
 
-    fn query(&self, open: bool) -> Result<Connection, String> {
+    fn query(&self, _open: bool) -> Result<Connection, String> {
         let (name, mut command) = match self {
             Self::Installed { name, tool } => {
+                if !tool.is_file() {
+                    return Err(format!(
+                        "尚未找到 ghrah 工具链。\n请检查文件 {} 或通过 --instance 实例名 --ghrah 工具链绝对路径 指定已有实例。",
+                        tool.display()
+                    ));
+                }
                 let mut cmd = Command::new(tool);
                 cmd.args(["distro", "status", name, "--json"]);
                 (name.as_str(), cmd)
             }
+            #[cfg(target_os = "linux")]
             Self::Bundled(root, _) => {
                 let mut cmd = Command::new(root.join("bin/python"));
                 cmd.args(["-I", "-B"])
                     .arg(root.join("runtime.py"))
-                    .arg(if open { "open" } else { "status" });
+                    .arg(if _open { "open" } else { "status" });
                 ("desktop", cmd)
             }
         };
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command
+                .creation_flags(0x08000000)
+                .env("PYTHONIOENCODING", "utf-8");
+        }
         let mut child = command
             .stdout(Stdio::piped())
             .stdin(Stdio::null())
@@ -77,17 +110,20 @@ impl Source {
                 .read_to_end(&mut data)
                 .map(|_| data)
         });
-        let timeout = if open && matches!(self, Self::Bundled(..)) {
+        #[cfg(target_os = "linux")]
+        let timeout = if _open && matches!(self, Self::Bundled(..)) {
             130
         } else {
             10
         };
+        #[cfg(not(target_os = "linux"))]
+        let timeout = 10;
         let start = Instant::now();
         loop {
             if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
                 if !status.success() {
                     return Err(format!(
-                        "无法打开实例 {name}，请检查工具链、安装状态和实例日志"
+                        "桌面宿主已启动。无法连接实例 {name}，请先通过 ghrah distro start {name} 启动已安装的实例。"
                     ));
                 }
                 break;
@@ -104,7 +140,10 @@ impl Source {
             .map_err(|_| "读取回执失败")?
             .map_err(|e| e.to_string())?;
         let receipt = serde_json::from_slice(&data).map_err(|_| "无法解析工具链回执")?;
-        let mut connection = Connection::parse(&receipt, name)?;
+        let connection = Connection::parse(&receipt, name)?;
+        #[cfg(target_os = "linux")]
+        let mut connection = connection;
+        #[cfg(target_os = "linux")]
         if let Self::Bundled(_, sockets) = self {
             connection.prior_sockets = sockets.clone();
         }
@@ -120,10 +159,7 @@ struct State {
 }
 
 fn startup(url: &Url) -> bool {
-    matches!(
-        url.as_str(),
-        "tauri://localhost/" | "tauri://localhost/index.html"
-    )
+    url.as_str() == STARTUP || STARTUP.strip_suffix("index.html") == Some(url.as_str())
 }
 
 enum Action {
@@ -137,9 +173,14 @@ fn monitor(
     window: WebviewWindow,
     source: Source,
     state: Arc<Mutex<State>>,
+    welcome: bool,
     rx: mpsc::Receiver<Action>,
 ) {
-    let mut action = Action::Retry;
+    let mut action = if welcome {
+        Action::Check
+    } else {
+        Action::Retry
+    };
     loop {
         if matches!(action, Action::Exit) {
             return;
@@ -152,10 +193,7 @@ fn monitor(
                     return Err("实例、安装代或 Observer 已变更，请确认后重新连接".into());
                 }
                 if matches!(action, Action::Browser) {
-                    Command::new("xdg-open")
-                        .arg(current.desktop.as_str())
-                        .spawn()
-                        .map_err(|e| format!("无法启动浏览器：{e}"))?;
+                    platform::browser(&current.desktop)?;
                 } else if retry {
                     let url = current.desktop.clone();
                     *state.lock().unwrap() = State {
@@ -174,7 +212,7 @@ fn monitor(
                     error: Some(message),
                 };
                 let _ = window.set_title("ghrah · 连接失败");
-                let _ = window.navigate(Url::parse("tauri://localhost/index.html").unwrap());
+                let _ = window.navigate(Url::parse(STARTUP).unwrap());
             }
         }
         action = match rx.recv_timeout(Duration::from_secs(3)) {
@@ -186,24 +224,36 @@ fn monitor(
 }
 
 fn main() -> tauri::Result<()> {
-    let source = Source::arguments().unwrap_or_else(|e| {
-        eprintln!("{e}");
-        std::process::exit(2)
+    let welcome = cfg!(any(windows, target_os = "macos")) && env::args_os().len() == 1;
+    let smoke = env::args().skip(1).eq(["--verify-webview"]);
+    let source = (!smoke).then(|| {
+        Source::arguments().unwrap_or_else(|e| {
+            eprintln!("{e}");
+            std::process::exit(2)
+        })
     });
     tauri::Builder::default()
         .setup(move |app| {
             let desktop = SubmenuBuilder::new(app, "桌面")
-                .text("retry", "重新连接")
+                .text("retry", "连接本机实例")
                 .text("browser", "在浏览器打开")
                 .separator().text("close", "关闭窗口，保持实例运行").build()?;
-            let menu = MenuBuilder::new(app).item(&desktop).build()?;
+            let menu = MenuBuilder::new(app);
+            // macOS 把第一个子菜单用作应用菜单，另留「桌面」供用户连接实例。
+            #[cfg(target_os = "macos")]
+            let menu = menu.item(
+                &SubmenuBuilder::new(app, "ghrah Observer")
+                    .hide().separator().quit().build()?,
+            );
+            let menu = menu.item(&desktop).build()?;
             let state = Arc::new(Mutex::new(State::default()));
             let allowed = state.clone();
             let page = state.clone();
             let (tx, rx) = mpsc::channel();
+            app.set_menu(menu)?;
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("ghrah · 正在连接").inner_size(1180.0, 800.0).min_inner_size(820.0, 540.0)
-                .menu(menu).disable_drag_drop_handler()
+                .visible(!smoke).title(if welcome { "ghrah Desktop" } else { "ghrah · 正在连接" }).inner_size(1180.0, 800.0).min_inner_size(820.0, 540.0)
+                .disable_drag_drop_handler()
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .on_navigation(move |url| {
                     match &allowed.lock().unwrap().active {
@@ -212,16 +262,27 @@ fn main() -> tauri::Result<()> {
                     }
                 })
                 .on_page_load(move |window, payload| {
-                    if payload.event() == PageLoadEvent::Finished && startup(payload.url())
-                        && let Some(error) = &page.lock().unwrap().error {
-                        let message = serde_json::Value::String(error.clone());
+                    if smoke && payload.event() == PageLoadEvent::Finished && startup(payload.url()) {
+                        use tauri::Manager;
+                        window.app_handle().exit(0);
+                        return;
+                    }
+                    if payload.event() != PageLoadEvent::Finished || !startup(payload.url()) {
+                        return;
+                    }
+                    let error = page.lock().unwrap().error.clone();
+                    if let Some(error) = error {
+                        let message = serde_json::Value::String(error);
                         let _ = window.eval(format!("document.getElementById('status').textContent={message};document.body.classList.add('error')"));
+                    } else if welcome {
+                        let version = format!("{} · {} · {}", env!("CARGO_PKG_VERSION"), env::consts::OS, env::consts::ARCH);
+                        let _ = window.eval(format!("document.getElementById('version').textContent={version:?};document.body.classList.add('welcome')"));
                     }
                 })
                 .build()?;
             let events = window.clone();
             let menu_tx = tx.clone();
-            window.on_menu_event(move |_, event| match event.id().as_ref() {
+            app.on_menu_event(move |_, event| match event.id().as_ref() {
                 "close" => { let _ = events.close(); }
                 "retry" => { let _ = menu_tx.send(Action::Retry); }
                 "browser" => { let _ = menu_tx.send(Action::Browser); }
@@ -232,7 +293,15 @@ fn main() -> tauri::Result<()> {
                 WindowEvent::Destroyed => { let _ = tx.send(Action::Exit); }
                 _ => {}
             });
-            thread::spawn(move || monitor(window, source, state, rx));
+            if let Some(source) = source {
+                thread::spawn(move || monitor(window, source, state, welcome, rx));
+            } else {
+                let handle = app.handle().clone();
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_secs(20));
+                    handle.exit(1);
+                });
+            }
             Ok(())
         })
         .run(tauri::generate_context!())
@@ -244,9 +313,9 @@ mod tests {
 
     #[test]
     fn startup_is_local_only() {
-        assert!(startup(
-            &Url::parse("tauri://localhost/index.html").unwrap()
-        ));
+        assert!(startup(&Url::parse(STARTUP).unwrap()));
+        assert!(!startup(&Url::parse(&format!("{STARTUP}?x")).unwrap()));
+        assert!(!startup(&Url::parse(&format!("{STARTUP}#x")).unwrap()));
         for url in [
             "tauri://localhost:42/",
             "tauri://localhost/index.html?x",

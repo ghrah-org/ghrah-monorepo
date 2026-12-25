@@ -16,15 +16,24 @@
   .bar::before { content:""; display:block; width:36%; height:100%; background:#83ead5; animation:slide 1.7s ease-in-out infinite alternate }
   @keyframes slide { to { transform:translateX(180%) } }
   .error .pending, .error .bar, body:not(.error) .failed { display:none }
+  .welcome #status, .welcome .pending, .welcome .bar, body:not(.welcome) .intro { display:none }
+  #version { color:#83ead5; font-variant-numeric:tabular-nums }
   @media (prefers-reduced-motion:reduce) { .bar::before { animation:none } }
 </style>
 <main>
   <header><svg viewBox="0 0 128 128" aria-hidden="true"><path d="M93 65a29 29 0 1 1-10-22M93 65H67M93 65v11q0 34-36 32" stroke="currentColor" stroke-width="10" fill="none" stroke-linecap="round"/><circle cx="94" cy="33" r="10" fill="#83ead5"/></svg> ghrah Desktop</header>
+  <section class="intro">
+    <h1>桌面宿主已就绪</h1>
+    <small id="version"></small>
+    <p>窗口和内置页面已加载。此试装包仅包含桌面宿主。没有安装 ghrah 运行时，也可以在这里验证窗口缩放、最小化和关闭。</p>
+    <p>如果已用 ghrah 工具链启动同名实例，请在「桌面」菜单选择「连接本机实例」。</p>
+    <small>默认使用用户目录下 .local/bin 中的 ghrah 工具链，连接名为 ghrah 的实例。</small>
+  </section>
   <h1 class="pending">正在连接本机实例</h1>
   <h1 class="failed">无法打开工作区</h1>
   <p id="status" role="status">正在核对安装版本和 Observer 服务。</p>
   <div class="bar"></div>
   <small class="pending">关闭窗口后实例继续运行。</small>
-  <small class="failed">请检查实例状态，然后在「桌面」菜单中选择「重新连接」。</small>
+  <small class="failed">请检查实例状态，然后在「桌面」菜单中选择「连接本机实例」。</small>
 </main>
 </html>

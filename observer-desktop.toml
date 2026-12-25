@@ -8,4 +8,4 @@ entry = "/desktop"
 [targets.tauri]
 host = "ghrah-observer-tauri"
 entry = "/desktop"
-platforms = ["linux-x86_64"]
+platforms = ["linux-x86_64", "windows-x86_64", "darwin-arm64", "darwin-x86_64"]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::platform::owns_listener;
 use serde_json::Value;
-use std::{fs, io, path::PathBuf};
 use tauri::Url;
 
 #[derive(Debug, PartialEq, Clone)]
@@ -67,7 +67,7 @@ impl Connection {
         })
     }
 
-    // Linux 下把监听套接字与服务回执中的进程绑定，端口相同不足以判定服务相同。
+    // 把监听套接字与服务回执中的进程绑定，端口相同不足以判定服务相同。
     pub fn verify_listener(&self) -> Result<(), String> {
         let port = self.desktop.port_or_known_default().unwrap();
         match owns_listener(self.observer, port, &self.prior_sockets) {
@@ -83,36 +83,6 @@ impl Connection {
             && url.password().is_none()
             && self.verify_listener().is_ok()
     }
-}
-
-fn owns_listener(pid: u32, port: u16, prior: &str) -> io::Result<bool> {
-    let address = format!("0100007F:{port:04X}");
-    let table = fs::read_to_string("/proc/net/tcp")?;
-    let mut listeners = table.lines().filter_map(|line| {
-        let fields: Vec<_> = line.split_ascii_whitespace().collect();
-        (fields.get(1) == Some(&address.as_str()) && fields.get(3) == Some(&"0A"))
-            .then(|| fields.get(9).copied())
-            .flatten()
-    });
-    let Some(inode) = listeners.next() else {
-        return Ok(false);
-    };
-    if listeners.next().is_some() {
-        return Ok(false);
-    }
-    let expected = PathBuf::from(format!("socket:[{inode}]"));
-    // Arch 后备库在新的用户命名空间内挂载，不能读取之前窗口的进程链接。
-    // 仍须用当前监听表核对原套接字，端口相同而 inode 变化时拒绝。
-    let key = format!("{pid}:socket:[{inode}]");
-    if prior.split(',').any(|item| item == key) {
-        return Ok(true);
-    }
-    for entry in fs::read_dir(format!("/proc/{pid}/fd"))? {
-        if fs::read_link(entry?.path()).is_ok_and(|link| link == expected) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 #[cfg(test)]

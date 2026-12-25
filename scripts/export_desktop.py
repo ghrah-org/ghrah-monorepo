@@ -39,7 +39,7 @@ def targets(path: Path) -> dict:
     if items["browser"] != {"host": "browser", "entry": "/desktop"} or items["tauri"] != {
         "host": HOST,
         "entry": "/desktop",
-        "platforms": [PLATFORM],
+        "platforms": [PLATFORM, "windows-x86_64", "darwin-arm64", "darwin-x86_64"],
     }:
         raise ValueError("不支持的桌面宿主、入口、平台或多余字段")
     return items
@@ -54,7 +54,7 @@ def check(target: str) -> None:
     if target == "browser":
         return
     if target != "tauri" or f"{sys.platform}-{platform.machine()}" != PLATFORM:
-        raise ValueError(f"原生宿主仅支持 {PLATFORM} 的 tauri 目标")
+        raise ValueError(f"本机 host 仅支持 {PLATFORM}，跨平台试装包请使用 client")
     missing = [name for name in ("rustc", "cargo", "pkg-config", "cc") if not shutil.which(name)]
     if "pkg-config" not in missing:
         for lib in ("webkit2gtk-4.1", "gtk+-3.0", "libsoup-3.0"):
@@ -125,7 +125,20 @@ def _export(args: argparse.Namespace, spec: dict) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as temp:
         stage = Path(temp) / "out"
-        if args.command == "host":
+        if args.command == "client":
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    APP / "packaging/client.py",
+                    "--platform",
+                    args.platform,
+                    "--out",
+                    stage,
+                ],
+                check=True,
+            )
+        elif args.command == "host":
             _host(stage, spec)
         else:
             command = [sys.executable, "-I", APP / "packaging/bundle.py", "--out", stage]
@@ -143,11 +156,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list")
-    for name in ("check", "host", "bundle"):
+    for name in ("check", "host", "bundle", "client"):
         sub = commands.add_parser(name)
         sub.add_argument("--target", default="browser", choices=("browser", "tauri"))
         if name != "check":
             sub.add_argument("--out", required=True, type=Path)
+        if name == "client":
+            sub.add_argument(
+                "--platform", choices=("windows-x86_64", "darwin-universal"), required=True
+            )
         if name == "bundle":
             sub.add_argument("--arch-usr", type=Path)
             for item in ("host", "release", "tools", "wheels", "uv"):

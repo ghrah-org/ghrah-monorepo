@@ -80,6 +80,23 @@ dist/host/ghrah-observer-tauri --instance ghrah --ghrah "$(command -v ghrah)"
 
 [导出脚本](scripts/export_desktop.py)的 `bundle --target tauri` 接受 `--host` 宿主目录、`--release` 由包管理器装配的 ghrah Schema 3 发行目录、`--tools` 含 toolchain.json、依赖锁及两份 wheel 的工具目录、`--wheels` 离线运行依赖目录、`--uv` 可执行文件和 `--out` 新目录。发布机用回执指定的 uv 与独立 CPython，并提前缓存工具链依赖。输出包含安装器、校验值和 `portable/`。使用后者时先运行 `./portable/ghrah-desktop --install`，之后运行 `./portable/ghrah-desktop`。其数据位置与菜单版相同。
 
+### Windows 和 macOS 桌面宿主试装
+
+两份试装包只带窗口和内置启动页，不安装 ghrah 运行时。先核对交付的 SHA-256。打开后应显示「桌面宿主已就绪」、版本、系统和架构。可测试调整窗口大小、最小化、关闭和重开。当前试装包缺少发行商签名，系统可能阻止启动。
+
+- Windows x64 需要 WebView2 Runtime。运行 `ghrah-observer-windows-x86_64.exe` 并选择空目录。交互安装会创建开始菜单入口，卸载时运行安装目录内的 `Uninstall.exe`。
+- macOS 12 及以上的 Intel 和 Apple Silicon 设备共用 `ghrah-observer-macos-universal.zip`。解压后将 `ghrah Observer.app` 拖到「应用程序」。仅有临时签名，未经 Apple 公证。
+
+已有本机实例时，可在「桌面」菜单选择「连接本机实例」。默认通过用户目录下的 `.local/bin/ghrah`（Windows 为 `ghrah.exe`）查询名为 `ghrah` 的运行中实例。也可用宿主可执行文件的 `--instance 实例名 --ghrah 工具链绝对路径` 参数指定实例。
+
+发布机需预先缓存 Cargo 依赖并配置对应 Rust 目标和链接器。Windows 使用 MinGW-w64 和 NSIS。macOS 使用两种 Darwin 架构、macOS SDK、`lipo` 或 `llvm-lipo` 以及 `rcodesign`。导出目录必须尚不存在。
+
+```sh
+uv run python scripts/export_desktop.py client --target tauri --platform windows-x86_64 --out dist/observer-de/windows-x86_64
+uv run python scripts/export_desktop.py client --target tauri --platform darwin-universal --out dist/observer-de/macos-universal
+GHRAH_DESKTOP_CLIENTS="$PWD/dist/observer-de" uv run pytest -q ghrah-observer-tauri/tests/test_clients.py
+```
+
 ## 启动固定 Agent 聊天
 
 独立的 `agent-room` 示例在启动时装配单 Agent、Observer、Room、输入框和 Agentconf 配置客户端。首次启动后，可在 Room 顶部展开「模型配置」，新建提供商和页面所示名称的模型端点。端点名称默认为 `deepseek-v4.1-flash`，请求模型和提供商由用户选择。保存后即可发消息。需要改用其他端点名称时，在用于构建的源码提交中更新 `ghrah-subject/agent.toml`。
