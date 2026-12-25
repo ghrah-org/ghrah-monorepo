@@ -35,10 +35,10 @@ manifest = "../subject-project-v2/components/core-ability-web.toml"
 manifest = "components/ghrah-model-gateway.toml"
 
 [components.ghrah-evolution]
-manifest = "components/ghrah-evolution.toml"
+manifest = "../../ghrah-evolution/component.toml"
 
 [components.ghrah-quality]
-manifest = "components/ghrah-quality.toml"
+manifest = "../../ghrah-quality/component.toml"
 
 [system]
 python_version = "==3.15.*"
