@@ -11,6 +11,7 @@ source_inputs = [
     "ghrah-*/pyproject.toml",
     "ghrah-quality/src",
     "ghrah-quality/LICENSES",
+    "ghrah-quality/quality.toml",
     "package.json",
     "pnpm-workspace.yaml",
     "pnpm-lock.yaml",
