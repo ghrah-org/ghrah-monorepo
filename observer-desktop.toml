@@ -1,0 +1,11 @@
+kind = "desktop-export"
+schema = 1
+
+[targets.browser]
+host = "browser"
+entry = "/desktop"
+
+[targets.tauri]
+host = "ghrah-observer-tauri"
+entry = "/desktop"
+platforms = ["linux-x86_64"]

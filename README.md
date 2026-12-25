@@ -59,6 +59,27 @@ pnpm --filter @ghrah/observer-web exec playwright test e2e/runtime.spec.ts e2e/d
 
 双后端 Counter 是独立实验。共享工作区中的实验仓位于 `experiments/2026-12-01-external-counter-component/`，运行与验收命令见该仓的 `README.md`。
 
+### Linux x86_64 原生桌面试装
+
+已有本地试装包时，先核对发布者提供的校验值并确认回环端口 4112 空闲。在安装包目录运行以下命令，安装器会为当前用户注册「ghrah 桌面」并打开专用实例。加 `--install-only` 可以只安装。需要兼容的 GTK 和 WebKitGTK 4.1 环境，带 Arch 后备库的试装包在缺少系统 WebKitGTK 时还需要 Bubblewrap 与用户命名空间。
+
+```sh
+sha256sum -c ghrah-desktop.run.sha256
+./ghrah-desktop.run
+```
+
+关窗后服务保持运行。再次打开会连接当前安装代。安装目录由安装器输出，运行其中的 `./ghrah-desktop --status` 查看状态，`./ghrah-desktop --stop` 停止专用实例及其任务。实例数据位于 `${XDG_DATA_HOME:-$HOME/.local/share}/ghrah-observer-desktop/state`。保留首装目录，实例环境会引用随包解释器。试装请使用隔离数据。
+
+已有运行中的具名实例时，可单独构建宿主并连接。浏览器仍为默认目标。原生构建需要 Rust、C 编译器、pkg-config、GTK 3、WebKitGTK 4.1、libsoup 3 开发库和已缓存的 Cargo 锁定依赖。
+
+```sh
+uv run python scripts/export_desktop.py check --target tauri
+uv run python scripts/export_desktop.py host --target tauri --out dist/host
+dist/host/ghrah-observer-tauri --instance ghrah --ghrah "$(command -v ghrah)"
+```
+
+[导出脚本](scripts/export_desktop.py)的 `bundle --target tauri` 接受 `--host` 宿主目录、`--release` 由包管理器装配的 ghrah Schema 3 发行目录、`--tools` 含 toolchain.json、依赖锁及两份 wheel 的工具目录、`--wheels` 离线运行依赖目录、`--uv` 可执行文件和 `--out` 新目录。发布机用回执指定的 uv 与独立 CPython，并提前缓存工具链依赖。输出包含安装器、校验值和 `portable/`。使用后者时先运行 `./portable/ghrah-desktop --install`，之后运行 `./portable/ghrah-desktop`。其数据位置与菜单版相同。
+
 ## 启动固定 Agent 聊天
 
 独立的 `agent-room` 示例在启动时装配单 Agent、Observer、Room、输入框和 Agentconf 配置客户端。首次启动后，可在 Room 顶部展开「模型配置」，新建提供商和页面所示名称的模型端点。端点名称默认为 `deepseek-v4.1-flash`，请求模型和提供商由用户选择。保存后即可发消息。需要改用其他端点名称时，在用于构建的源码提交中更新 `ghrah-subject/agent.toml`。

@@ -1,0 +1,166 @@
+# SPDX-License-Identifier: Apache-2.0
+"""使用随包的 Python 与 ghrah 工具链管理桌面专属实例。"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+INSTANCE = "desktop"
+
+
+def _environment(state: Path) -> dict[str, str]:
+    home = state / "home"
+    home.mkdir(parents=True, exist_ok=True)
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("GHRAH_", "UV_", "PYTHON", "PIP_", "VIRTUAL_ENV", "CONDA_"))
+    }
+    env.update(
+        HOME=str(home),
+        GHRAH_HOME=str(state / "instances"),
+        PATH=os.pathsep.join([str(ROOT / "bin"), "/usr/bin", "/bin"]),
+        UV_NO_CONFIG="1",
+        UV_OFFLINE="1",
+        UV_NO_INDEX="1",
+        UV_PYTHON_DOWNLOADS="never",
+        UV_PYTHON_INSTALL_DIR=str(ROOT / "python"),
+        UV_FIND_LINKS=(ROOT / "wheels").as_uri(),
+        UV_CACHE_DIR=str(state / "cache"),
+        UV_LINK_MODE="copy",
+        PYTHONNOUSERSITE="1",
+        PYTHONSAFEPATH="1",
+        PYTHONDONTWRITEBYTECODE="1",
+    )
+    return env
+
+
+def _cli(state: Path, action: str, *extra: str) -> dict:
+    command = [sys.executable, "-I", "-B", "-m", "ghrah_toolchain", "distro", action, INSTANCE]
+    result = subprocess.run(
+        [*command, *extra, "--json"],
+        env=_environment(state),
+        cwd=state,
+        text=True,
+        stdout=subprocess.PIPE,
+        check=True,
+        timeout=180 if action == "install" else 10,
+    )
+    receipt = json.loads(result.stdout)
+    if receipt["schema"] != 1 or receipt["scope"] != "user" or receipt["data"]["name"] != INSTANCE:
+        raise ValueError("工具链返回了其他实例或未知格式的回执")
+    return receipt
+
+
+def _generation(status: dict) -> str:
+    installation = status["data"]["installation"]
+    generation = installation.get("generation")
+    if installation["state"] != "ready" or not isinstance(generation, str) or not generation:
+        raise ValueError("当前实例安装不完整，拒绝覆盖，请检查工具链状态")
+    return generation
+
+
+def install(state: Path) -> dict:
+    """仅在显式安装且专用实例目录不存在时调用安装命令。"""
+    root = state / "instances" / INSTANCE
+    if root.is_symlink():
+        raise ValueError("专用实例目录不能是链接")
+    if root.exists():
+        status = _cli(state, "status")
+        _generation(status)
+        return status
+    result = _cli(state, "install", "--release", str(ROOT / "release"))
+    status = _cli(state, "status")
+    if _generation(status) != result["data"]["generation"]:
+        raise ValueError("安装回执与当前安装代不一致")
+    return status
+
+
+def connect(state: Path) -> dict:
+    """按当前安装代启动或连接，返回原始实时回执供宿主核验。"""
+    status = _cli(state, "status")
+    generation = _generation(status)
+    if status["data"]["state"] == "stopped":
+        status = _cli(state, "start", "--version", generation)
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        data = status["data"]
+        if data["state"] not in {"running", "starting"} or data["generation"] != generation:
+            raise ValueError("实例未能启动或已换代，请查看实例日志")
+        if data.get("init", {}).get("live") and data.get("addresses", {}).get("observer"):
+            if _generation(status) != generation:
+                raise ValueError("等待连接时安装代已改变")
+            return status
+        time.sleep(0.4)
+        status = _cli(state, "status")
+    raise TimeoutError("等待 Observer 超时，请检查实例日志")
+
+
+def _sockets(state: Path) -> str:
+    """进入独立用户命名空间前，记录已有 Observer 持有的套接字，供窗口核对。"""
+    status = _cli(state, "status")["data"]
+    init = status.get("init", {})
+    if not init.get("live"):
+        return ""
+    pid = init["services"].get("observer", {}).get("pid")
+    if type(pid) is not int or pid <= 0:
+        return ""
+    sockets = []
+    for fd in Path(f"/proc/{pid}/fd").iterdir():
+        try:
+            link = os.readlink(fd)
+        except FileNotFoundError:
+            continue
+        if link.startswith("socket:["):
+            sockets.append(f"{pid}:{link}")
+    return ",".join(sockets)
+
+
+def main() -> None:
+    """限定桌面专用实例的工具链调用，安装与打开分开执行。"""
+    import fcntl
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=["install", "open", "status", "stop", "sockets"])
+    args = parser.parse_args()
+    os.umask(0o077)
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    if not data.is_absolute():
+        raise ValueError("XDG_DATA_HOME 必须为绝对路径")
+    state = data / "ghrah-observer-desktop/state"
+    if args.action == "sockets":
+        print(_sockets(state))
+        return
+    if args.action == "install":
+        state.mkdir(parents=True, exist_ok=True)
+        with (state / "install.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            result = install(state)
+    elif args.action == "stop":
+        # 仅供用户显式调用，不接受 WebView 请求。
+        subprocess.run(
+            [sys.executable, "-I", "-B", "-m", "ghrah_toolchain", "distro", "stop", INSTANCE],
+            env=_environment(state),
+            cwd=state,
+            check=True,
+            timeout=30,
+            stdout=sys.stderr,
+        )
+        result = _cli(state, "status")
+        if result["data"]["state"] != "stopped":
+            raise ValueError("工具链未确认停机")
+    else:
+        result = connect(state) if args.action == "open" else _cli(state, "status")
+    print(json.dumps(result, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))

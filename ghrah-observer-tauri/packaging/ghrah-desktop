@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+set -eu
+root=$(dirname "$(readlink -f -- "$0")")
+case "${1:-}" in
+    --install|--status|--stop) exec "$root/bin/python" -I -B "$root/runtime.py" "${1#--}" ;;
+    "") ;;
+    *) echo '用法：ghrah-desktop [--install|--status|--stop]' >&2; exit 2 ;;
+esac
+if [ -f /usr/lib/libwebkit2gtk-4.1.so.0 ] || [ ! -d "$root/webkit" ]; then
+    exec "$root/ghrah-observer-tauri" --bundled
+fi
+# Arch 的 WebKit 辅助程序使用固定路径。在当前进程的挂载命名空间中提供该路径。
+sockets=$("$root/bin/python" -I -B "$root/runtime.py" sockets) || sockets=""
+exec bwrap --bind / / --dev-bind /dev /dev --overlay-src /usr/lib --overlay-src "$root/webkit" \
+    --ro-overlay /usr/lib -- "$root/ghrah-observer-tauri" --bundled "$sockets"

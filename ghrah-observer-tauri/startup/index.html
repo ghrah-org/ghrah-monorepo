@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ghrah Desktop</title>
+<style>
+  :root { color-scheme:dark; font:16px system-ui,sans-serif; background:#10151e; color:#eff2fa }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; background:radial-gradient(ellipse at 50% 20%,#1e2a40,transparent 72%) }
+  main { width:min(78vw,36rem) }
+  header { display:flex; align-items:center; gap:.85rem; font-size:1.35rem; font-weight:600 }
+  svg { width:2.8rem }
+  h1 { margin:2.8rem 0 .8rem; font-size:1.65rem; font-weight:550 }
+  p { color:#bac5d9; line-height:1.7; overflow-wrap:anywhere; white-space:pre-line }
+  small { color:#9faec6 }
+  .bar { margin:2rem 0 1rem; background:#344054; height:3px; overflow:hidden }
+  .bar::before { content:""; display:block; width:36%; height:100%; background:#83ead5; animation:slide 1.7s ease-in-out infinite alternate }
+  @keyframes slide { to { transform:translateX(180%) } }
+  .error .pending, .error .bar, body:not(.error) .failed { display:none }
+  @media (prefers-reduced-motion:reduce) { .bar::before { animation:none } }
+</style>
+<main>
+  <header><svg viewBox="0 0 128 128" aria-hidden="true"><path d="M93 65a29 29 0 1 1-10-22M93 65H67M93 65v11q0 34-36 32" stroke="currentColor" stroke-width="10" fill="none" stroke-linecap="round"/><circle cx="94" cy="33" r="10" fill="#83ead5"/></svg> ghrah Desktop</header>
+  <h1 class="pending">正在连接本机实例</h1>
+  <h1 class="failed">无法打开工作区</h1>
+  <p id="status" role="status">正在核对安装版本和 Observer 服务。</p>
+  <div class="bar"></div>
+  <small class="pending">关闭窗口后实例继续运行。</small>
+  <small class="failed">请检查实例状态，然后在「桌面」菜单中选择「重新连接」。</small>
+</main>
+</html>

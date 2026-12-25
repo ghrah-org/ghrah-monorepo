@@ -1,0 +1,8 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ghrah Desktop",
+  "identifier": "org.ghrah.observer.desktop",
+  "build": { "frontendDist": "../startup" },
+  "app": { "windows": [], "security": { "capabilities": [] } },
+  "bundle": { "active": false, "icon": ["icons/icon.png"] }
+}
