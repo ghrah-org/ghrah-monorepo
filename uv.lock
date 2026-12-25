@@ -420,6 +420,7 @@ source = { editable = "ghrah-service-manager" }
 dependencies = [
     { name = "ghrah-kernel" },
     { name = "jsonschema" },
+    { name = "packaging" },
     { name = "referencing" },
 ]
 
@@ -427,6 +428,7 @@ dependencies = [
 requires-dist = [
     { name = "ghrah-kernel", editable = "ghrah-kernel" },
     { name = "jsonschema", specifier = ">=4.26,<5" },
+    { name = "packaging", specifier = ">=26.3" },
     { name = "referencing", specifier = ">=0.36" },
 ]
 

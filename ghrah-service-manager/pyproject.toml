@@ -4,7 +4,12 @@ version = "0.1.0a0"
 description = "ghrah 系统引导与服务生命周期管理"
 readme = "README.md"
 requires-python = "==3.15.*"
-dependencies = ["ghrah-kernel==0.1.0a0", "jsonschema>=4.26,<5", "referencing>=0.36"]
+dependencies = [
+    "ghrah-kernel==0.1.0a0",
+    "jsonschema>=4.26,<5",
+    "packaging>=26.3",
+    "referencing>=0.36",
+]
 license = "Apache-2.0"
 license-files = ["LICENSES/*"]
 

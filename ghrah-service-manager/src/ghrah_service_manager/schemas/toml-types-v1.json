@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.ghrah.invalid/toml-types-v1.json",
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"},
+    "text": {"type": "string", "minLength": 1, "pattern": "^[^\\x00]+$"},
+    "version": {
+      "type": "string",
+      "pattern": "^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][A-Za-z0-9-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][A-Za-z0-9-]*))*)?(?:\\+[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*)?$"
+    },
+    "ids": {
+      "type": "array",
+      "items": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"},
+      "uniqueItems": true
+    },
+    "actions": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*$"},
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "args": {"type": "array", "items": {"type": "string", "pattern": "^[^\\x00]*$"}},
+    "path": {
+      "type": "string",
+      "pattern": "^(?:/|/(?!\\.{1,2}(?:/|$))[^/\\x00]+(?:/(?!\\.{1,2}(?:/|$))[^/\\x00]+)*)$"
+    },
+    "pointer": {"type": "string", "pattern": "^/(?:[^~/\\x00]|~[01])*(?:/(?:[^~/\\x00]|~[01])*)*$"},
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "component": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"},
+        "artifact": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"}
+      },
+      "required": ["component", "artifact"]
+    }
+  }
+}

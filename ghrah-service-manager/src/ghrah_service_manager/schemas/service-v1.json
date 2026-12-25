@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.ghrah.invalid/service-v1.json",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "kind": {"const": "service"},
+    "schema": {"type": "integer", "const": 1},
+    "id": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"},
+    "provider": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"},
+    "service_kind": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"},
+    "description": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/text"},
+    "entry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {"const": "python-module"},
+            "artifact": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"},
+            "module": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*$"}
+          },
+          "required": ["type", "artifact", "module"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {"const": "executable"},
+            "artifact": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"},
+            "args": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/args"}
+          },
+          "required": ["type", "artifact"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {"const": "node-script"},
+            "artifact": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"},
+            "args": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/args"},
+            "node_version": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/text"}
+          },
+          "required": ["type", "artifact"]
+        }
+      ]
+    },
+    "schemes": {
+      "type": "object",
+      "propertyNames": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "contract": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/text"},
+          "actions": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/actions"}
+        },
+        "required": ["contract", "actions"]
+      },
+      "minProperties": 1
+    },
+    "dependencies": {
+      "type": "object",
+      "propertyNames": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "component": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"},
+          "definition": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"}
+        },
+        "dependentRequired": {"definition": ["component"]}
+      }
+    },
+    "imports": {
+      "type": "object",
+      "propertyNames": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "contract": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/text"},
+          "actions": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/actions"},
+          "required": {"type": "boolean"},
+          "mount_setting": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/pointer"}
+        },
+        "required": ["contract", "actions"]
+      }
+    },
+    "exports": {
+      "type": "object",
+      "propertyNames": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scheme": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"},
+          "actions": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/actions"},
+          "resource": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/path"}
+        },
+        "required": ["scheme", "actions"]
+      }
+    },
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "defaults_artifact": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"},
+        "schema_artifact": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"},
+        "file_artifact": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"}
+      }
+    },
+    "lifecycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"start_timeout_ms": {"type": "integer", "minimum": 1}}
+    },
+    "restart": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "policy": {"enum": ["never", "on-failure"]},
+        "delay_ms": {"type": "integer", "minimum": 1},
+        "max_attempts": {"type": "integer", "minimum": 1},
+        "reset_after_ms": {"type": "integer", "minimum": 1}
+      },
+      "required": ["policy"],
+      "allOf": [
+        {
+          "if": {"required": ["policy"], "properties": {"policy": {"const": "never"}}},
+          "then": {
+            "not": {
+              "anyOf": [
+                {"required": ["delay_ms"]},
+                {"required": ["max_attempts"]},
+                {"required": ["reset_after_ms"]}
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "observer": {
+      "type": "object",
+      "propertyNames": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "module": {"type": "string", "pattern": "^[^/\\\\\\x00]+\\.js$"},
+          "node": {"type": "string", "pattern": "^[a-zA-Z0-9_.-]+$"},
+          "slots": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/ids"},
+          "scheme": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"},
+          "resource": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/path"},
+          "routes": {
+            "type": "object",
+            "propertyNames": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"},
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "method": {"enum": ["GET", "POST"]},
+                "path": {"type": "string", "pattern": "^/api(?:/[a-zA-Z0-9_-]+)+$"},
+                "action": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*$"},
+                "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 12000},
+                "request_body_bytes": {"type": "integer", "minimum": 1, "maximum": 393216},
+                "upload": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "append": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*$"},
+                    "finish": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*$"},
+                    "abort": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*$"},
+                    "max_bytes": {"type": "integer", "minimum": 1, "maximum": 268435456},
+                    "requires_upload_token": {"type": "boolean"}
+                  },
+                  "required": ["append", "finish", "abort", "max_bytes"]
+                }
+              },
+              "required": ["method", "path", "action"],
+              "allOf": [
+                {
+                  "if": {"required": ["method"], "properties": {"method": {"const": "GET"}}},
+                  "then": {
+                    "not": {"anyOf": [{"required": ["request_body_bytes"]}, {"required": ["upload"]}]}
+                  }
+                },
+                {
+                  "if": {"required": ["upload"], "properties": {"upload": {"type": "object"}}},
+                  "then": {"not": {"required": ["request_body_bytes"]}}
+                }
+              ]
+            }
+          }
+        },
+        "required": ["module", "node"],
+        "allOf": [
+          {
+            "if": {"required": ["routes"], "properties": {"routes": {"minProperties": 1}}},
+            "then": {"required": ["scheme"]},
+            "else": {"not": {"anyOf": [{"required": ["scheme"]}, {"required": ["resource"]}]}}
+          }
+        ]
+      }
+    }
+  },
+  "required": ["kind", "schema", "id", "provider", "service_kind", "entry", "schemes"]
+}

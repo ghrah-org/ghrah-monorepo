@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.ghrah.invalid/service-v2.json",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "kind": {"$ref": "https://schemas.ghrah.invalid/service-v1.json#/properties/kind"},
+    "schema": {"type": "integer", "const": 2},
+    "id": {"$ref": "https://schemas.ghrah.invalid/service-v1.json#/properties/id"},
+    "provider": {"$ref": "https://schemas.ghrah.invalid/service-v1.json#/properties/provider"},
+    "service_kind": {"$ref": "https://schemas.ghrah.invalid/service-v1.json#/properties/service_kind"},
+    "description": {"$ref": "https://schemas.ghrah.invalid/service-v1.json#/properties/description"},
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "artifact": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/id"},
+        "loader": {"oneOf": [{"$ref": "#/$defs/python"}, {"$ref": "#/$defs/executable"}, {"$ref": "#/$defs/node"}]}
+      },
+      "required": ["artifact", "loader"]
+    },
+    "schemes": {"$ref": "https://schemas.ghrah.invalid/service-v1.json#/properties/schemes"},
+    "dependencies": {"$ref": "https://schemas.ghrah.invalid/service-v1.json#/properties/dependencies"},
+    "imports": {"$ref": "https://schemas.ghrah.invalid/service-v1.json#/properties/imports"},
+    "exports": {"$ref": "https://schemas.ghrah.invalid/service-v1.json#/properties/exports"},
+    "config": {"$ref": "https://schemas.ghrah.invalid/service-v1.json#/properties/config"},
+    "lifecycle": {"$ref": "https://schemas.ghrah.invalid/service-v1.json#/properties/lifecycle"},
+    "restart": {"$ref": "https://schemas.ghrah.invalid/service-v1.json#/properties/restart"},
+    "observer": {"$ref": "https://schemas.ghrah.invalid/service-v1.json#/properties/observer"}
+  },
+  "required": ["kind", "schema", "id", "provider", "service_kind", "entry", "schemes"],
+  "$defs": {
+    "python": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"const": "python-module"},
+        "schema": {"type": "integer", "const": 1},
+        "options": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"module": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*$"}},
+          "required": ["module"]
+        }
+      },
+      "required": ["id", "schema", "options"]
+    },
+    "executable": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"const": "executable"},
+        "schema": {"type": "integer", "const": 1},
+        "options": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"args": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/args"}}
+        }
+      },
+      "required": ["id", "schema"]
+    },
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"const": "node-script"},
+        "schema": {"type": "integer", "const": 1},
+        "options": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "args": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/args"},
+            "version": {"$ref": "https://schemas.ghrah.invalid/toml-types-v1.json#/$defs/text"}
+          }
+        }
+      },
+      "required": ["id", "schema"]
+    }
+  }
+}
