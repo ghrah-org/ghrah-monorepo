@@ -98,7 +98,7 @@ class TrajectoryInterface:
                 self._caller, self._mount, action, body, timeout_ms=self._timeout_ms
             )
         except CoreError as exc:
-            raise InterfaceError(f"轨迹接口拒绝 {action}: {exc.code}") from exc
+            raise InterfaceError(f"轨迹接口拒绝 {action}: {exc.code}（{exc}）") from exc
         except (OSError, TimeoutError) as exc:
             raise InterfaceError(f"轨迹接口不可达: {self._mount}") from exc
         if not isinstance(payload, dict):

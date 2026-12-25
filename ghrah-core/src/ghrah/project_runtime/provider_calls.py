@@ -56,8 +56,12 @@ async def call_provider(
                 await caller.close(invocation)
         finally:
             await caller.close(handle)
-    except (RemoteError, OSError, TimeoutError) as exc:
-        raise CoreError("PROVIDER_UNAVAILABLE", "受信服务不可用") from exc
+    except RemoteError as exc:
+        raise CoreError("PROVIDER_UNAVAILABLE", f"受信服务不可用（{exc.code}：{exc}）") from exc
+    except (OSError, TimeoutError) as exc:
+        raise CoreError(
+            "PROVIDER_UNAVAILABLE", f"受信服务不可用（{type(exc).__name__}：{exc}）"
+        ) from exc
     if reply.error is not None:
         raise CoreError(reply.error.code, reply.error.message)
     if reply.delivery_status != "DELIVERED" or not isinstance(reply.value, dict):
