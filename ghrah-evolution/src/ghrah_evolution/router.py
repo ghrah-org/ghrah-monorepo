@@ -55,6 +55,13 @@ def create_router(
         if token and request.headers.get("x-evolution-token") != token:
             raise HTTPException(status_code=401, detail="缺少或错误的 evolution token")
 
+    def interface_origin(request: Request) -> str:
+        """取 Observer 源站作轨迹接口 base；不含同源反代的挂载前缀。"""
+        if configured := resolved.config.interface_url:
+            return configured
+        url = request.url
+        return f"{url.scheme}://{url.netloc}"
+
     router = APIRouter(
         prefix="/api/v1/evolution",
         tags=["evolution"],
@@ -77,7 +84,7 @@ def create_router(
             resolved.list_trajectories,
             limit=limit,
             offset=offset,
-            interface_url=str(request.base_url),
+            interface_url=interface_origin(request),
         )
 
     @router.get("/catalog/abilities")
@@ -119,7 +126,7 @@ def create_router(
                 model_endpoint=body.model_endpoint,
                 task_id=body.task_id,
                 mode=body.mode,
-                interface_url=str(request.base_url),
+                interface_url=interface_origin(request),
             )
         if body.source_db and body.ability_root:
             return await _call(
