@@ -1,0 +1,48 @@
+kind = "service"
+schema = 1
+id = "evolution"
+provider = "evolution"
+service_kind = "evolution"
+
+[entry]
+type = "python-module"
+artifact = "wheel"
+module = "ghrah_evolution"
+
+[schemes.evolution]
+contract = "ghrah.evolution/v1"
+actions = [
+    "config_get",
+    "catalog_trajectories", "catalog_abilities",
+    "models_list",
+    "tasks_list", "tasks_create",
+    "task_get", "task_view_get", "task_events", "task_artifact",
+    "task_start", "task_run", "task_retry", "task_adopt", "task_rollback", "task_cancel",
+]
+
+[schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["publish_ui"]
+
+[observer.web]
+module = "evolution.js"
+node = "evolution.workspace"
+scheme = "evolution"
+
+[observer.web.routes]
+config-get = { method = "GET", path = "/api/evolution/config", action = "config_get" }
+catalog-trajectories = { method = "GET", path = "/api/evolution/catalog/trajectories", action = "catalog_trajectories" }
+catalog-abilities = { method = "GET", path = "/api/evolution/catalog/abilities", action = "catalog_abilities" }
+models-list = { method = "GET", path = "/api/evolution/models", action = "models_list" }
+tasks-list = { method = "GET", path = "/api/evolution/tasks", action = "tasks_list" }
+tasks-create = { method = "POST", path = "/api/evolution/tasks", action = "tasks_create" }
+task-get = { method = "GET", path = "/api/evolution/task", action = "task_get" }
+task-view-get = { method = "GET", path = "/api/evolution/task/view", action = "task_view_get" }
+task-events = { method = "GET", path = "/api/evolution/task/events", action = "task_events" }
+task-artifact = { method = "GET", path = "/api/evolution/task/artifact", action = "task_artifact" }
+task-start = { method = "POST", path = "/api/evolution/task/start", action = "task_start" }
+task-run = { method = "POST", path = "/api/evolution/task/run", action = "task_run" }
+task-retry = { method = "POST", path = "/api/evolution/task/retry", action = "task_retry" }
+task-adopt = { method = "POST", path = "/api/evolution/task/adopt", action = "task_adopt" }
+task-rollback = { method = "POST", path = "/api/evolution/task/rollback", action = "task_rollback" }
+task-cancel = { method = "POST", path = "/api/evolution/task/cancel", action = "task_cancel" }

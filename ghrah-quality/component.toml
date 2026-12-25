@@ -51,3 +51,8 @@ kind = "assets"
 format = "web-assets"
 task = "web"
 path = "assets"
+
+[artifacts.quality]
+kind = "assets"
+format = "ghrah-service"
+path = "ghrah-quality/quality.toml"

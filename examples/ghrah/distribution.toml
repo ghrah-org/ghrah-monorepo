@@ -122,6 +122,14 @@ scheme = "ability"
 component = "ghrah-agentconf-client"
 definition = "agentconf-client"
 
+[services.evolution]
+component = "ghrah-evolution"
+definition = "evolution"
+
+[services.quality]
+component = "ghrah-quality"
+definition = "quality"
+
 [services.agentconf-client.bindings.agentconf]
 path = "/scheme/agentconf/default"
 scheme = "agentconf"

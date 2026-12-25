@@ -51,3 +51,8 @@ kind = "assets"
 format = "web-assets"
 task = "web"
 path = "assets"
+
+[artifacts.evolution]
+kind = "assets"
+format = "ghrah-service"
+path = "ghrah-evolution/evolution.toml"
