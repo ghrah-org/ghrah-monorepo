@@ -32,7 +32,7 @@ async def run() -> None:
             if action != publish_action or context.principal != config["administrator"]:
                 raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
             if action == "publish_ui":
-                from ghrah_observer_backend.publication import publish_ui
+                from .bootstrap.observer import publish_ui
 
                 return await publish_ui(worker.caller, config, _arguments)
             handle = await worker.caller.open("/observer", actions=["register"])

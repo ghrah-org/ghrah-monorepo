@@ -1,0 +1,11 @@
+# 仅由 ghrah-subject 的 subject 服务通过 config.defaults_artifact 申请。
+[launch_inputs]
+schema = 1
+environment = [
+  "GHRAH_SUBJECT_DB_PATH",
+  "GHRAH_SUBJECT_PROJECT_DEFAULT_ROOT_LOCATOR_TEMPLATE",
+  "GHRAH_SUBJECT_WORKSPACE_ROOT",
+  "GHRAH_SUBJECT_ABILITY_INSTALL_ROOT",
+  "GHRAH_SUBJECT_AGENTCONF_DB_PATH",
+  "GHRAH_SUBJECT_LOG_LEVEL",
+]

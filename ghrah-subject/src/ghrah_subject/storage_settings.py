@@ -9,6 +9,7 @@ from .config import (
     ABILITY_ROOT,
     AGENTCONF_DB,
     DB_PATH,
+    INTENT_FILE,
     PROJECT_TEMPLATE,
     WORKSPACE_ROOT,
     SubjectConfig,
@@ -75,6 +76,15 @@ def report(
         directory("托管 Workspace 根", service, config.managed_workspace_root, managed),
         *metadata.get("paths", []),
     ]
+    if "intent_dir" in metadata:
+        paths.append(
+            directory(
+                "Agent 运行意图库",
+                "init",
+                Path(metadata["intent_dir"]) / INTENT_FILE,
+                ["启动输入 · Init 运行意图目录"],
+            )
+        )
     if settings.get("template_management") and not settings.get("agentconf_catalog"):
         paths.append(
             directory(

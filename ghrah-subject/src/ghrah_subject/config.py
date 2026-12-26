@@ -14,6 +14,7 @@ WORKSPACE_ROOT = "GHRAH_SUBJECT_WORKSPACE_ROOT"
 ABILITY_ROOT = "GHRAH_SUBJECT_ABILITY_INSTALL_ROOT"
 AGENTCONF_DB = "GHRAH_SUBJECT_AGENTCONF_DB_PATH"
 LOG_LEVEL = "GHRAH_SUBJECT_LOG_LEVEL"
+INTENT_FILE = "project-agent-desired.sqlite3"
 ENV_KEYS = (DB_PATH, PROJECT_TEMPLATE, WORKSPACE_ROOT, ABILITY_ROOT, AGENTCONF_DB, LOG_LEVEL)
 
 
@@ -171,3 +172,92 @@ class SubjectConfig:
             for key, value in values.items()
             if key in source and value is not None
         )
+
+
+def _absolute(value: object, field: str) -> Path:
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or "\0" in value
+        or not Path(value).is_absolute()
+    ):
+        raise ValueError(f"launch_inputs.{field} 必须是绝对路径")
+    return Path(value).resolve()
+
+
+def _relative(base: Path, value: object) -> object:
+    if not isinstance(value, str) or not value.strip():
+        return value
+    return str(base / Path(value).expanduser())
+
+
+def resolve_launch(
+    settings: dict, environment: Mapping[str, str]
+) -> tuple[SubjectConfig, dict, dict[str, str]]:
+    """只解释管理器交给本服务的输入。相对路径以装配目录为准，不改进程工作目录。"""
+    if "launch_inputs" not in settings:
+        selected = {k: environment[k] for k in ENV_KEYS if k in environment}
+        return SubjectConfig.from_env(settings, selected), settings, selected
+    raw = settings["launch_inputs"]
+    fields = {"schema", "environment", "base_dir", "manifest", "init_protected"}
+    if (
+        not isinstance(raw, dict)
+        or not fields <= raw.keys() <= fields | {"intent_dir"}
+        or type(raw["schema"]) is not int
+        or raw["schema"] != 1
+        or "instance_storage" in settings
+    ):
+        raise ValueError("launch_inputs 格式或版本无效，不能混用旧目录投影")
+    keys = raw["environment"]
+    if (
+        not isinstance(keys, list)
+        or any(k not in ENV_KEYS or k not in environment for k in keys)
+        or len(set(keys)) != len(keys)
+    ):
+        raise ValueError("launch_inputs 环境键未授权、重复或缺失")
+    base = _absolute(raw["base_dir"], "base_dir")
+    manifest = _absolute(raw["manifest"], "manifest")
+    protected = raw["init_protected"]
+    if not isinstance(protected, list):
+        raise ValueError("launch_inputs.init_protected 必须是路径列表")
+    metadata = {
+        "manifest": str(manifest),
+        "init_protected": [str(_absolute(p, "init_protected")) for p in protected],
+    }
+    if "intent_dir" in raw:
+        metadata["intent_dir"] = str(_absolute(raw["intent_dir"], "intent_dir"))
+    config = {**settings, "instance_storage": metadata}
+    for field in (
+        "data_dir",
+        "project_data_root",
+        "workspace_root",
+        "ability_install_root",
+        "agentconf_db_path",
+    ):
+        if field in settings:
+            config[field] = _relative(base, settings[field])
+    roots = settings.get("workspace_protected_roots")
+    if isinstance(roots, list):
+        config["workspace_protected_roots"] = [_relative(base, root) for root in roots]
+    selected = {}
+    for key in keys:
+        value = environment[key]
+        if not isinstance(value, str) or "\0" in value:
+            raise ValueError(f"{key} 必须是有效的环境字符串")
+        if key != LOG_LEVEL and not (key == PROJECT_TEMPLATE and "://" in value):
+            value = _relative(base, value)
+        selected[key] = value
+    root = config.get("project_data_root")
+    if isinstance(root, str) and Path(root).is_symlink():
+        raise ValueError("项目数据根不能是符号链接")
+    result = SubjectConfig.from_env(config, selected)
+    if result.project_data_root.exists() and not result.project_data_root.is_dir():
+        raise ValueError("项目数据根必须是目录")
+    if "intent_dir" in metadata:
+        previous = result.database.parent / INTENT_FILE
+        intent = Path(metadata["intent_dir"])
+        if not {str(intent), str(intent / INTENT_FILE)}.intersection(metadata["init_protected"]):
+            raise ValueError("Init 运行意图库不在启动保护范围内")
+        if previous.parent != intent and previous.exists():
+            raise ValueError("存在旧位置的运行意图库，切换 Init 数据目录前须显式迁移")
+    return result, config, selected
