@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { computed, defineComponent, h, onUnmounted, ref, watch, type PropType } from "vue";
 import type { ObserverHost } from "@ghrah/observer-web/host";
+import { formatLabel } from "./text.ts";
 import { useDocument } from "./document.ts";
 import { styles } from "./style.ts";
 import { t } from "./locale.ts";
@@ -17,6 +18,7 @@ export default defineComponent({
     if (!host.files) return () => h("p", { role: "status" }, t.filesUnavailable);
     const files = host.files;
     const { file, text, dirty, busy, copy, pending, execute, dispose } = useDocument(files);
+    const format = computed(() => formatLabel(file.value?.raw ?? "", dirty.value));
     const selected = ref(false);
     const notice = ref("");
     const name = computed(() => file.value?.name || t.untitled);
@@ -91,6 +93,7 @@ export default defineComponent({
           h("button", { disabled: busy.value, onClick: () => run("save") }, copy.value ? t.download : t.save),
           !files.copyOnly && h("button", { disabled: busy.value, onClick: () => run("as") }, t.saveAs),
           h("strong", { title: name.value }, name.value),
+          h("small", { class: "obs-editor-format" }, format.value),
           h("span", { role: "status" }, notice.value || (dirty.value ? t.modified : "")),
           quote && h("button", {
             disabled: busy.value || !selected.value,

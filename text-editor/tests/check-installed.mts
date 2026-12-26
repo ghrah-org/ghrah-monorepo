@@ -103,6 +103,9 @@ async function check(url: string) {
       const status = editor.getByRole("status");
       await button("打开文件").click();
       await expect(text).toHaveValue("一行\n二行");
+      const format = editor.locator(".obs-editor-format");
+      if (member.revision === 2) await expect(format).toHaveText("UTF-8 BOM · CRLF");
+      if (member.revision === 1) await expect(format).toHaveCount(0);
       assert.equal(modules.length, 1);
       const script = await readFile(join(root, "packages/text-editor/web/text-editor/editor.js"));
       const digest = createHash("sha256").update(script).digest("hex");
