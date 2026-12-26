@@ -88,7 +88,7 @@
     "request": 3,
     "error": null
   },
-  "editor": false,
+  "editor": true,
   "lenders": [],
   "loans": [],
   "native": [],

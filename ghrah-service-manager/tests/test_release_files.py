@@ -76,3 +76,33 @@ def test_namespace_shadowed_module_is_rejected(
 
     with pytest.raises(ValueError, match="启动模块与本代不一致"):
         files.module("wheel", module)
+
+
+def test_package_file_permissions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows 按只读属性检查，所有平台仍核实内容和表内合法模式。"""
+    import hashlib
+    import os
+
+    from ghrah_service_manager import package_runtime
+
+    path = tmp_path / "data"
+    path.write_bytes(b"ok")
+    row = dict(path="data", size=2, sha256=hashlib.sha256(b"ok").hexdigest(), mode=0o644)
+    if os.name == "posix":
+        path.chmod(0o666)
+        with pytest.raises(ValueError, match="模式"):
+            package_runtime._files(tmp_path, [row])
+    monkeypatch.setattr(package_runtime, "os", SimpleNamespace(name="nt"))
+    assert package_runtime._files(tmp_path, [row]) == {"data"}
+    with pytest.raises(ValueError, match="模式"):
+        package_runtime._files(tmp_path, [dict(row, mode=0o666)])
+    path.write_bytes(b"no")
+    with pytest.raises(ValueError, match="摘要"):
+        package_runtime._files(tmp_path, [row])
+    path.write_bytes(b"ok")
+    path.chmod(0o444)
+    try:
+        with pytest.raises(ValueError, match="模式"):
+            package_runtime._files(tmp_path, [row])
+    finally:
+        path.chmod(0o644)

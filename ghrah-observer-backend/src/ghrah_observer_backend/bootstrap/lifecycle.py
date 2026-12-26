@@ -62,16 +62,15 @@ async def run() -> None:
         administrator = config["administrator"]
         if not isinstance(administrator, str) or not administrator.strip():
             raise ValueError("Observer 管理主体无效")
-        lenders = config.get("desktop_lenders", [])
-        if not isinstance(lenders, list) or any(
-            not isinstance(key, str) or key not in assets for key in lenders
-        ):
-            raise ValueError("desktop_lenders 必须为已配置的构件名称列表")
-        borrow_hosts = config.get("desktop_borrow_hosts", [])
-        if not isinstance(borrow_hosts, list) or any(
-            not isinstance(key, str) or key not in assets for key in borrow_hosts
-        ):
-            raise ValueError("desktop_borrow_hosts 必须为已配置的构件名称列表")
+
+        def components(name: str) -> frozenset[str]:
+            keys = config.get(name, [])
+            if not isinstance(keys, list) or any(
+                not isinstance(key, str) or key not in assets for key in keys
+            ):
+                raise ValueError(f"{name} 必须为已配置的构件名称列表")
+            return frozenset(keys)
+
         launchers = programs(config.get("desktop_blender"))
         borrow_programs = config.get("desktop_borrow_programs", [])
         if not isinstance(borrow_programs, list) or any(
@@ -82,9 +81,10 @@ async def run() -> None:
             registry,
             shell,
             theme_css,
-            lenders=frozenset(lenders),
+            tabbed=components("desktop_tabs"),
+            lenders=components("desktop_lenders"),
             programs=launchers,
-            borrow_hosts=frozenset(borrow_hosts),
+            borrow_hosts=components("desktop_borrow_hosts"),
             borrow_programs=frozenset(borrow_programs),
         )
         runner = web.AppRunner(app, shutdown_timeout=0.25)

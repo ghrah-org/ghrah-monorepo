@@ -71,7 +71,7 @@ async def test_contract_and_child_launch_rejected(tmp_path, monkeypatch):
     ids = iter(UUID(str(i) * 32) for i in (0, 3, 4, 5))
     for module in ("state", "changes"):
         monkeypatch.setattr(f"ghrah_observer_backend.desktop.{module}.uuid4", lambda: next(ids))
-    desktop = Desktop(registry.catalog())
+    desktop = Desktop(registry.catalog(), tabbed=frozenset({"room"}))
     assert _apply(desktop, "launch", child, "STALE_TARGET")["apps"] == []
     actual = _apply(desktop, "launch", entry)
     for node, expected in zip(

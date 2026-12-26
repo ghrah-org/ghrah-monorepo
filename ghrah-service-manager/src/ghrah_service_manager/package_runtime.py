@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import os
 import stat
 from pathlib import Path
 
@@ -39,7 +40,10 @@ def _files(directory: Path, table: list) -> set[str]:
             not item
             or not stat.S_ISREG(info.st_mode)
             or info.st_size != item["size"]
-            or stat.S_IMODE(info.st_mode) != item["mode"]
+            # Windows 只能按只读属性判断可写性，执行位由文件类型决定。
+            or item["mode"] not in (0o644, 0o755)
+            or (os.name == "nt" and not info.st_mode & stat.S_IWRITE)
+            or (os.name != "nt" and stat.S_IMODE(info.st_mode) != item["mode"])
             or _digest(path) != item["sha256"]
         ):
             raise ValueError(f"运行代文件、大小、模式或摘要不符 {path}")

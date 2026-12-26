@@ -26,7 +26,7 @@ function titlebar(item: Entry, frame: Frame, wm: Windows, send: Send, writable: 
     onDblclick: (e: MouseEvent) => { if (!(e.target as Element).closest("button")) maximize(); },
   }, [
     badge(item), h("strong", title),
-    !session && h("button", { "aria-label": t.newWindow, title: t.newWindow, disabled: !writable,
+    !session && item.app?.windows.some(win => !win.single) && h("button", { "aria-label": t.newWindow, title: t.newWindow, disabled: !writable,
       onClick: () => send({ action: "newWindow", target: item.app!.id }) }, [icon("newWindow")]),
     h("button", { "aria-label": t.minimize, title: t.minimize, onClick: () => wm.minimize(frame.id) },
       [icon("minimize")]),
@@ -39,7 +39,7 @@ function titlebar(item: Entry, frame: Frame, wm: Windows, send: Send, writable: 
 
 /** 外框以窗口为键，内容由桌面保管，关闭或合并外框不会卸载内容。 */
 export function application(item: Entry, win: DesktopWindow, wm: Windows, selected: Map<string, string>,
-  send: Send, writable: boolean, loanControl: VNode | null) {
+  send: Send, writable: boolean, loanControl: VNode | null, labels: ReadonlyMap<string, string>) {
   const frame = wm.lookup(win.id);
   if (!frame) return null;
   const hidden = frame.minimized;
@@ -66,7 +66,7 @@ export function application(item: Entry, win: DesktopWindow, wm: Windows, select
   }, [
     titlebar(item, frame, wm, send, writable),
     hostbar,
-    !win.native && !win.single && tabBar(item.app!, win, selected, send, writable, loanControl),
+    !win.native && !win.single && tabBar(item.app!, win, selected, send, writable, loanControl, labels),
     win.native ? h("div", { class: ["obs-panes", { paired: !!win.guest }] }, [
       h("div", { class: "obs-content", id: "obs-slot-" + win.id }, [nativeView]),
       win.guest && h("aside", { class: "obs-content", "aria-label": t.guest, id: "obs-guest-" + win.id }),

@@ -13,6 +13,7 @@ components = [
 data_dir = ".ghrah-data/subject-project"
 
 [settings.observer]
+desktop_tabs = ["subject"]
 web_root = "ghrah-observer-web/dist"
 style_root = "ghrah-web-style/dist"
 

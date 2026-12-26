@@ -7,6 +7,8 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -37,6 +39,14 @@ def _environment(state: Path) -> dict[str, str]:
         PYTHONSAFEPATH="1",
         PYTHONDONTWRITEBYTECODE="1",
     )
+    if os.name == "nt":
+        system = Path(os.environ["SystemRoot"])
+        env.update(
+            PATH=os.pathsep.join(map(str, [ROOT / "bin", system / "System32", system])),
+            UV_PYTHON_PREFERENCE="only-managed",
+            USERPROFILE=str(home),
+            PYTHONUTF8="1",
+        )
     return env
 
 
@@ -68,11 +78,24 @@ def _generation(status: dict) -> str:
 def install(state: Path) -> dict:
     """仅在显式安装且专用实例目录不存在时调用安装命令。"""
     root = state / "instances" / INSTANCE
-    if root.is_symlink():
+    if root.is_symlink() or root.is_junction():
         raise ValueError("专用实例目录不能是链接")
     if root.exists():
         status = _cli(state, "status")
         _generation(status)
+        if os.name == "nt":
+            # uv 的可重定位环境仍要从首次安装路径加载基础解释器。
+            config = root / "current/env/.venv/pyvenv.cfg"
+            home = next(
+                (
+                    line.removeprefix("home = ")
+                    for line in config.read_text(encoding="utf-8").splitlines()
+                    if line.startswith("home = ")
+                ),
+                "",
+            )
+            if not home or Path(home).resolve() != Path(sys.base_prefix).resolve():
+                raise ValueError(f"已有实例依赖原解释器 {home}，请在原目录重装")
         return status
     result = _cli(state, "install", "--release", str(ROOT / "release"))
     status = _cli(state, "status")
@@ -121,25 +144,44 @@ def _sockets(state: Path) -> str:
     return ",".join(sockets)
 
 
+@contextmanager
+def _install_lock(state: Path) -> Iterator[None]:
+    with (state / "install.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def main() -> None:
     """限定桌面专用实例的工具链调用，安装与打开分开执行。"""
-    import fcntl
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["install", "open", "status", "stop", "sockets"])
+    parser.add_argument(
+        "action", choices=["install", "open", "status", "stop", "sockets", "check-stopped"]
+    )
     args = parser.parse_args()
     os.umask(0o077)
-    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    data = (
+        Path(os.environ["LOCALAPPDATA"])
+        if os.name == "nt"
+        else Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    )
     if not data.is_absolute():
-        raise ValueError("XDG_DATA_HOME 必须为绝对路径")
+        raise ValueError("用户数据目录必须为绝对路径")
     state = data / "ghrah-observer-desktop/state"
     if args.action == "sockets":
         print(_sockets(state))
         return
     if args.action == "install":
         state.mkdir(parents=True, exist_ok=True)
-        with (state / "install.lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with _install_lock(state):
             result = install(state)
     elif args.action == "stop":
         # 仅供用户显式调用，不接受 WebView 请求。
@@ -156,6 +198,8 @@ def main() -> None:
             raise ValueError("工具链未确认停机")
     else:
         result = connect(state) if args.action == "open" else _cli(state, "status")
+        if args.action == "check-stopped" and result["data"]["state"] != "stopped":
+            raise ValueError("实例仍在运行，请先停机")
     print(json.dumps(result, ensure_ascii=False))
 
 

@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+[[permission]]
+identifier = "editor-documents"
+description = "仅允许通过系统对话框选择文本文件、保存和释放已选择的文档。"
+commands.allow = ["editor_open", "editor_save", "editor_release"]

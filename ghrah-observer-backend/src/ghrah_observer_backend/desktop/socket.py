@@ -26,6 +26,7 @@ async def serve_desktop(
     adapters: Adapters,
     programs: tuple[Program, ...],
     displays: Displays,
+    tabbed: frozenset[str] = frozenset(),
     borrow_hosts: frozenset[str] = frozenset(),
     borrow_programs: frozenset[str] = frozenset(),
 ) -> web.WebSocketResponse:
@@ -40,6 +41,7 @@ async def serve_desktop(
     desktop = Desktop(
         catalog,
         lenders=lenders,
+        tabbed=tabbed,
         native_entries=native,
         borrow_hosts=borrow_hosts,
         borrow_programs=borrow_programs,

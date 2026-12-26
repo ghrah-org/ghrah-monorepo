@@ -57,7 +57,7 @@ def split(monkeypatch):
         "composer",
         Parent("room", "room-domain"),
     )
-    desktop = Desktop(Catalog(2, (root, child)))
+    desktop = Desktop(Catalog(2, (root, child)), tabbed=frozenset({"room"}))
     first = _apply(desktop, "launch", ENTRY)
     window = first["surfaces"][0]["id"]
     second = _apply(desktop, "newTab", window)
@@ -145,7 +145,7 @@ async def test_only_one_desktop_protocol_and_isolated_connections(tmp_path):
             initial = await a.receive_json()
             second = await b.receive_json()
             assert initial["schema"] == second["schema"] == 1
-            launch = _command(initial, "launch", "@preferences")
+            launch = _command(initial, "launch", "@editor")
             await b.send_json(launch)
             assert (await b.receive_json()) == second | {
                 "receipt": {"request": 1, "error": "STALE_TARGET"}

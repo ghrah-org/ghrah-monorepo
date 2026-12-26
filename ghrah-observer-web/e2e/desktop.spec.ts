@@ -97,6 +97,8 @@ test("模块失败可重试，窗口可拖动和缩放，撤回后不得自动�
     await dock(page, "桌面设置").click();
     const settings = page.locator('.obs-window[aria-label="桌面设置"]');
     await expect(settings).toBeVisible();
+    await expect(settings.locator(".obs-tabs")).toHaveCount(0);
+    await expect(settings.getByRole("button", { name: "新建窗口" })).toHaveCount(0);
     await settings.getByText("月夜").click();
     await settings.getByText("紧凑 Dock").click();
     const before = (await settings.boundingBox())!;
@@ -168,6 +170,91 @@ test("英文桌面支持键盘启动、关闭窗口与托盘恢复", async ({ pa
     await page.getByRole("button", { name: "Application tray" }).click();
     await page.getByText("In background").click();
     await expect(page.getByText("Wallpaper", { exact: true })).toBeVisible();
+  });
+});
+
+test("编辑器按标签保管文件，保存检测外部修改，另存为后切换写入目标", async ({ page }) => {
+  await withDesktop(page, "project", async () => {
+    // 用浏览器的专用文件系统提供真实句柄，仅替代自动化无法点击的系统对话框。
+    await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const source = await root.getFileHandle("笔记.txt", { create: true });
+      const writer = await source.createWritable();
+      await writer.write("\uFEFF第一行\r\n第二行");
+      await writer.close();
+      Object.assign(window, {
+        showOpenFilePicker: async () => [source],
+        showSaveFilePicker: () => root.getFileHandle("副本.txt", { create: true }),
+      });
+    });
+    const read = (name: string) => page.evaluate(async name => {
+      const handle = await (await navigator.storage.getDirectory()).getFileHandle(name);
+      return Array.from(new Uint8Array(await (await handle.getFile()).arrayBuffer()));
+    }, name);
+    await dock(page, "文本编辑器").click();
+    const win = page.locator(".obs-window.front");
+    const button = (name: string) => win.getByRole("button", { name, exact: true });
+    const text = win.getByRole("textbox", { name: "本地文本" });
+    await button("打开文件").click();
+    await expect(text).toHaveValue("第一行\n第二行");
+    await text.fill("修改\n第二行");
+    await expect(button("• 笔记.txt")).toBeVisible();
+    page.once("dialog", dialog => dialog.dismiss());
+    await button("打开文件").click();
+    await expect(text).toHaveValue("修改\n第二行");
+    await button("新建标签").click();
+    await expect(text).toHaveValue("");
+    await text.fill("标签二");
+    await button("• 笔记.txt").click();
+    await button("拆为独立窗口").click();
+    await expect(win.locator(".obs-tabs")).toHaveCount(0);
+    await text.press("Control+s");
+    await expect(win.getByRole("status")).toHaveText("已保存");
+    await expect(read("笔记.txt")).resolves.toEqual([...Buffer.from("\uFEFF修改\r\n第二行")]);
+    await page.evaluate(async () => {
+      const file = await (await navigator.storage.getDirectory()).getFileHandle("笔记.txt");
+      const stream = await file.createWritable();
+      await stream.write("外部修改");
+      await stream.close();
+    });
+    await text.fill("我的修改");
+    await button("保存").click();
+    await expect(win.getByRole("status")).toContainText("外部更改");
+    await expect(text).toHaveValue("我的修改");
+    await button("另存为").click();
+    await expect(win.getByRole("status")).toHaveText("已保存");
+    await text.fill("继续写");
+    await button("保存").click();
+    await expect(win.getByRole("status")).toHaveText("已保存");
+    await expect(read("副本.txt")).resolves.toEqual([...Buffer.from("\uFEFF继续写")]);
+    await expect(read("笔记.txt")).resolves.toEqual([...Buffer.from("外部修改")]);
+  });
+});
+
+test("浏览器无文件句柄时可打开本地文件、拒绝二进制并下载副本", async ({ page }) => {
+  await withDesktop(page, "project", async () => {
+    await page.evaluate(() => {
+      Object.assign(window, { showOpenFilePicker: undefined, showSaveFilePicker: undefined });
+    });
+    await dock(page, "文本编辑器").click();
+    const win = page.locator(".obs-editor");
+    const text = win.getByRole("textbox");
+    const path = test.info().outputPath("文件.txt");
+    await writeFile(path, "原始内容");
+    const picker = page.waitForEvent("filechooser");
+    await win.getByRole("button", { name: "打开文件" }).click();
+    await (await picker).setFiles(path);
+    await expect(text).toHaveValue("原始内容");
+    await win.locator("input").setInputFiles({ name: "bad", mimeType: "application/octet-stream", buffer: Buffer.from([0xff]) });
+    await expect(win.getByRole("status")).toContainText("UTF-8");
+    await expect(text).toHaveValue("原始内容");
+    await text.fill("下载的内容");
+    const download = page.waitForEvent("download");
+    await win.getByRole("button", { name: "下载副本" }).click();
+    const result = await download;
+    expect(result.suggestedFilename()).toBe("文件.txt");
+    expect(await readFile(await result.path(), "utf8")).toBe("下载的内容");
+    expect(await readFile(path, "utf8")).toBe("原始内容");
   });
 });
 
@@ -417,7 +504,7 @@ test("来源服务撤回会移除借入项，重新发布不会接管旧绑定",
     await control("stop", "subject");
     await expect(dock(page, "Subject")).toHaveCount(0);
     await expect(guest).toHaveCount(0);
-    await expect(borrow).toBeDisabled();
+    await expect(borrow).toHaveCount(0);
     await control("start", "subject");
     for (const service of dependents.toReversed()) await control("start", service);
     await expect(dock(page, "Subject")).toBeEnabled();

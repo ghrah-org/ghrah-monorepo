@@ -15,6 +15,21 @@ import pytest
 
 APP = Path(__file__).resolve().parents[1]
 HOST = "ghrah-observer-tauri"
+ICONS = APP / "src-tauri/icons"
+
+
+def _verify_windows_icons(installer: Path) -> None:
+    """安装向导的主题可能覆盖应用图标，须核对两个可执行文件的实际资源。"""
+    ico = (ICONS / "icon.ico").read_bytes()
+    assert struct.unpack_from("<HHH", ico) == (0, 1, 7)
+    assert (installer.parent / "icon.png").read_bytes() == (ICONS / "icon.png").read_bytes()
+    for path in (installer, installer.parent / (HOST + ".exe")):
+        data = path.read_bytes()
+        for i, size in enumerate((16, 24, 32, 48, 64, 128, 256)):
+            length, offset = struct.unpack_from("<II", ico, 6 + 16 * i + 8)
+            frame = ico[offset : offset + length]
+            assert struct.unpack_from(">II", frame, 16) == (size, size)
+            assert frame in data
 
 
 @pytest.mark.parametrize("platform", ["linux-x86_64", "darwin-arm64", "windows-arm64"])
@@ -58,6 +73,7 @@ def test_windows_client():
         "windows-x86_64", "ghrah-observer-windows-x86_64.exe", "windows-x86_64"
     )
     assert installer.read_bytes().startswith(b"MZ")
+    _verify_windows_icons(installer)
     files = receipt["files"]
     assert set(files) == {HOST + ".exe", "WebView2Loader.dll", "index.html", "icon.png"}
     for name, digest in files.items():
@@ -119,6 +135,9 @@ def test_macos_client():
         assert plist["CFBundleIdentifier"] == "org.ghrah.observer.desktop"
         resources = app.read(prefix + "_CodeSignature/CodeResources")
         icon = app.read(prefix + "Resources/icon.icns")
+        assert plist["CFBundleIconFile"] == "icon.icns"
+        assert icon == (ICONS / "icon.icns").read_bytes()
+        assert (ICONS / "icon.png").read_bytes() in icon
         assert (
             plistlib.loads(resources)["files2"]["Resources/icon.icns"]["hash2"]
             == hashlib.sha256(icon).digest()
@@ -129,3 +148,46 @@ def test_macos_client():
     assert {entry[0] for entry in entries} == {0x1000007, 0x100000C}
     for cpu, _, start, size, _ in entries:
         _verify_slice(data[start : start + size], cpu, info, resources)
+
+
+def test_windows_and_linux_share_distribution():
+    """核对两个整包使用相同的选包声明、组件内容和依赖锁。"""
+    if "GHRAH_DESKTOP_BUNDLES" not in os.environ:
+        pytest.skip("请指定包含两个整包目录的 GHRAH_DESKTOP_BUNDLES")
+    root = Path(os.environ["GHRAH_DESKTOP_BUNDLES"])
+    windows = root / "windows-x86_64"
+    runtime = windows / "runtime"
+    release = runtime / "release"
+    linux = root / "linux-x86_64/portable/release"
+    host = json.loads((windows / "host.json").read_bytes())
+    assert host["runtime_included"] is True
+    assert host["platform"] == "windows-x86_64"
+    for base, record in (
+        (windows, host),
+        (runtime, json.loads((runtime / "runtime.json").read_bytes())),
+    ):
+        for path, digest in record["files"].items():
+            assert hashlib.sha256((base / path).read_bytes()).hexdigest() == digest
+    for name in ("packages.toml", "distribution-inputs.json", "runtime-requirements.txt"):
+        assert (linux / name).read_bytes() == (release / name).read_bytes()
+    raw = (release / "runtime-plan.json").read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == host["distribution"]["plan_sha256"]
+    plan = json.loads(raw)
+    other = json.loads((linux / "runtime-plan.json").read_bytes())
+    assert plan["id"] == other["id"] == "ghrah"
+    assert plan["schema"] == other["schema"] == 3
+    assert plan["boot"] == other["boot"] == host["distribution"]["boot"]
+    assert "observer" in plan["boot"]
+    assert plan["target"] in ("windows-amd64", "windows-x86_64")
+    assert other["target"] == "linux-x86_64"
+    assert sorted(plan["packages"]) == sorted(other["packages"]) == host["distribution"]["members"]
+    for name, member in plan["packages"].items():
+        assert member["package"]["target"] == "windows-x86_64"
+        assert member["files"] == other["packages"][name]["files"]
+    installer = windows / "ghrah-desktop-windows-x86_64.exe"
+    _verify_windows_icons(installer)
+    assert (linux.parent / "icon.png").read_bytes() == (ICONS / "icon.png").read_bytes()
+    assert (
+        hashlib.sha256(installer.read_bytes()).hexdigest()
+        == installer.with_suffix(".exe.sha256").read_text().split()[0]
+    )

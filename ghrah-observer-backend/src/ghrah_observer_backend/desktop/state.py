@@ -116,11 +116,8 @@ class Snapshot:
         return frozenset(nodes | programs)
 
 
-def _available(catalog: Catalog, lenders: frozenset[str]) -> set[str]:
-    entries = catalog.roots | {PREFERENCES}
-    if lenders:
-        entries.add(EDITOR)
-    return entries
+def _available(catalog: Catalog) -> set[str]:
+    return catalog.roots | {PREFERENCES, EDITOR}
 
 
 class Desktop:
@@ -131,6 +128,7 @@ class Desktop:
         catalog: Catalog,
         *,
         lenders: frozenset[str] = frozenset(),
+        tabbed: frozenset[str] = frozenset(),
         native_entries: frozenset[str] = frozenset(),
         borrow_hosts: frozenset[str] = frozenset(),
         borrow_programs: frozenset[str] = frozenset(),
@@ -139,6 +137,8 @@ class Desktop:
             raise ValueError("原生入口必须是当前目录中的精确根发布")
         if any(p.publication not in native_entries for p in catalog.programs):
             raise ValueError("选装程序必须绑定适配器")
+        # 借出与接纳依赖普通窗口的 tabs / guest 槽。单独允许标签不授予借还权限。
+        self._tabbed = frozenset(tabbed) | lenders | borrow_hosts
         self._snapshot = Snapshot(
             catalog,
             0,
@@ -152,6 +152,12 @@ class Desktop:
     def snapshot(self) -> Snapshot:
         """读取已提交的结构，不执行回收或任何命令。"""
         return self._snapshot
+
+    def _has_tabs(self, entry: str) -> bool:
+        return entry == EDITOR or any(
+            n.publication == entry and n.parent is None and n.component in self._tabbed
+            for n in self._snapshot.catalog.nodes
+        )
 
     def _commit(
         self, catalog: Catalog, topology: Topology, sessions: dict[str, NativeSession]
@@ -198,7 +204,7 @@ class Desktop:
         current = self._snapshot
         if catalog.revision <= current.catalog.revision:
             return
-        available = _available(catalog, current.lenders)
+        available = _available(catalog)
         topology = current.topology
         removed = {app.id for app in topology.instances if app.entry not in available}
         if removed:
@@ -226,6 +232,33 @@ class Desktop:
         self._commit(current.catalog, candidate.finish(), sessions)
         return None
 
+    def _launch(self, candidate: Candidate, entry: str, sessions: dict[str, NativeSession]) -> None:
+        snapshot = self._snapshot
+        if entry not in _available(snapshot.catalog) or any(
+            app.entry == entry for app in snapshot.topology.instances
+        ):
+            raise StaleTargetError
+        native = entry in snapshot.native_entries
+        instance = candidate.launch(entry, native=native, tabbed=self._has_tabs(entry))
+        if native:
+            sessions[instance] = NativeSession(instance)
+
+    def _open_window(self, candidate: Candidate, target: str, *, restore: bool) -> Rejection | None:
+        topology = self._snapshot.topology
+        app = next((a for a in topology.instances if a.id == target), None)
+        if not app or app.entry in self._snapshot.native_entries:
+            return Rejection.STALE_TARGET
+        if restore and topology.windows_of(target):
+            return Rejection.ALREADY_VISIBLE
+        if self._has_tabs(app.entry):
+            candidate.open_window(target, restore=restore)
+        elif restore:
+            (content,) = topology.owned_by(target, Role.CONTENT)
+            candidate.single(target, content)
+        else:
+            return Rejection.STALE_TARGET
+        return None
+
     def _apply(
         self, candidate: Candidate, command: Command, sessions: dict[str, NativeSession]
     ) -> Rejection | None:
@@ -233,26 +266,15 @@ class Desktop:
         action, target = command.action, command.target
         match action:
             case Action.LAUNCH:
-                if target not in _available(self._snapshot.catalog, self._snapshot.lenders):
-                    return Rejection.STALE_TARGET
-                if any(app.entry == target for app in topology.instances):
-                    return Rejection.STALE_TARGET
-                native = target in self._snapshot.native_entries
-                instance = candidate.launch(target, native=native)
-                if native:
-                    sessions[instance] = NativeSession(instance)
+                self._launch(candidate, target, sessions)
             case Action.EXIT if target in sessions:
                 sessions[target] = sessions[target].request(target)
             case Action.CLOSE if (
                 window := topology.by_id.get(target)
             ) and window.owner in sessions:
                 sessions[window.owner] = sessions[window.owner].request(target)
-            case Action.SHOW | Create.WINDOW if target in sessions:
-                return Rejection.STALE_TARGET
-            case Action.SHOW:
-                if topology.windows_of(target):
-                    return Rejection.ALREADY_VISIBLE
-                candidate.open_window(target, restore=True)
+            case Action.SHOW | Create.WINDOW:
+                return self._open_window(candidate, target, restore=action is Action.SHOW)
             case Action.EXIT:
                 candidate.exit({target})
             case Action.CLOSE:
@@ -268,8 +290,6 @@ class Desktop:
 
 def _edit(candidate: Candidate, action: Create | MoveContent | SplitContent, target: str) -> None:
     match action:
-        case Create.WINDOW:
-            candidate.open_window(target, restore=False)
         case Create.TAB:
             candidate.add_tab(target)
         case SplitContent():

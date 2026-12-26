@@ -111,9 +111,14 @@ def test_loan_cannot_be_bypassed_or_replayed():
     _send(d, "return", room, binding=t.loans[0].binding)
 
 
+def test_editor_without_loan_permissions():
+    d = Desktop(CATALOG, tabbed=frozenset({"subject"}))
+    _, window, _ = _launch(d, EDITOR)
+    _, home, room = _launch(d, SOURCE.publication)
+    _lend(d, room, home, window, error="STALE_TARGET")
+
+
 def test_require_explicit_source_and_empty_guest_in_another_instance():
-    d = Desktop(CATALOG)
-    _send(d, "launch", EDITOR, error="STALE_TARGET")
     d, _, home, room, _, window, binding = _setup()
     _send(d, "return", room, binding=binding)
     _, other, item = _launch(d, OTHER.publication)

@@ -84,7 +84,13 @@ def _host(out: Path, spec: dict) -> None:
     sources = [APP / name for name in ("Cargo.toml", "Cargo.lock", "startup/index.html")]
     sources += [
         APP / "src-tauri" / name
-        for name in ("build.rs", "Cargo.toml", "tauri.conf.json", "icons/icon.png")
+        for name in (
+            "build.rs",
+            "Cargo.toml",
+            "tauri.conf.json",
+            "permissions/editor.toml",
+            "icons/icon.png",
+        )
     ]
     sources.extend((APP / "src-tauri/src").rglob("*.rs"))
     receipt = {
@@ -125,7 +131,16 @@ def _export(args: argparse.Namespace, spec: dict) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as temp:
         stage = Path(temp) / "out"
-        if args.command == "client":
+        if args.command == "client" or (
+            args.command == "bundle" and args.platform == "windows-x86_64"
+        ):
+            extra = []
+            if args.command == "bundle":
+                if not args.runtime or any(
+                    (args.host, args.release, args.tools, args.uv, args.wheels, args.arch_usr)
+                ):
+                    raise ValueError("Windows 整包须单独提供 --runtime 对应的原生运行时归档")
+                extra = ["--runtime", args.runtime.resolve(strict=True)]
             subprocess.run(
                 [
                     sys.executable,
@@ -133,6 +148,7 @@ def _export(args: argparse.Namespace, spec: dict) -> None:
                     APP / "packaging/client.py",
                     "--platform",
                     args.platform,
+                    *extra,
                     "--out",
                     stage,
                 ],
@@ -141,6 +157,8 @@ def _export(args: argparse.Namespace, spec: dict) -> None:
         elif args.command == "host":
             _host(stage, spec)
         else:
+            if args.runtime or not all((args.host, args.release, args.tools, args.uv, args.wheels)):
+                raise ValueError("Linux 整包须提供 --host --release --tools --wheels --uv")
             command = [sys.executable, "-I", APP / "packaging/bundle.py", "--out", stage]
             if args.arch_usr:
                 command.extend(["--arch-usr", args.arch_usr.resolve(strict=True)])
@@ -166,9 +184,11 @@ def main() -> None:
                 "--platform", choices=("windows-x86_64", "darwin-universal"), required=True
             )
         if name == "bundle":
+            sub.add_argument("--platform", choices=(PLATFORM, "windows-x86_64"), default=PLATFORM)
+            sub.add_argument("--runtime", type=Path, help="Windows 原生装配生成的 runtime.zip")
             sub.add_argument("--arch-usr", type=Path)
             for item in ("host", "release", "tools", "wheels", "uv"):
-                sub.add_argument(f"--{item}", required=True, type=Path)
+                sub.add_argument(f"--{item}", type=Path)
     args = parser.parse_args()
     try:
         items = targets(ROOT / "observer-desktop.toml")

@@ -1,4 +1,4 @@
-import { computed, defineComponent, Fragment, h, Teleport, watch } from "vue";
+import { computed, defineComponent, Fragment, h, reactive, Teleport, watch } from "vue";
 import { createHost } from "../host.ts";
 import { useViews } from "../views.ts";
 import { useControls } from "./controls.ts";
@@ -109,6 +109,7 @@ export const Desktop = defineComponent({
     const settings = usePreferences();
     const loans = useLoans(session);
     const Content = useContent(session, loans, selected);
+    const labels = reactive(new Map<string, string>());
     return () => {
       const list = entries.value;
       const byWindow = new Map(windows.value.map(win => [win.id, win]));
@@ -125,8 +126,8 @@ export const Desktop = defineComponent({
           // 先更新所有窗口目标，再移动独立内容。移入新窗和归还时复用同一份组件状态。
           h(Fragment, windows.value.map(win =>
             application(byEntry.get(win.entry)!, win, wm, selected, session.send, session.writable.value,
-              !win.single && (win.entry === editor || (session.snapshot.value?.hosts ?? []).includes(win.entry))
-                ? loans.toolbar(win) : null))),
+              !win.single && ((win.entry === editor && session.snapshot.value?.lenders.length) || (session.snapshot.value?.hosts ?? []).includes(win.entry))
+                ? loans.toolbar(win) : null, labels))),
           h(Fragment, list.flatMap(item => item.app?.contents.map(tab => {
             const parent = tab.source?.parent;
             const guest = parent ? byWindow.get(parent)?.guest : undefined;
@@ -136,6 +137,10 @@ export const Desktop = defineComponent({
               : parent ? "#obs-slot-" + parent : "#obs-parked";
             const view = item.node ? h(Content, { entry: item.key, contentId: tab.id })
               : item.key === editor ? h(TextEditor, {
+                label: (name?: string) => {
+                  if (name) labels.set(tab.id, name);
+                  else labels.delete(tab.id);
+                },
                 binding: guest?.binding, disabled: !session.writable.value,
                 quote: guest ? loans.quote(guest, tab.id, () => selected.get(guest.destination.parent)) : undefined,
               }) : settings.render();

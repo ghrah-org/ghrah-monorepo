@@ -4,5 +4,5 @@
   "identifier": "org.ghrah.observer.desktop",
   "build": { "frontendDist": "../startup" },
   "app": { "windows": [], "security": { "capabilities": [] } },
-  "bundle": { "active": false, "icon": ["icons/icon.png"] }
+  "bundle": { "active": false, "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"] }
 }

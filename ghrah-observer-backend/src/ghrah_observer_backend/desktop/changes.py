@@ -87,13 +87,23 @@ class Candidate:
             self._slots[self._main] = (*self._slots.get(self._main, ()), key)
         return key
 
-    def launch(self, entry: str, *, native: bool = False) -> str:
+    def launch(self, entry: str, *, native: bool = False, tabbed: bool = False) -> str:
         """原生实例等待显示源报告首窗，Web 实例直接创建窗口和内容。"""
         app = ApplicationInstance(self._new_id(), entry)
         self._apps[app.id] = app
         if not native:
-            self.add_tab(self._create(app.id, Role.WINDOW))
+            if tabbed:
+                self.add_tab(self._create(app.id, Role.WINDOW))
+            else:
+                self.single(app.id)
         return app.id
+
+    def single(self, owner: str, content: str | None = None) -> None:
+        """单内容应用首次打开、恢复和拆出的独立窗口共用同一挂载方式。"""
+        window = self._create(owner, Role.SINGLE_WINDOW)
+        if content is None:
+            content = self._create(owner, Role.CONTENT)
+        self._slots[Location(window, "content")] = (content,)
 
     def map_native(self, owner: str) -> str:
         """为本次映射创建无子槽的顶层。"""
@@ -186,8 +196,7 @@ class Candidate:
         if action.source.slot != "tabs":
             raise StaleTargetError
         owner = self._detach(key, action.source)
-        window = self._create(owner, Role.SINGLE_WINDOW)
-        self._slots[Location(window, "content")] = (key,)
+        self.single(owner, key)
 
     def move(self, key: str, action: MoveContent) -> None:
         """在同实例内移动或重排，合回时一并结束原单项窗。"""

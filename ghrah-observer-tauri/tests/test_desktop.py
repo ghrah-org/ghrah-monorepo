@@ -202,3 +202,40 @@ def test_install_payload_rejects_corruption(tmp_path):
     )
     assert result.returncode and "安装包校验失败" in result.stderr.decode()
     assert not list((data / "applications").iterdir())
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["--platform", "windows-x86_64"],
+        ["--platform", "windows-x86_64", "--host", ".", "--runtime", "."],
+        ["--platform", "darwin-universal", "--runtime", "."],
+        ["--platform", "linux-x86_64", "--runtime", "."],
+    ],
+)
+def test_bundle_rejects_mixed_or_incomplete_inputs(tmp_path, options):
+    dest = tmp_path / "out"
+    result = subprocess.run(
+        [sys.executable, SCRIPT, "bundle", "--target", "tauri", "--out", dest, *options],
+        capture_output=True,
+    )
+    assert result.returncode == 2 and not dest.exists()
+
+
+@pytest.mark.parametrize(
+    "name", ["bin/../escape", "bin/fake:stream", "bin/$INSTDIR", "bin/aux.txt", "bin/uv.exe"]
+)
+def test_windows_payload_rejects_unsafe_names_or_changed_data(tmp_path, name):
+    from zipfile import ZipFile
+
+    client = _load(APP / "packaging/client.py")
+    archive = tmp_path / "runtime.zip"
+    with ZipFile(archive, "w") as z:
+        z.writestr(
+            "runtime.json",
+            json.dumps({"schema": 1, "platform": "windows-x86_64", "files": {name: "0" * 64}}),
+        )
+        z.writestr(name, b"changed")
+    with pytest.raises(ValueError, match="摘要" if name == "bin/uv.exe" else "非法"):
+        client._runtime(archive, tmp_path)
+    assert not (tmp_path / "runtime/escape").exists()

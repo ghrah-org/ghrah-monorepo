@@ -42,8 +42,26 @@ def _launch(desktop, entry=ROOM.publication):
     return app, window, content
 
 
-def test_close_one_of_two_windows_park_restore_and_exit():
+@pytest.mark.parametrize("entry", [PREFERENCES, EDITOR.publication])
+def test_single_content_has_no_tab_operations_and_restores_same_view(entry):
     desktop = Desktop(CATALOG)
+    app, window, content = _launch(desktop, entry)
+    tree = desktop.snapshot().topology
+    assert tree.by_id[window].role is Role.SINGLE_WINDOW
+    source = Location(window, "content")
+    assert tree.attachment.parent_of(content) == source
+    _apply(desktop, Create.WINDOW, app, Rejection.STALE_TARGET)
+    _apply(desktop, Create.TAB, window, Rejection.STALE_TARGET)
+    _apply(desktop, SplitContent(source), content, Rejection.STALE_TARGET)
+    _apply(desktop, Action.CLOSE, window)
+    restored = _apply(desktop, Action.SHOW, app)
+    (new,) = restored.windows_of(app)
+    assert new != window
+    assert restored.attachment.children_of(new, "content") == (content,)
+
+
+def test_close_one_of_two_windows_park_restore_and_exit():
+    desktop = Desktop(CATALOG, tabbed=frozenset({"room"}))
     app, first, content = _launch(desktop)
     old = desktop.snapshot()
     opened = _apply(desktop, Create.WINDOW, app)
@@ -81,7 +99,7 @@ def test_close_one_of_two_windows_park_restore_and_exit():
 
 
 def test_split_and_merge_once_per_revision_including_failed_merge():
-    desktop = Desktop(CATALOG)
+    desktop = Desktop(CATALOG, tabbed=frozenset({"room"}))
     app, window, first = _launch(desktop)
     tabs = Location(window, "tabs")
     two = _apply(desktop, Create.TAB, window)
@@ -115,7 +133,7 @@ def test_split_and_merge_once_per_revision_including_failed_merge():
 
 
 def test_no_transfer_between_instances_or_desktops_even_with_shared_catalog():
-    desktop, other = Desktop(CATALOG), Desktop(CATALOG)
+    desktop, other = (Desktop(CATALOG, tabbed=frozenset({"room", "editor"})) for _ in range(2))
     app, window, content = _launch(desktop)
     other_app, other_window, foreign = _launch(other)
     previous = other.snapshot()
@@ -135,7 +153,7 @@ def test_no_transfer_between_instances_or_desktops_even_with_shared_catalog():
 
 
 def test_withdrawal_removes_multiple_instances_and_parked_items_in_one_commit():
-    desktop = Desktop(CATALOG)
+    desktop = Desktop(CATALOG, tabbed=frozenset({"room"}))
     app, window, content = _launch(desktop)
     _apply(desktop, Create.WINDOW, app)
     _apply(desktop, Action.CLOSE, window)
@@ -159,7 +177,7 @@ def test_withdrawal_removes_multiple_instances_and_parked_items_in_one_commit():
 
 
 def test_malformed_commands_rejected_and_all_tabs_encoded():
-    desktop = Desktop(CATALOG)
+    desktop = Desktop(CATALOG, tabbed=frozenset({"room"}))
     app, window, content = _launch(desktop)
     before = desktop.snapshot()
     for action in ("window", "tab", "split", "move"):
@@ -186,7 +204,7 @@ def test_malformed_commands_rejected_and_all_tabs_encoded():
 def test_failed_split_cannot_overwrite_a_live_surface(monkeypatch):
     from uuid import UUID
 
-    desktop = Desktop(CATALOG)
+    desktop = Desktop(CATALOG, tabbed=frozenset({"room"}))
     _, window, content = _launch(desktop)
     previous = desktop.snapshot()
     monkeypatch.setattr("ghrah_observer_backend.desktop.changes.uuid4", lambda: UUID(content))

@@ -68,7 +68,7 @@
       ]
     }
   ],
-  "editor": false,
+  "editor": true,
   "lenders": [],
   "loans": [],
   "native": [],

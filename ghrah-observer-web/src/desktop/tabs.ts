@@ -24,11 +24,11 @@ export function useTabs(apps: Readonly<Ref<readonly Instance[]>>) {
   return selected;
 }
 
-function label(tab: Content) {
-  return t.tab + " " + tab.number;
+function label(tab: Content, labels: ReadonlyMap<string, string>) {
+  return labels.get(tab.id) ?? t.tab + " " + tab.number;
 }
 
-function takeTab(app: Instance, win: DesktopWindow, send: Send, disabled: boolean) {
+function takeTab(app: Instance, win: DesktopWindow, send: Send, disabled: boolean, labels: ReadonlyMap<string, string>) {
   const candidates = app.contents.filter(c => !c.loan && c.source?.parent !== win.id);
   if (!candidates.length) return null;
   const destination = { parent: win.id, slot: "tabs" } as const;
@@ -42,10 +42,11 @@ function takeTab(app: Instance, win: DesktopWindow, send: Send, disabled: boolea
     },
   }, [h("option", { value: "", disabled: true }, t.move),
     ...candidates.map(tab => h("option", { key: tab.id, value: tab.id },
-      label(tab) + (tab.source ? "" : " · " + t.parked)))]);
+      label(tab, labels) + (tab.source ? "" : " · " + t.parked)))]);
 }
 
-export function tabBar(app: Instance, win: DesktopWindow, selected: Map<string, string>, send: Send, writable: boolean, loanControl: VNode | null) {
+export function tabBar(app: Instance, win: DesktopWindow, selected: Map<string, string>, send: Send, writable: boolean,
+  loanControl: VNode | null, labels: ReadonlyMap<string, string>) {
   const index = win.tabs.findIndex(tab => tab.id === selected.get(win.id));
   const active = win.tabs[index];
   const before = win.tabs[index - 1];
@@ -57,13 +58,13 @@ export function tabBar(app: Instance, win: DesktopWindow, selected: Map<string, 
     h("div", win.tabs.map(tab => h("button", {
       key: tab.id, "aria-pressed": tab.id === active?.id,
       onClick: () => selected.set(win.id, tab.id),
-    }, label(tab)))),
+    }, label(tab, labels)))),
     button(t.newTab, "+", { action: "newTab", target: win.id }),
     active && before && button(t.left, "←", {
       action: "move", target: active.id, source, destination: source, before: before.id,
     }),
     active && button(t.split, "↗", { action: "split", target: active.id, source }),
-    takeTab(app, win, send, !writable),
+    takeTab(app, win, send, !writable, labels),
     loanControl,
   ]);
 }

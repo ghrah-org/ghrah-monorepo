@@ -46,6 +46,9 @@ Observer 后端接收运行期登记。打开实例地址的根路径 `/` 会直
 - 拖动标题栏移动窗口，拖动右下角调整尺寸，双击标题栏切换最大化。点击 Dock 上的前台应用可以最小化，再次点击可恢复。
 - 关闭窗口后，应用继续保管当前视图。点右上角的应用程序托盘可以重新显示或确认退出。退出仅释放本桌面的应用实例，共享服务继续运行。
 - 桌面设置可以切换背景、紧凑 Dock 和快捷方式。刷新页面或确认断线后新建桌面会重新开始，操作前请先保存编辑内容。
+- 桌面设置和普通应用默认只显示一个内容区。需要多标签的 Web 根应用可以在 Observer 配置 `desktop_tabs` 中列出构件名，例如 `desktop_tabs = ["subject"]`。配置了标签借出或接纳的 Web 应用也使用标签窗口。
+- 从 Dock 打开「文本编辑器」，点「打开文件」选择本机 UTF-8 文本（最多 8 MiB）。点击标签栏的「+」可以同时编辑多个文件。文件名旁的圆点表示尚未保存。
+- 在编辑区使用 `Ctrl+O` 打开、`Ctrl+S` 保存、`Ctrl+Shift+S` 另存为，macOS 也可使用 `⌘` 代替 `Ctrl`。如果原文件已在其他程序中变化，请另存为新文件。浏览器不支持直接写回时，使用「下载副本」保留修改。
 
 Observer 壳、Room 和输入框的 TypeScript 源码位于各自的 `src/`。运行 `pnpm -r typecheck` 可单独检查类型，`pnpm -r build` 也会检查类型，然后生成可由 Observer 直接发布的浏览器模块。构件通过 `@ghrah/observer-web/host` 引用宿主接口的类型。壳按 NodeTree 挂载构件，桌面在顶部显示连接状态。
 
@@ -80,7 +83,38 @@ dist/host/ghrah-observer-tauri --instance ghrah --ghrah "$(command -v ghrah)"
 
 [导出脚本](scripts/export_desktop.py)的 `bundle --target tauri` 接受 `--host` 宿主目录、`--release` 由包管理器装配的 ghrah Schema 3 发行目录、`--tools` 含 toolchain.json、依赖锁及两份 wheel 的工具目录、`--wheels` 离线运行依赖目录、`--uv` 可执行文件和 `--out` 新目录。发布机用回执指定的 uv 与独立 CPython，并提前缓存工具链依赖。输出包含安装器、校验值和 `portable/`。使用后者时先运行 `./portable/ghrah-desktop --install`，之后运行 `./portable/ghrah-desktop`。其数据位置与菜单版相同。
 
-### Windows 和 macOS 桌面宿主试装
+### Windows x64 一键安装 ghrah
+
+完整试装包 `ghrah-desktop-windows-x86_64.exe` 包含 Tauri 窗口、ghrah 主发行版、Python 3.15.2、uv、工具链和离线依赖。电脑需已有 WebView2 Runtime，回环端口 4112 须空闲。试装包尚未签名，请从可信来源获取并核对 SHA-256，先使用隔离数据。
+
+用日常使用桌面的普通用户运行安装器，选择空目录。安装结束后打开「ghrah Desktop」，窗口会启动专用实例 `desktop`，核对服务后进入 `/desktop`。无需手工安装命令行工具。首次使用模型功能仍需配置自己的模型端点。静默安装用 `/S`，只安装，不创建快捷方式或开窗。
+
+关闭窗口会保留后台服务。重新打开时连接当前安装代。要停机，先保存工作，关闭窗口，然后运行安装目录里的 `stop-ghrah.cmd`。停机后可运行 `Uninstall.exe` 卸载程序。实例数据保留在 `%LOCALAPPDATA%\ghrah-observer-desktop\state`。重新安装请使用原路径，现有实例会引用此处的解释器。安装器不会自动升级已有实例。
+
+### 为 Windows 生成整包
+
+发布机需使用与服务管理器同步的 mei 和 ghrah-toolchain。通过[契约导出工具](ghrah-service-manager/tools/export_service_contract.py)校验两者，构建服务管理器 wheel 与工具链组并生成匹配的 `toolchain.json`。在原发行版所在平台，用该工具环境的 Python 执行以下命令。脚本只接收经验证的主发行版、纯 Python 组件和静态资源。
+
+```sh
+python -I ghrah-observer-tauri/packaging/prepare_release.py prepare --platform windows-x86_64 \
+  --release "$RELEASE" --manager "$MANAGER_WHEEL" --out inputs
+```
+
+把 `inputs` 目录、[Windows 运行时打包脚本](ghrah-observer-tauri/packaging/windows_runtime.py)、工具链组 `tools`、按工具依赖锁获取的 `tool-deps` 和按发行版依赖锁获取的 `wheels` 一起放在 Windows x64 发布机。轮子须兼容目标解释器。使用 uv 管理的 CPython 3.15.2 和已安装同一工具链组的发布环境。组合包修订号随发布批次分配。
+
+```powershell
+python -I inputs\prepare_release.py assemble --source inputs --out native --revision 5
+python -I windows_runtime.py --release native\release --tools tools --tool-wheels tool-deps --wheels wheels --uv (Get-Command uv.exe).Source --out payload
+```
+
+核对脚本输出的 `runtime.zip` 摘要。在已配置 MinGW-w64、NSIS 和 Rust 目标 `x86_64-pc-windows-gnu` 的打包机生成 EXE。只向试装用户分发安装器和校验值。
+
+```sh
+uv run python scripts/export_desktop.py bundle --target tauri --platform windows-x86_64 \
+  --runtime payload/runtime.zip --out dist/observer-de/ghrah/windows-x86_64
+```
+
+### Windows 和 macOS 独立桌面宿主试装
 
 两份试装包只带窗口和内置启动页，不安装 ghrah 运行时。先核对交付的 SHA-256。打开后应显示「桌面宿主已就绪」、版本、系统和架构。可测试调整窗口大小、最小化、关闭和重开。当前试装包缺少发行商签名，系统可能阻止启动。
 

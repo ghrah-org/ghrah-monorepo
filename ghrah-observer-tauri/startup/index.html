@@ -21,7 +21,20 @@
   @media (prefers-reduced-motion:reduce) { .bar::before { animation:none } }
 </style>
 <main>
-  <header><svg viewBox="0 0 128 128" aria-hidden="true"><path d="M93 65a29 29 0 1 1-10-22M93 65H67M93 65v11q0 34-36 32" stroke="currentColor" stroke-width="10" fill="none" stroke-linecap="round"/><circle cx="94" cy="33" r="10" fill="#83ead5"/></svg> ghrah Desktop</header>
+  <header>
+    <!-- 修改图标后运行 node packaging/icons.mjs 同步各平台资源。 -->
+    <svg id="app-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" aria-hidden="true">
+      <rect x="2" y="2" width="124" height="124" rx="31" fill="#283568"/>
+      <path fill="#fff" fill-rule="evenodd" d="M34 14 Q44 17 52 26 Q64 21 76 26
+        Q84 17 94 14 Q98 27 91 39 Q95 46 95 54 V86
+        C95 103 82 114 62 114 C42 114 25 103 28 82
+        C32 90 37 95 44 93 C60 88 81 105 81 83 V78
+        C76 82 70 84 64 84 C47 84 33 71 33 54
+        Q33 46 37 39 Q30 27 34 14 Z
+        M81 54 A17 17 0 1 0 47 54 A17 17 0 1 0 81 54 Z"/>
+    </svg>
+    ghrah Desktop
+  </header>
   <section class="intro">
     <h1>桌面宿主已就绪</h1>
     <small id="version"></small>

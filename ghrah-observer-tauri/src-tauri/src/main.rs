@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 mod connection;
+mod editor;
 mod platform;
 use platform::STARTUP;
 
@@ -15,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{
-    Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
     menu::{MenuBuilder, SubmenuBuilder},
     webview::{NewWindowResponse, PageLoadEvent},
 };
@@ -25,7 +26,7 @@ enum Source {
         name: String,
         tool: PathBuf,
     },
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, feature = "windows-bundle")))]
     Bundled(PathBuf, String),
 }
 
@@ -33,6 +34,12 @@ impl Source {
     fn arguments() -> Result<Self, String> {
         let args: Vec<_> = env::args().skip(1).collect();
         match args.as_slice() {
+            #[cfg(all(windows, feature = "windows-bundle"))]
+            [] | [_] if args.is_empty() || args[0] == "--verify-desktop" => {
+                let exe = env::current_exe().map_err(|e| e.to_string())?;
+                let root = exe.parent().ok_or("无法定位安装目录")?.join("runtime");
+                Ok(Self::Bundled(root, String::new()))
+            }
             [] if cfg!(any(windows, target_os = "macos")) => {
                 let home = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
                     .ok_or("缺少用户目录")?;
@@ -81,9 +88,15 @@ impl Source {
                 cmd.args(["distro", "status", name, "--json"]);
                 (name.as_str(), cmd)
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", all(windows, feature = "windows-bundle")))]
             Self::Bundled(root, _) => {
-                let mut cmd = Command::new(root.join("bin/python"));
+                let python = if cfg!(windows) {
+                    "python/cpython-3.15.2-windows-x86_64-none/python.exe"
+                } else {
+                    "bin/python"
+                };
+                let mut cmd = Command::new(root.join(python));
+                cmd.current_dir(root);
                 cmd.args(["-I", "-B"])
                     .arg(root.join("runtime.py"))
                     .arg(if _open { "open" } else { "status" });
@@ -110,18 +123,24 @@ impl Source {
                 .read_to_end(&mut data)
                 .map(|_| data)
         });
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", all(windows, feature = "windows-bundle")))]
         let timeout = if _open && matches!(self, Self::Bundled(..)) {
             130
         } else {
             10
         };
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", all(windows, feature = "windows-bundle"))))]
         let timeout = 10;
         let start = Instant::now();
         loop {
             if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
                 if !status.success() {
+                    #[cfg(any(target_os = "linux", all(windows, feature = "windows-bundle")))]
+                    if matches!(self, Self::Bundled(..)) {
+                        return Err(
+                            "桌面专用实例未就绪，请检查安装日志及 4112 端口，然后重试。".into()
+                        );
+                    }
                     return Err(format!(
                         "桌面宿主已启动。无法连接实例 {name}，请先通过 ghrah distro start {name} 启动已安装的实例。"
                     ));
@@ -141,9 +160,9 @@ impl Source {
             .map_err(|e| e.to_string())?;
         let receipt = serde_json::from_slice(&data).map_err(|_| "无法解析工具链回执")?;
         let connection = Connection::parse(&receipt, name)?;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", all(windows, feature = "windows-bundle")))]
         let mut connection = connection;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", all(windows, feature = "windows-bundle")))]
         if let Self::Bundled(_, sockets) = self {
             connection.prior_sockets = sockets.clone();
         }
@@ -156,6 +175,7 @@ impl Source {
 struct State {
     active: Option<Connection>,
     error: Option<String>,
+    documents: editor::Documents,
 }
 
 fn startup(url: &Url) -> bool {
@@ -196,9 +216,10 @@ fn monitor(
                     platform::browser(&current.desktop)?;
                 } else if retry {
                     let url = current.desktop.clone();
+                    editor::authorize(&window, &url)?;
                     *state.lock().unwrap() = State {
                         active: Some(current),
-                        error: None,
+                        ..State::default()
                     };
                     window.navigate(url).map_err(|e| e.to_string())?;
                     let _ = window.set_title("ghrah Desktop");
@@ -208,8 +229,8 @@ fn monitor(
             if let Err(message) = result {
                 eprintln!("{message}");
                 *state.lock().unwrap() = State {
-                    active: None,
                     error: Some(message),
+                    ..State::default()
                 };
                 let _ = window.set_title("ghrah · 连接失败");
                 let _ = window.navigate(Url::parse(STARTUP).unwrap());
@@ -224,7 +245,12 @@ fn monitor(
 }
 
 fn main() -> tauri::Result<()> {
-    let welcome = cfg!(any(windows, target_os = "macos")) && env::args_os().len() == 1;
+    let welcome = cfg!(any(
+        all(windows, not(feature = "windows-bundle")),
+        target_os = "macos"
+    )) && env::args_os().len() == 1;
+    let verify = cfg!(all(windows, feature = "windows-bundle"))
+        && env::args().skip(1).eq(["--verify-desktop"]);
     let smoke = env::args().skip(1).eq(["--verify-webview"]);
     let source = (!smoke).then(|| {
         Source::arguments().unwrap_or_else(|e| {
@@ -233,6 +259,11 @@ fn main() -> tauri::Result<()> {
         })
     });
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            editor::editor_open,
+            editor::editor_save,
+            editor::editor_release
+        ])
         .setup(move |app| {
             let desktop = SubmenuBuilder::new(app, "桌面")
                 .text("retry", "连接本机实例")
@@ -247,27 +278,40 @@ fn main() -> tauri::Result<()> {
             );
             let menu = menu.item(&desktop).build()?;
             let state = Arc::new(Mutex::new(State::default()));
+            app.manage(state.clone());
             let allowed = state.clone();
             let page = state.clone();
             let (tx, rx) = mpsc::channel();
             app.set_menu(menu)?;
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .visible(!smoke).title(if welcome { "ghrah Desktop" } else { "ghrah · 正在连接" }).inner_size(1180.0, 800.0).min_inner_size(820.0, 540.0)
+                .visible(!smoke && !verify).title(if welcome { "ghrah Desktop" } else { "ghrah · 正在连接" }).inner_size(1180.0, 800.0).min_inner_size(820.0, 540.0)
                 .disable_drag_drop_handler()
+                .initialization_script("window.__GHRAH_EDITOR__ = true;")
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .on_navigation(move |url| {
-                    match &allowed.lock().unwrap().active {
-                        None => startup(url),
-                        Some(c) => c.allows(url),
-                    }
+                    let mut state = allowed.lock().unwrap();
+                    let accepted = state.active.as_ref().map_or_else(|| startup(url), |c| c.allows(url));
+                    if accepted { state.documents = editor::Documents::default(); }
+                    accepted
                 })
                 .on_page_load(move |window, payload| {
-                    if smoke && payload.event() == PageLoadEvent::Finished && startup(payload.url()) {
-                        use tauri::Manager;
+                    if payload.event() != PageLoadEvent::Finished {
+                        return;
+                    }
+                    if verify {
+                        let state = page.lock().unwrap();
+                        if state.active.as_ref().is_some_and(|c| c.desktop == *payload.url() && c.allows(payload.url())) {
+                            window.app_handle().exit(0);
+                        } else if state.error.is_some() {
+                            window.app_handle().exit(1);
+                        }
+                        return;
+                    }
+                    if smoke && startup(payload.url()) {
                         window.app_handle().exit(0);
                         return;
                     }
-                    if payload.event() != PageLoadEvent::Finished || !startup(payload.url()) {
+                    if !startup(payload.url()) {
                         return;
                     }
                     let error = page.lock().unwrap().error.clone();
@@ -289,16 +333,17 @@ fn main() -> tauri::Result<()> {
                 _ => {}
             });
             window.on_window_event(move |event| match event {
-                WindowEvent::Focused(true) => { let _ = tx.send(Action::Check); }
+                WindowEvent::Focused(true) if !verify => { let _ = tx.send(Action::Check); }
                 WindowEvent::Destroyed => { let _ = tx.send(Action::Exit); }
                 _ => {}
             });
             if let Some(source) = source {
                 thread::spawn(move || monitor(window, source, state, welcome, rx));
-            } else {
+            }
+            if smoke || verify {
                 let handle = app.handle().clone();
                 thread::spawn(move || {
-                    thread::sleep(Duration::from_secs(20));
+                    thread::sleep(Duration::from_secs(if verify { 150 } else { 20 }));
                     handle.exit(1);
                 });
             }
