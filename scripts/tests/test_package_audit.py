@@ -144,7 +144,7 @@ from package_audit import _compare_kernel_plans
 def read(batch):
     root = batch/"instances/ghrah/current"
     plan = json.loads((root/"runtime-plan.json").read_bytes())
-    return plan, tomllib.loads((root/"packages.toml").read_text())
+    return plan, tomllib.loads((batch/"releases/ghrah/packages.toml").read_text())
 before,layout = read(Path(os.environ["GHRAH_PACKAGE_BATCH"]))
 batch = Path(os.environ["GHRAH_NATIVE_BATCH"])
 after,native = read(batch)
