@@ -229,22 +229,21 @@ def _assemble_manifest(
         if subject not in initial:
             raise ValueError("Project Agent 管理服务须在初始服务中")
         agent_template = (subject, template)
-    launch_env, subject_databases = subject_environment.configure(
+    launch_env, intent_dir = subject_environment.configure(
         providers,
         settings,
         os.environ if environment is None else environment,
         manifest=path,
         initial=initial,
-        agent_template=agent_template,
+        policy=policy,
+        policy_dir=policy_dir,
     )
     for key, mode in caller_modes.items():
         launch_env[key] = (*launch_env.get(key, ()), (CALLER_IPC_ENV, mode))
     project_agents = None
     if agent_template is not None:
         subject, template = agent_template
-        intent_dir = subject_environment.intent_directory(
-            providers[subject], settings.get(subject, {}), subject_databases.get(subject), policy
-        )
+        assert intent_dir is not None
         project_agents = ProjectAgentPolicy(subject, template, intent_dir)
     if policy_dir is not None:
         for provider in providers.values():
@@ -309,6 +308,7 @@ def _service(
         "identities",
         "entry_grants",
         "agent_control",
+        "launch_inputs",
     }
     if (
         reserved
@@ -351,6 +351,7 @@ def _service(
     for field in (
         "component_config",
         "instance_storage",
+        "launch_inputs",
         "observer_publication",
         "observer_publications",
     ):

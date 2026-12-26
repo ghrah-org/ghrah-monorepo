@@ -45,7 +45,9 @@ async def launch_kernel(
         str(root / "kernel.json"),
         f"--distribution-version={version}",
     ]
-    environment = {key: value for key, value in os.environ.items() if not key.startswith(PREFIX)}
+    environment = {
+        key: value for key, value in os.environ.items() if not key.upper().startswith(PREFIX)
+    }
     if os.name == "nt":
         from ghrah_kernel.windows_pipe import (
             PipeMessages,

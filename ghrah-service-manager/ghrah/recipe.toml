@@ -1,0 +1,38 @@
+kind = "packaging"
+schema = 3
+targets = ["linux-x86_64"]
+
+[sources.main]
+kind = "local"
+path = "."
+include = [
+    "pyproject.toml", "README.md", "LICENSES/", "src/ghrah_service_manager/",
+    "uv-build-constraints.txt",
+]
+
+[build]
+tools = ["uv", "python3.15"]
+
+[actions.wheel]
+phase = "build"
+cwd = "main"
+argv = [
+    "uv", "build", "--offline", "--no-sources", "--no-create-gitignore", "--wheel",
+    "--python", "python3.15", "--build-constraints", "uv-build-constraints.txt",
+    "--out-dir", "wheels", ".",
+]
+
+[[stage]]
+from = "main/wheels/*.whl"
+to = "lib/service-manager/"
+
+[packages.ghrah-service-manager]
+version = "0.1.0-alpha.0"
+revision = 6
+summary = "服务管理器与引导程序"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+requires = [{ id = "ghrah-kernel", version = "=0.1.0-alpha.0", revision = 4 }]
+files = [
+    { path = "lib/service-manager/*.whl", name = "wheel", format = "wheel" },
+]

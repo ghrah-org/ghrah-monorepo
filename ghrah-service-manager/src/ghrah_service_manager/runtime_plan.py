@@ -25,6 +25,7 @@ from .recovery import StartPolicy
 from .release_files import ReleaseFiles, release_path
 from .service_contract import RESERVED_ARGS
 from .service_preflight import check_services
+from .subject_environment import declaration
 
 _RESERVED_SETTINGS = {
     "service_id",
@@ -35,6 +36,7 @@ _RESERVED_SETTINGS = {
     "agent_control",
     "component_config",
     "instance_storage",
+    "launch_inputs",
     "observer_publication",
     "observer_publications",
 }
@@ -89,7 +91,9 @@ def _projection(item: dict, files: ReleaseFiles, roots: dict[str, Path]) -> obje
     raise ValueError(f"未知的投影类型：{kind}")
 
 
-def _settings(key: str, service: dict, files: ReleaseFiles, roots: dict[str, Path]) -> dict:
+def _settings(
+    key: str, service: dict, provider: dict, files: ReleaseFiles, roots: dict[str, Path]
+) -> dict:
     config = service["configuration"]
     _fields(config, set(), {"schema_artifact", "defaults_artifact", "file_artifact"})
     _fields(service["settings"], set(), set(service["settings"]))
@@ -97,6 +101,8 @@ def _settings(key: str, service: dict, files: ReleaseFiles, roots: dict[str, Pat
     if "defaults_artifact" in config:
         with files.path(config["defaults_artifact"], artifact=True).open("rb") as stream:
             settings = tomllib.load(stream)
+    if "launch_inputs" in settings:
+        provider["launch_keys"] = declaration(provider, settings.pop("launch_inputs"))
     _merge(settings, service["settings"])
     if settings.keys() & _RESERVED_SETTINGS:
         raise ValueError(f"services.{key}.settings: 占用系统保留字段")
@@ -290,7 +296,7 @@ def _load_runtime_plan(
         providers[key] = _provider(key, instance, files)
         if not set(providers[key]["requires_ready"]) <= services.keys():
             raise ValueError(f"services.{key}: 依赖须引用普通服务")
-        settings[key] = _settings(key, instance, files, roots)
+        settings[key] = _settings(key, instance, providers[key], files, roots)
         if packaged and instance["kind"] == "observer":
             settings[key]["service_declaration"] = str(
                 files.path(instance["definition"]["path"], artifact=True)
