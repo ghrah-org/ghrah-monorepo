@@ -1,0 +1,16 @@
+{
+  "registry": "ghrah.observer.registry/v1",
+  "host": 1,
+  "configuration": {
+    "observer_publication": {
+      "path": "/observer",
+      "descriptor": {
+        "component": "probe",
+        "node": "probe",
+        "module": "demo.js",
+        "routes": []
+      }
+    }
+  },
+  "arguments": { "observer_domain": "observer-a", "generation": 1 }
+}

@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --strict --target es2022 --module nodenext --verbatimModuleSyntax demo.ts",
+    "test": "tsc --strict --target es2022 --module nodenext --noEmit limits.ts && pnpm run build && node check.mjs"
+  },
+  "devDependencies": {
+    "@ghrah/observer-web": "file:../ghrah-observer-web-0.1.0.tgz",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,3 +1,6 @@
+/** 构建时的宿主接口版本，不代表本次挂载已获得可选能力。 */
+export type ObserverHostVersion = 1;
+
 /** Observer 向动态构件提供的范围有限的浏览器宿主接口。 */
 export type ObserverJson =
   | null
