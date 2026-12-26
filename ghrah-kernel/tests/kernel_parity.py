@@ -16,15 +16,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _kernel_artifact import verify
 from _kernel_process import KernelTarget, digest, select_target
 
 import ghrah_kernel
 
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parents[1]
-CRATE = ROOT / "ghrah-kernel-rs"
 CONTRACT = ROOT / "contracts/kernel/parity/v1"
-BINARY = CRATE / "target/release/ghrah-kernel-rs"
 
 
 def _write(path: Path, data: dict) -> None:
@@ -62,10 +61,6 @@ def _inputs() -> dict:
         "manager_fixture_sha256": digest(ROOT / "ghrah-service-manager/tests/fixture_manifest.py"),
         "names_sha256": digest(ROOT / "ghrah-kernel/component.toml"),
         "uv_lock_sha256": digest(ROOT / "uv.lock"),
-        "rust_sha256": _tree(CRATE / "src", "*.rs"),
-        "cargo_sha256": digest(CRATE / "Cargo.toml"),
-        "cargo_lock_sha256": digest(CRATE / "Cargo.lock"),
-        "toolchain_sha256": digest(CRATE / "rust-toolchain.toml"),
     }
 
 
@@ -103,11 +98,11 @@ class _Recorder:
                 row["location"] = report.location
 
 
-def _worker(backend: str, out: Path, fingerprint: str) -> int:
+def _worker(backend: str, out: Path, target: KernelTarget) -> int:
     sys.path[:0] = [str(TESTS / "integration"), str(ROOT / "ghrah-service-manager/tests")]
+    from _kernel_observations import observe
     from _kernel_start import startup
 
-    target = KernelTarget(BINARY if backend == "rust" else None, fingerprint)
     runs = _Recorder(target)
     nodes = _cases()
     code = pytest.main(
@@ -130,10 +125,19 @@ def _worker(backend: str, out: Path, fingerprint: str) -> int:
     with select_target(target):
         boot = asyncio.run(startup(target))
     _write(out / f"{backend}-startup.json", {"cases": boot, "processes": target.processes})
+    target.processes.clear()
+    with select_target(target):
+        observations = asyncio.run(asyncio.wait_for(observe(), timeout=30))
+    if len(target.processes) != 2:
+        raise RuntimeError("补充观测缺少实际进程记录")
+    _write(
+        out / f"{backend}-observations.json",
+        {"actual": observations, "processes": target.processes},
+    )
     return 0
 
 
-def _probe(backend: str, out: Path, fingerprint: str) -> int:
+def _probe(backend: str, out: Path, target: KernelTarget) -> int:
     # 单独进程在任何夹具导入前固定能力，避免污染普通回归中的禁用场景。
     os.environ.update(
         GHRAH_SHARED_MAPPING="1",
@@ -145,8 +149,6 @@ def _probe(backend: str, out: Path, fingerprint: str) -> int:
     )
     sys.path.insert(0, str(TESTS / "integration"))
     from _kernel_probes import expected, mapping_cases, rpc_cases
-
-    target = KernelTarget(BINARY if backend == "rust" else None, fingerprint)
 
     async def observe():
         async with asyncio.timeout(60):
@@ -204,48 +206,45 @@ def _compare(out: Path) -> int:
 
 
 def main() -> int:
-    """构建锁定制品并写入逐项报告。返回 0 全部通过，1 有差异，2 基线无效。"""
+    """只从外部制品运行双端对照。返回 0 全过，1 仍有差异，2 无效。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--rust-binary", required=True, type=Path)
+    parser.add_argument("--rust-receipt", required=True, type=Path)
+    parser.add_argument("--rust-receipt-sha256", required=True)
     parser.add_argument("--worker", choices=["tests", "probes"], help=argparse.SUPPRESS)
     parser.add_argument("--backend", choices=["python", "rust"], help=argparse.SUPPRESS)
-    parser.add_argument("--sha256", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not __debug__ or sys.platform != "linux" or platform.machine() != "x86_64":
         parser.error("需要 Linux x86_64 和启用断言的 Python")
+    if bool(args.worker) != bool(args.backend):
+        parser.error("子任务须绑定一个后端")
     out = args.out.resolve()
+    binary = args.rust_binary.absolute()
+    receipt = args.rust_receipt.absolute()
+    trusted = args.rust_receipt_sha256
     os.chdir(ROOT)
     for key in list(os.environ):
         if key.startswith(("GHRAH_", "PYTEST_")):
             del os.environ[key]
-    inputs = _inputs()
+    candidate = verify(binary, receipt, trusted)
+    artifacts = {"python": digest(Path(sys.executable)), "rust": candidate["binary"]["sha256"]}
+    inputs = {
+        **_inputs(),
+        "artifacts": artifacts,
+        "python": sys.version,
+        "rust_receipt_sha256": trusted,
+        "rust_receipt": candidate,
+    }
     if args.worker:
+        if inputs != json.loads((out / "inputs.json").read_bytes()):
+            raise RuntimeError("子任务输入与父进程不符")
+        target = KernelTarget(binary if args.backend == "rust" else None, artifacts[args.backend])
         worker = _worker if args.worker == "tests" else _probe
-        return worker(args.backend, out, args.sha256)
+        return worker(args.backend, out, target)
     out.mkdir(parents=True, exist_ok=False)
-    cargo = [
-        "cargo",
-        "build",
-        "--release",
-        "--locked",
-        "--no-default-features",
-        "--target-dir",
-        str(CRATE / "target"),
-    ]
-    subprocess.run(cargo, cwd=CRATE, check=True)
-    artifacts = {"python": digest(Path(sys.executable)), "rust": digest(BINARY)}
-    _write(
-        out / "inputs.json",
-        {
-            **inputs,
-            "artifacts": artifacts,
-            "python": sys.version,
-            "rustc": subprocess.check_output(["rustc", "-vV"], cwd=CRATE, text=True),
-            "features": [],
-            "profile": "release",
-        },
-    )
-    for backend, fingerprint in artifacts.items():
+    _write(out / "inputs.json", inputs)
+    for backend in artifacts:
         for kind in ("tests", "probes"):
             subprocess.run(
                 [
@@ -258,14 +257,35 @@ def main() -> int:
                     kind,
                     "--backend",
                     backend,
-                    "--sha256",
-                    fingerprint,
+                    "--rust-binary",
+                    str(binary),
+                    "--rust-receipt",
+                    str(receipt),
+                    "--rust-receipt-sha256",
+                    trusted,
                 ],
                 check=True,
             )
-    if inputs != _inputs() or digest(BINARY) != artifacts["rust"]:
+    if verify(binary, receipt, trusted) != candidate or any(
+        inputs[k] != v for k, v in _inputs().items()
+    ):
         raise RuntimeError("测试期间源码或制品已变化")
-    return _compare(out)
+    code = _compare(out)
+    observations = {
+        b: json.loads((out / f"{b}-observations.json").read_bytes())["actual"] for b in artifacts
+    }
+    expected = {
+        "domains_live": 3,
+        "missing_live": [],
+        "missing_final": [],
+        "nonzero_final": [],
+        "duplicate_domain": "INVALID_ARGUMENT",
+        "shutdown_after_close": {"accepted": False, "code": "INVALID_HANDLE"},
+        "exit": 0,
+    }
+    if observations["python"] != expected:
+        return 2
+    return max(code, int(observations["rust"] != expected))
 
 
 if __name__ == "__main__":
