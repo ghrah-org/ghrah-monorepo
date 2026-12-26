@@ -73,6 +73,8 @@ sha256sum -c ghrah-desktop.run.sha256
 
 关窗后服务保持运行。再次打开会连接当前安装代。安装目录由安装器输出，运行其中的 `./ghrah-desktop --status` 查看状态，`./ghrah-desktop --stop` 停止专用实例及其任务。实例数据位于 `${XDG_DATA_HOME:-$HOME/.local/share}/ghrah-observer-desktop/state`。保留首装目录，实例环境会引用随包解释器。试装请使用隔离数据。
 
+升级时请保存工作、关闭窗口、用旧目录里的 `./ghrah-desktop --stop` 停机，再运行新的 `.run`。安装器校验并切换发行版后更新菜单入口。程序按内容存放在不同目录，旧安装代仍依赖旧目录的解释器。重装相同发行版不会重复切换。
+
 已有运行中的具名实例时，可单独构建宿主并连接。浏览器仍为默认目标。原生构建需要 Rust、C 编译器、pkg-config、GTK 3、WebKitGTK 4.1、libsoup 3 开发库和已缓存的 Cargo 锁定依赖。
 
 ```sh
@@ -89,7 +91,15 @@ dist/host/ghrah-observer-tauri --instance ghrah --ghrah "$(command -v ghrah)"
 
 用日常使用桌面的普通用户运行安装器，选择空目录。安装结束后打开「ghrah Desktop」，窗口会启动专用实例 `desktop`，核对服务后进入 `/desktop`。无需手工安装命令行工具。首次使用模型功能仍需配置自己的模型端点。静默安装用 `/S`，只安装，不创建快捷方式或开窗。
 
-关闭窗口会保留后台服务。重新打开时连接当前安装代。要停机，先保存工作，关闭窗口，然后运行安装目录里的 `stop-ghrah.cmd`。停机后可运行 `Uninstall.exe` 卸载程序。实例数据保留在 `%LOCALAPPDATA%\ghrah-observer-desktop\state`。重新安装请使用原路径，现有实例会引用此处的解释器。安装器不会自动升级已有实例。
+关闭窗口会保留后台服务。重新打开时连接当前安装代。要停机，先保存工作，关闭窗口，然后运行安装目录里的 `stop-ghrah.cmd`。停机后可运行 `Uninstall.exe` 卸载程序。实例数据保留在 `%LOCALAPPDATA%\ghrah-observer-desktop\state`。重新安装请使用原路径，现有实例会引用此处的解释器。
+
+### 升级已有桌面实例
+
+Windows 用户请先保存工作、结束正在执行的任务并关闭桌面窗口。运行新版整包，选择**原安装目录**并确认升级。无需先卸载。安装器核对旧程序及候选发行版，正常停止专用实例的后台服务，再替换程序并更新实例。保留原有快捷方式。静默升级示例为 `ghrah-desktop-windows-x86_64.exe /S /D=C:\Apps\ghrah Desktop`，路径放在最后，成功返回 0，完成后需自行打开桌面。
+
+两端均按组合包版本和修订号判断升级。相同安装代复用，拒绝降级和同一修订的不同内容。安装器沿用 `state/instances/desktop/distro.toml` 中的配置与数据根，工具链先创建候选环境并预检，切换前按配置拍取数据快照。默认数据位于实例的 `data/`，快照位于 `snapshots/`，默认保留最近三份。自定义数据根的快照存放在数据根同级的 `snapshots/` 下。配置 `snapshot_keep = 0` 会清空历史快照。升级前请另行备份重要数据、配置和外部工作区，预留运行环境和快照空间。
+
+遇到错误请核对安装详情和实例日志。Windows 还可查看状态目录中的 `install-error.txt`。若有程序文件被改写、正在使用或路径过长，请先处理提示再重试。请勿删除实例目录。快照用于恢复数据，升级程序不会自动用快照覆盖当前数据。
 
 ### 为 Windows 生成整包
 
@@ -106,7 +116,7 @@ python -I ghrah-observer-tauri/packaging/prepare_release.py prepare --platform w
 把 `inputs` 目录、[Windows 运行时打包脚本](ghrah-observer-tauri/packaging/windows_runtime.py)、工具链组 `tools`、按工具依赖锁获取的 `tool-deps` 和按发行版依赖锁获取的 `wheels` 一起放在 Windows x64 发布机。轮子须兼容目标解释器。使用 uv 管理的 CPython 3.15.2 和已安装同一工具链组的发布环境。组合包修订号随发布批次分配。
 
 ```powershell
-python -I inputs\prepare_release.py assemble --source inputs --out native --revision 6
+python -I inputs\prepare_release.py assemble --source inputs --out native --revision 7
 python -I windows_runtime.py --release native\release --tools tools --tool-wheels tool-deps --wheels wheels --uv (Get-Command uv.exe).Source --out payload
 ```
 

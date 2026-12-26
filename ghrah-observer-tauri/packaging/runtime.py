@@ -11,6 +11,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from packaging.version import Version
+
 ROOT = Path(__file__).resolve().parent
 INSTANCE = "desktop"
 
@@ -59,7 +61,7 @@ def _cli(state: Path, action: str, *extra: str) -> dict:
         text=True,
         stdout=subprocess.PIPE,
         check=True,
-        timeout=180 if action == "install" else 10,
+        timeout=300 if action in {"install", "update"} else 10,
     )
     receipt = json.loads(result.stdout)
     if receipt["schema"] != 1 or receipt["scope"] != "user" or receipt["data"]["name"] != INSTANCE:
@@ -75,31 +77,73 @@ def _generation(status: dict) -> str:
     return generation
 
 
-def install(state: Path) -> dict:
-    """仅在显式安装且专用实例目录不存在时调用安装命令。"""
+def _profile(plan: dict) -> tuple[Version, int]:
+    profile = plan["assembly"]["profile"]
+    if (
+        plan["schema"] != 3
+        or plan["id"] != "ghrah"
+        or profile["id"] != plan["id"]
+        or profile["version"] != plan["version"]
+        or type(profile["revision"]) is not int
+        or profile["revision"] < 1
+        or "observer" not in plan["boot"]
+    ):
+        raise ValueError("需要包含 Observer 的正式 ghrah 组合包")
+    return Version(profile["version"]), profile["revision"]
+
+
+def _check_upgrade(current: Path, release: Path) -> None:
+    old = json.loads((current / "runtime-plan.json").read_bytes())
+    new = json.loads((release / "runtime-plan.json").read_bytes())
+    if old["target"] != new["target"] or _profile(new) <= _profile(old):
+        raise ValueError("拒绝跨平台、降级或同修订不同内容的安装")
+
+
+def preview(state: Path, base: Path | None = None) -> tuple[dict | None, str | None]:
+    """只读核对旧实例和候选，返回原状态与待切换的安装代。"""
     root = state / "instances" / INSTANCE
     if root.is_symlink() or root.is_junction():
         raise ValueError("专用实例目录不能是链接")
-    if root.exists():
-        status = _cli(state, "status")
-        _generation(status)
-        if os.name == "nt":
-            # uv 的可重定位环境仍要从首次安装路径加载基础解释器。
-            config = root / "current/env/.venv/pyvenv.cfg"
-            home = next(
-                (
-                    line.removeprefix("home = ")
-                    for line in config.read_text(encoding="utf-8").splitlines()
-                    if line.startswith("home = ")
-                ),
-                "",
-            )
-            if not home or Path(home).resolve() != Path(sys.base_prefix).resolve():
-                raise ValueError(f"已有实例依赖原解释器 {home}，请在原目录重装")
-        return status
-    result = _cli(state, "install", "--release", str(ROOT / "release"))
+    if not root.exists():
+        return None, None
     status = _cli(state, "status")
-    if _generation(status) != result["data"]["generation"]:
+    generation = _generation(status)
+    current = root / "current"
+    if base is not None:
+        config = current / "env/.venv/pyvenv.cfg"
+        home = next(
+            (
+                line[7:]
+                for line in config.read_text(encoding="utf-8").splitlines()
+                if line.startswith("home = ")
+            ),
+            "",
+        )
+        if not home or Path(home).resolve() != base.resolve():
+            raise ValueError(f"已有实例依赖原解释器 {home}，请在原目录升级")
+    release = ROOT / "release"
+    check = _cli(state, "update", "--release", str(release), "--check")["data"]
+    if check["current"] != generation or not check["candidate"]:
+        raise ValueError("升级预检期间实例已改变")
+    if check["candidate"] == generation:
+        return status, None
+    _check_upgrade(current, release)
+    return status, check["candidate"]
+
+
+def install(state: Path, base: Path | None = None) -> dict:
+    """首装或切换已停机的专用实例。工具链负责快照和安装代切换。"""
+    status, candidate = preview(state, base)
+    if status:
+        if not candidate:
+            return status
+        if status["data"]["state"] != "stopped":
+            raise ValueError("请先保存工作并停止桌面实例，再运行升级安装")
+    action = "update" if status else "install"
+    result = _cli(state, action, "--release", str(ROOT / "release"))
+    status = _cli(state, "status")
+    generation = _generation(status)
+    if generation != result["data"]["generation"] or (candidate and generation != candidate):
         raise ValueError("安装回执与当前安装代不一致")
     return status
 
@@ -159,15 +203,8 @@ def _install_lock(state: Path) -> Iterator[None]:
         yield
 
 
-def main() -> None:
-    """限定桌面专用实例的工具链调用，安装与打开分开执行。"""
-
-    parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "action", choices=["install", "open", "status", "stop", "sockets", "check-stopped"]
-    )
-    args = parser.parse_args()
-    os.umask(0o077)
+def data_state() -> Path:
+    """从用户环境定位桌面私有状态目录。"""
     data = (
         Path(os.environ["LOCALAPPDATA"])
         if os.name == "nt"
@@ -175,29 +212,48 @@ def main() -> None:
     )
     if not data.is_absolute():
         raise ValueError("用户数据目录必须为绝对路径")
-    state = data / "ghrah-observer-desktop/state"
+    return data / "ghrah-observer-desktop/state"
+
+
+def stop(state: Path) -> dict:
+    """请求正常停机，未收到已停止回执时拒绝继续。"""
+    subprocess.run(
+        [sys.executable, "-I", "-B", "-m", "ghrah_toolchain", "distro", "stop", INSTANCE],
+        env=_environment(state),
+        cwd=state,
+        check=True,
+        timeout=30,
+        stdout=sys.stderr,
+    )
+    result = _cli(state, "status")
+    if result["data"]["state"] != "stopped":
+        raise ValueError("工具链未确认停机")
+    return result
+
+
+def main() -> None:
+    """限定桌面专用实例的工具链调用，安装与打开分开执行。"""
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "action", choices=["install", "open", "status", "stop", "sockets", "check-stopped"]
+    )
+    args = parser.parse_args()
+    os.umask(0o077)
+    state = data_state()
     if args.action == "sockets":
         print(_sockets(state))
         return
     if args.action == "install":
         state.mkdir(parents=True, exist_ok=True)
         with _install_lock(state):
-            result = install(state)
+            result = install(state, Path(sys.base_prefix) if os.name == "nt" else None)
+    elif args.action == "open":
+        with _install_lock(state):
+            result = connect(state)
     elif args.action == "stop":
-        # 仅供用户显式调用，不接受 WebView 请求。
-        subprocess.run(
-            [sys.executable, "-I", "-B", "-m", "ghrah_toolchain", "distro", "stop", INSTANCE],
-            env=_environment(state),
-            cwd=state,
-            check=True,
-            timeout=30,
-            stdout=sys.stderr,
-        )
-        result = _cli(state, "status")
-        if result["data"]["state"] != "stopped":
-            raise ValueError("工具链未确认停机")
+        result = stop(state)
     else:
-        result = connect(state) if args.action == "open" else _cli(state, "status")
+        result = _cli(state, "status")
         if args.action == "check-stopped" and result["data"]["state"] != "stopped":
             raise ValueError("实例仍在运行，请先停机")
     print(json.dumps(result, ensure_ascii=False))

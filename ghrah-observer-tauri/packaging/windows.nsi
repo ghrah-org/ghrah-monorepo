@@ -31,9 +31,20 @@ Section
   ${IfNot} ${RunningX64}
     Abort "需要 64 位 Windows。"
   ${EndIf}
+!ifdef BUNDLED
+  IfFileExists "$INSTDIR\host.json" 0 stage
+    MessageBox MB_OKCANCEL|MB_ICONINFORMATION "请先保存工作并关闭 ghrah 桌面窗口。继续安装将停止后台服务，在原目录更新程序，保留实例数据和配置。" /SD IDOK IDOK stage
+    Abort
+  stage:
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File "windows_install.py"
+  SetOutPath "$PLUGINSDIR\app"
+!else
   IfFileExists "$INSTDIR\*.*" 0 +2
     Abort "请选择空目录，或先卸载已有桌面宿主。"
   SetOutPath "$INSTDIR"
+!endif
   File "ghrah-observer-tauri.exe"
   File "WebView2Loader.dll"
   File "host.json"
@@ -41,22 +52,18 @@ Section
   File "icon.png"
 !ifdef BUNDLED
   File /r "runtime"
-  DetailPrint "正在离线安装 ghrah 及其服务…"
-  nsExec::ExecToLog '${RUNNER} install'
+  File "stop-ghrah.cmd"
+  WriteUninstaller "$PLUGINSDIR\app\Uninstall.exe"
+  DetailPrint "正在校验并离线安装或升级 ghrah…"
+  nsExec::ExecToLog '"$PLUGINSDIR\app\runtime\python\cpython-3.15.2-windows-x86_64-none\python.exe" -I -B "$PLUGINSDIR\windows_install.py" "$INSTDIR"'
   Pop $0
   StrCmp $0 "0" installed
-    !include "remove-runtime.nsh"
-    Delete "$INSTDIR\ghrah-observer-tauri.exe"
-    Delete "$INSTDIR\WebView2Loader.dll"
-    Delete "$INSTDIR\host.json"
-    Delete "$INSTDIR\index.html"
-    Delete "$INSTDIR\icon.png"
     SetErrorLevel 2
-    Abort "ghrah 安装失败。请展开安装详情查看原因。已有实例数据已保留。"
+    Abort "安装未完成。请确认窗口已关闭，选择原安装目录并查看安装详情。"
   installed:
-  File "stop-ghrah.cmd"
-!endif
+!else
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+!endif
   IfSilent done
   IfFileExists "$SMPROGRAMS\${MENU}.lnk" done
   CreateShortcut "$SMPROGRAMS\${MENU}.lnk" "$INSTDIR\ghrah-observer-tauri.exe"

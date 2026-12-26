@@ -78,8 +78,11 @@ def _status(state="running", generation="current"):
     }
 
 
-def test_install_only_when_absent(tmp_path, monkeypatch):
-    cli = Mock(side_effect=[_status("installed"), _status("stopped"), _status(generation="new")])
+def test_install_and_same_generation_reuse(tmp_path, monkeypatch):
+    check = {"data": {"current": "new", "candidate": "new"}}
+    cli = Mock(
+        side_effect=[_status("installed"), _status("stopped"), _status(generation="new"), check]
+    )
     monkeypatch.setattr(runtime, "_cli", cli)
     runtime.install(tmp_path)
     (tmp_path / "instances/desktop").mkdir(parents=True)
@@ -88,7 +91,78 @@ def test_install_only_when_absent(tmp_path, monkeypatch):
         call(tmp_path, "install", "--release", str(runtime.ROOT / "release")),
         call(tmp_path, "status"),
         call(tmp_path, "status"),
+        call(tmp_path, "update", "--release", str(runtime.ROOT / "release"), "--check"),
     ]
+
+
+def _release(path, revision, version="0.3.0-alpha.1", target="windows-amd64"):
+    path.mkdir(parents=True, exist_ok=True)
+    profile = {"id": "ghrah", "version": version, "revision": revision}
+    plan = {
+        "id": "ghrah",
+        "schema": 3,
+        "boot": ["observer"],
+        "version": version,
+        "target": target,
+        "assembly": {"profile": profile},
+    }
+    (path / "runtime-plan.json").write_text(json.dumps(plan))
+
+
+@pytest.mark.parametrize(
+    "revision,target", [(4, "windows-amd64"), (5, "windows-amd64"), (6, "linux-x86_64")]
+)
+def test_upgrade_rejects_rollback_rebuild_and_other_platform(tmp_path, revision, target):
+    _release(tmp_path / "current", 5)
+    _release(tmp_path / "release", revision, target=target)
+    with pytest.raises(ValueError, match="降级"):
+        runtime._check_upgrade(tmp_path / "current", tmp_path / "release")
+
+
+def test_upgrade_checks_state_and_receipt(tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime, "ROOT", tmp_path)
+    _release(tmp_path / "instances/desktop/current", 5)
+    _release(tmp_path / "release", 7)
+    check = {"data": {"current": "current", "candidate": "next"}}
+    cli = Mock(
+        side_effect=[
+            _status(),
+            check,
+            _status("stopped"),
+            check,
+            _status(generation="next"),
+            _status(generation="wrong"),
+        ]
+    )
+    monkeypatch.setattr(runtime, "_cli", cli)
+    with pytest.raises(ValueError, match="停止"):
+        runtime.install(tmp_path)
+    assert cli.call_count == 2
+    with pytest.raises(ValueError, match="回执"):
+        runtime.install(tmp_path)
+    assert cli.call_args_list[-2] == call(
+        tmp_path, "update", "--release", str(tmp_path / "release")
+    )
+
+
+def test_windows_publish_restores_old_program_on_failure(tmp_path, monkeypatch):
+    deploy = _load(APP / "packaging/windows_install.py")
+    app, stage = tmp_path / "app", tmp_path / "stage"
+    for root in (app, stage):
+        root.mkdir()
+        for name in deploy.MANAGED:
+            (root / name).write_text(root.name)
+    (app / "notes.txt").write_text("user")
+    monkeypatch.setattr(deploy, "_verify", lambda path: None)
+
+    def fail():
+        assert (app / deploy.HOST).read_text() == "stage"
+        raise OSError("空间不足")
+
+    with pytest.raises(OSError, match="空间不足"):
+        deploy._publish(stage, app, True, fail)
+    assert all((app / name).read_text() == "app" for name in deploy.MANAGED)
+    assert (app / "notes.txt").read_text() == "user"
 
 
 def test_incomplete_installation_and_timeout_never_install(tmp_path, monkeypatch):
@@ -239,3 +313,49 @@ def test_windows_payload_rejects_unsafe_names_or_changed_data(tmp_path, name):
     with pytest.raises(ValueError, match="摘要" if name == "bin/uv.exe" else "非法"):
         client._runtime(archive, tmp_path)
     assert not (tmp_path / "runtime/escape").exists()
+
+
+def test_windows_directory_accepts_only_matching_cache_files(tmp_path):
+    import hashlib
+
+    deploy = _load(APP / "packaging/windows_install.py")
+    files = {}
+    for name in deploy.MANAGED:
+        if name not in {"runtime", "host.json"}:
+            (tmp_path / name).write_bytes(b"host")
+            if name != "Uninstall.exe":
+                files[name] = hashlib.sha256(b"host").hexdigest()
+    lib = tmp_path / "runtime/python/Lib"
+    lib.mkdir(parents=True)
+    (lib / "sample.py").write_bytes(b"source")
+    manifest = tmp_path / "runtime/runtime.json"
+    manifest.write_text(
+        json.dumps({"files": {"python/Lib/sample.py": hashlib.sha256(b"source").hexdigest()}})
+    )
+    files["runtime/runtime.json"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    host = {
+        "host": "ghrah-observer-tauri",
+        "runtime_included": True,
+        "platform": "windows-x86_64",
+        "distribution": {"id": "ghrah"},
+        "files": files,
+    }
+    (tmp_path / "host.json").write_text(json.dumps(host))
+    cache = lib / "__pycache__"
+    cache.mkdir()
+    (cache / "sample.cpython-315.pyc").touch()
+    deploy._verify(tmp_path)
+    (cache / "unknown.cpython-315.pyc").touch()
+    with pytest.raises(ValueError, match="额外文件"):
+        deploy._verify(tmp_path)
+
+
+def test_windows_rejects_different_install_path_before_update(tmp_path, monkeypatch):
+    cli = Mock(return_value=_status("stopped"))
+    monkeypatch.setattr(runtime, "_cli", cli)
+    venv = tmp_path / "instances/desktop/current/env/.venv"
+    venv.mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text(f"home = {tmp_path / 'old'}\n")
+    with pytest.raises(ValueError, match="原目录"):
+        runtime.preview(tmp_path, tmp_path / "other")
+    assert cli.call_args_list == [call(tmp_path, "status")]

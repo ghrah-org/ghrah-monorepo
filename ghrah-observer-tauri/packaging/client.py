@@ -125,6 +125,7 @@ def _windows(out: Path, receipt: dict, runtime: Path | None = None) -> Path:
         shutil.copyfile(APP / "packaging/stop-ghrah.cmd", out / "stop-ghrah.cmd")
         receipt["files"]["stop-ghrah.cmd"] = _sha(out / "stop-ghrah.cmd")
         receipt["distribution"] = _runtime(runtime, out)
+        shutil.copyfile(APP / "packaging/windows_install.py", out / "windows_install.py")
         options = ["-DBUNDLED"]
         for name in ("runtime.json", "runtime.py", "LICENSE"):
             receipt["files"]["runtime/" + name] = _sha(out / "runtime" / name)
@@ -135,6 +136,7 @@ def _windows(out: Path, receipt: dict, runtime: Path | None = None) -> Path:
     )
     if runtime:
         (out / "remove-runtime.nsh").unlink()
+        (out / "windows_install.py").unlink()
         return out / "ghrah-desktop-windows-x86_64.exe"
     return out / "ghrah-observer-windows-x86_64.exe"
 
@@ -211,7 +213,13 @@ def main() -> None:
     if args.runtime:
         inputs.extend(
             APP / "packaging" / name
-            for name in ("runtime.py", "prepare_release.py", "windows_runtime.py", "stop-ghrah.cmd")
+            for name in (
+                "runtime.py",
+                "prepare_release.py",
+                "windows_runtime.py",
+                "windows_install.py",
+                "stop-ghrah.cmd",
+            )
         )
     receipt = {
         "schema": 1,
