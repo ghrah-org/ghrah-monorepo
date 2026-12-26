@@ -1,5 +1,6 @@
 import { readSessions, type NativeSession } from "./native.ts";
-import { editor, envelope, fields, identity, type Action, type Snapshot } from "./protocol.ts";
+import { bundled, readApplications, type Application } from "./applications.ts";
+import { envelope, fields, identity, type Action, type Snapshot } from "./protocol.ts";
 
 export interface Location {
   readonly parent: string;
@@ -58,7 +59,7 @@ export interface DesktopSnapshot extends Snapshot {
   readonly launchFailed?: string;
   readonly programs: readonly { key: string; title: string }[];
   readonly desktop: string;
-  readonly editor: boolean;
+  readonly applications: ReadonlyMap<string, Application>;
   readonly lenders: readonly string[];
   readonly hosts: readonly string[];
   readonly windows: readonly DesktopWindow[];
@@ -106,7 +107,7 @@ function readLoans(rows: unknown[], items: Map<string, Surface>, lenders: Set<st
     if (!fields(destination, ["parent", "slot"]) || destination.slot !== "guest"
       || !identity(destination.parent)) return null;
     const host = items.get(destination.parent);
-    if (!host || (host.role !== "window/v1" && host.role !== "native-window/v1")
+    if (!host || host.owner === item.owner || (host.role !== "window/v1" && host.role !== "native-window/v1")
       || !hosts.has(host.owner.entry)) return null;
     let home: Location | null = null;
     if (origin !== null) {
@@ -155,8 +156,8 @@ export function decodeTopology(data: string): DesktopSnapshot | null {
   const decoded = envelope(data);
   if (!decoded) return null;
   const { input, entries } = decoded;
-  const { editor: enabled, loans, native, launchFailed } = input;
-  if (typeof enabled !== "boolean" || !Array.isArray(loans) || !Array.isArray(input.lenders)
+  const { loans, native, launchFailed } = input;
+  if (!Array.isArray(loans) || !Array.isArray(input.lenders)
     || !Array.isArray(native) || !native.every(identity) || new Set(native).size !== native.length) return null;
   const programs: { key: string; title: string }[] = [];
   const launchers = input.programs === undefined ? [] : input.programs;
@@ -168,23 +169,34 @@ export function decodeTopology(data: string): DesktopSnapshot | null {
     entries.add(item.publication);
     programs.push({ key: item.publication, title: item.title });
   }
+  const registry = readApplications(input, decoded.base.nodes, new Set(native));
+  if (!registry) return null;
+  const { applications, nodes, inline, legacy } = registry;
+  if (inline) entries.add(bundled);
   const lenders = new Set<string>();
   for (const key of input.lenders) {
-    if (!enabled || !identity(key) || !entries.has(key) || lenders.has(key)) return null;
+    if (!identity(key) || !applications.get(key)?.tabs || lenders.has(key)) return null;
     lenders.add(key);
   }
-  if (enabled) entries.add(editor);
   const hostRows = input.hosts === undefined ? [] : input.hosts;
-  if (!Array.isArray(hostRows) || !hostRows.every(identity)) return null;
-  const hosts = new Set(hostRows);
-  for (const key of hosts) if (!entries.has(key)) return null;
+  if (!Array.isArray(hostRows)) return null;
+  const hosts = new Set<string>();
+  for (const key of hostRows) {
+    if (typeof key !== "string" || hosts.has(key) || !entries.has(key)
+      || (!native.includes(key) && !applications.get(key)?.tabs)) return null;
+    hosts.add(key);
+  }
+  if (legacy && inline) hosts.add(bundled);
   const tree = readStructure(input, entries, new Set(native), loans, lenders, hosts);
   if (!tree) return null;
+  for (const win of tree.windows) {
+    if (!win.native && !win.single && !applications.get(win.entry)?.tabs) return null;
+  }
   const apps = readSessions(input.sessions, tree.apps);
   if (!apps) return null;
   if (launchFailed !== undefined && (!identity(launchFailed) || !native.includes(launchFailed)
     || apps.some(a => a.entry === launchFailed))) return null;
-  return { ...decoded.base, ...tree, apps, programs, launchFailed, editor: enabled,
+  return { ...decoded.base, ...tree, apps, programs, launchFailed, applications, nodes,
     lenders: [...lenders], hosts: [...hosts] };
 }
 
@@ -201,9 +213,7 @@ export function readStructure(
   if (!apps) return null;
   const items = surfacesOf(surfaces, apps, ids);
   if (!items) return null;
-  const allowedHosts = new Set(hosts);
-  allowedHosts.add(editor);
-  const loans = readLoans(rows, items, lenders, allowedHosts, ids);
+  const loans = readLoans(rows, items, lenders, hosts, ids);
   if (!loans) return null;
   const tree = attachments(slots, desktop, items, loans);
   if (!tree) return null;

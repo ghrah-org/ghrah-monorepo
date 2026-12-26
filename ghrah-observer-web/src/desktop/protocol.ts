@@ -2,7 +2,6 @@ import { counter, fields, nodeKey, publishedNodes, type PublishedNode } from "..
 export { fields, identity, type PublishedNode } from "../directory.ts";
 
 
-export const editor = "@editor";
 export const preferences = "@preferences";
 export type Action = "launch" | "show" | "close" | "exit";
 const errors = ["STALE_REVISION", "STALE_TARGET", "ALREADY_VISIBLE", "INVALID_COMMAND"] as const;
@@ -34,7 +33,7 @@ export function envelope(data: string) {
     return null;
   }
   const names = ["schema", "catalog", "revision", "directory", "apps", "receipt", "desktop",
-    "surfaces", "slots", "editor", "lenders", "loans", "native", "sessions", "programs", "launchFailed", "hosts"];
+    "surfaces", "slots", "applications", "editor", "lenders", "loans", "native", "sessions", "programs", "launchFailed", "hosts"];
   if (!fields(input, names) || input.schema !== 1 || !counter(input.catalog)
     || !counter(input.revision) || !Array.isArray(input.apps)) return null;
   const nodes = readNodes(input.directory);

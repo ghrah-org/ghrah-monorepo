@@ -100,7 +100,7 @@ test("桌面程序无需虚构 Web 模块，逐窗连接凭据不能复用或越
   const stream = "9".repeat(32);
   const programs = [program];
   const windows = [{ ...first, stream }, second];
-  const patch = { directory, programs, lenders: [], sessions: [{ ...session, windows }] };
+  const patch = { directory, programs, applications: [], hosts: [], lenders: [], sessions: [{ ...session, windows }] };
   const tree = decode(patch)!;
   assert.equal(tree.programs[0]!.title, "Blender");
   assert.equal(tree.apps[0]!.session!.windows.get(first.surface)?.stream, stream);

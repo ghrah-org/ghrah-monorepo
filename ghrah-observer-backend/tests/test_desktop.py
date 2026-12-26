@@ -80,6 +80,8 @@ async def test_contract_and_child_launch_rejected(tmp_path, monkeypatch):
         assert node["module"].startswith(expected["module"][:-3] + "-")
         node.update(module=expected["module"], publication=expected["publication"])
     assert actual["apps"][0]["entry"] == entry
+    assert actual["applications"][0]["entry"] == entry
+    actual["applications"][0]["entry"] = sample["applications"][0]["entry"]
     actual["apps"][0]["entry"] = sample["apps"][0]["entry"]
     for surface in actual["surfaces"]:
         assert surface["publication"] == entry

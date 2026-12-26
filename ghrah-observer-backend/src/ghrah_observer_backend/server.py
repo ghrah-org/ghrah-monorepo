@@ -82,7 +82,11 @@ def application(
 
     async def module(request: web.Request) -> web.FileResponse:
         item = registry.visible(request.match_info["component"])
-        if item is None or request.match_info["asset"] not in (item.module_asset, item.module):
+        if (
+            item is None
+            or item.component in registry.applications.incompatible
+            or request.match_info["asset"] not in (item.module_asset, item.module)
+        ):
             raise web.HTTPNotFound()
         try:
             path = registry.artifacts.path(item.component, item.module)

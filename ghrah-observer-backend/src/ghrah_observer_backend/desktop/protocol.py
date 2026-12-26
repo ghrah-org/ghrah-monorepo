@@ -182,8 +182,16 @@ def encode(
         "directory": snapshot.catalog.desktop_directory(),
         "revision": snapshot.revision,
         **structure(snapshot),
-        "editor": True,
-        "lenders": sorted({source for source, _ in snapshot.allowed}),
+        "applications": [
+            {
+                "entry": a.entry,
+                "title": a.title,
+                "tabs": "tabs" in a.capabilities,
+                "files": "textFiles" in a.capabilities,
+            }
+            for a in snapshot.applications
+        ],
+        "lenders": sorted(snapshot.lenders),
         "loans": [asdict(loan) for loan in snapshot.topology.loans],
         "native": sorted(snapshot.native_entries),
         "sessions": [_session(session, streams or {}) for session in snapshot.sessions],

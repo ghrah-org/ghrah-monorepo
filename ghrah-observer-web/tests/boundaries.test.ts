@@ -8,7 +8,7 @@ const root = new URL("../../", import.meta.url);
 const text = (path: string) => readFileSync(new URL(path, root), "utf8");
 
 test("目录和桌面协议可在没有 DOM、网络和 Vue 的类型环境中独立检查", () => {
-  const sources = ["directory.ts", "desktop/protocol.ts", "desktop/native.ts", "desktop/topology.ts"]
+  const sources = ["directory.ts", "desktop/protocol.ts", "desktop/applications.ts", "desktop/native.ts", "desktop/topology.ts"]
     .map(path => fileURLToPath(new URL("../src/" + path, import.meta.url)));
   const program = ts.createProgram(sources, {
     noEmit: true, strict: true, noUncheckedIndexedAccess: true, types: [],
@@ -45,5 +45,20 @@ test("构件只从公共入口引用宿主类型，壳和构件使用同一 Vue 
       }
     }
     assert.ok(imported, pkg);
+  }
+});
+
+test("宿主归档只含公开类型，不能把壳的运行依赖带给构件", () => {
+  const pkg = JSON.parse(text("ghrah-observer-web/host/package.json"));
+  const shell = JSON.parse(text("ghrah-observer-web/package.json"));
+  assert.equal(pkg.name, shell.name);
+  assert.deepEqual(pkg.exports, { "./host": { types: "./host-contract.d.ts" } });
+  for (const key of ["dependencies", "peerDependencies", "scripts", "main"]) {
+    assert.equal(key in pkg, false, key);
+  }
+  const source = ts.createSourceFile("host-contract.ts",
+    text("ghrah-observer-web/src/host-contract.ts"), ts.ScriptTarget.Latest);
+  for (const item of source.statements) {
+    assert.ok(ts.isInterfaceDeclaration(item) || ts.isTypeAliasDeclaration(item), item.getText(source));
   }
 });

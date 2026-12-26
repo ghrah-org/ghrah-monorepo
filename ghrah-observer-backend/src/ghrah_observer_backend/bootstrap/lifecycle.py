@@ -11,6 +11,7 @@ from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.provider import Provider
 from ghrah_kernel.worker import connect_worker
 
+from ..desktop.applications import applications
 from ..linux.blender import programs
 from ..registry import Registry
 from ..routing.facades.registry import RegistryFacade
@@ -43,16 +44,39 @@ async def run() -> None:
         service_id = config["service_id"]
         if not isinstance(service_id, str) or not service_id.strip():
             raise ValueError("Observer 服务标识无效")
-        assets = {
-            key: Path(value).resolve(strict=True) for key, value in config["asset_roots"].items()
-        }
+        # 没有发布方时，管理器不注入资源映射。
+        roots = config.get("asset_roots", {})
+        if not isinstance(roots, dict):
+            raise ValueError("构件资源目录映射无效")
+        assets = {key: Path(value).resolve(strict=True) for key, value in roots.items()}
         if any(not isinstance(key, str) or not key.strip() for key in assets):
             raise ValueError("构件标识无效")
+
+        def components(name: str) -> frozenset[str]:
+            keys = config.get(name, [])
+            if not isinstance(keys, list) or any(
+                not isinstance(key, str) or key not in assets for key in keys
+            ):
+                raise ValueError(f"{name} 必须为已配置的构件名称列表")
+            return frozenset(keys)
+
+        tabs = components("desktop_tabs")
+        lenders = components("desktop_lenders")
+        hosts = components("desktop_borrow_hosts")
+        desktop = applications(
+            config,
+            frozenset(assets),
+            tabs=tabs,
+            lenders=lenders,
+            hosts=hosts,
+            files=components("desktop_files"),
+        )
         registry = Registry(
             worker.caller,
             assets,
             config.get("placements"),
             config.get("observer_publications"),
+            applications=desktop,
             rpc_request_actions=config.get("rpc_request_actions", {}),
         )
         for component in config.get("observer_publications", {}):
@@ -62,14 +86,6 @@ async def run() -> None:
         administrator = config["administrator"]
         if not isinstance(administrator, str) or not administrator.strip():
             raise ValueError("Observer 管理主体无效")
-
-        def components(name: str) -> frozenset[str]:
-            keys = config.get(name, [])
-            if not isinstance(keys, list) or any(
-                not isinstance(key, str) or key not in assets for key in keys
-            ):
-                raise ValueError(f"{name} 必须为已配置的构件名称列表")
-            return frozenset(keys)
 
         launchers = programs(config.get("desktop_blender"))
         borrow_programs = config.get("desktop_borrow_programs", [])
@@ -81,10 +97,10 @@ async def run() -> None:
             registry,
             shell,
             theme_css,
-            tabbed=components("desktop_tabs"),
-            lenders=components("desktop_lenders"),
+            tabbed=tabs,
+            lenders=lenders,
             programs=launchers,
-            borrow_hosts=components("desktop_borrow_hosts"),
+            borrow_hosts=hosts,
             borrow_programs=frozenset(borrow_programs),
         )
         runner = web.AppRunner(app, shutdown_timeout=0.25)

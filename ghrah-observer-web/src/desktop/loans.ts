@@ -6,14 +6,16 @@ import type { Content, DesktopWindow, Loan } from "./topology.ts";
 
 /** 只保留本次借出时的接收者。内容在途换页或卸载后，新输入框不能接收旧选区。 */
 export function useLoans(session: Pick<ReturnType<typeof useSession>, "snapshot" | "send" | "writable">) {
-  const offers = shallowReactive(new Map<string, ObserverOffer>());
-  const accepted = new Map<string, ObserverOffer>();
-  let requested: { surface: string; window: string; offer: ObserverOffer } | undefined;
+  type Registration = { value: ObserverOffer };
+  const offers = shallowReactive(new Map<string, Registration>());
+  const accepted = new Map<string, Registration>();
+  let requested: { surface: string; window: string; offer: Registration } | undefined;
 
   function offer(id: string, value: ObserverOffer) {
-    offers.set(id, value);
+    const registration = { value };
+    offers.set(id, registration);
     return () => {
-      if (offers.get(id) === value) offers.delete(id);
+      if (offers.get(id) === registration) offers.delete(id);
     };
   }
 
@@ -34,22 +36,28 @@ export function useLoans(session: Pick<ReturnType<typeof useSession>, "snapshot"
 
   function recipient(loan: Loan) {
     const target = offers.get(loan.surface);
-    return accepted.get(loan.binding) === target ? target : undefined;
+    return accepted.get(loan.binding) === target ? target?.value : undefined;
   }
 
-  function quote(loan: Loan, editorId: string, current: () => string | undefined) {
+  function quote(loan: Loan, contentId: string, current: () => string | undefined) {
     const target = recipient(loan);
     if (!target) return undefined;
     return (text: string) => {
-      if (!session.writable.value || current() !== editorId || !text.trim() || recipient(loan) !== target) return false;
+      if (!session.writable.value || current() !== contentId || typeof text !== "string"
+        || !text.trim() || recipient(loan) !== target) return false;
       const host = session.snapshot.value?.windows.find(win => win.id === loan.destination.parent);
       return host?.guest?.binding === loan.binding && host.guest.surface === loan.surface && target.appendQuote(text);
     };
   }
 
   function lend(tab: Content, win: DesktopWindow, value: ObserverOffer) {
-    if (!session.writable.value || offers.get(tab.id) !== value || tab.source?.slot !== "tabs") return;
-    requested = { surface: tab.id, window: win.id, offer: value };
+    const desktop = session.snapshot.value;
+    const offer = offers.get(tab.id);
+    const source = desktop?.apps.find(app => app.contents.some(item => item.id === tab.id));
+    if (!desktop || !source || source.entry === win.entry || !desktop.lenders.includes(source.entry)
+      || !desktop.hosts.includes(win.entry) || !session.writable.value || offer?.value !== value
+      || tab.source?.slot !== "tabs") return;
+    requested = { surface: tab.id, window: win.id, offer };
     session.send({ action: "lend", target: tab.id, source: tab.source,
       destination: { parent: win.id, slot: "guest" }, expectedOccupant: null });
   }
@@ -64,9 +72,9 @@ export function useLoans(session: Pick<ReturnType<typeof useSession>, "snapshot"
       }, t.return + " · " + (recipient(loan)?.title ?? t.guest));
     }
     const snapshot = session.snapshot.value;
-    const options = snapshot?.apps.flatMap(app => !snapshot.lenders.includes(app.entry) ? [] :
+    const options = snapshot?.apps.flatMap(app => app.entry === win.entry || !snapshot.lenders.includes(app.entry) ? [] :
       app.contents.flatMap(tab => {
-        const value = offers.get(tab.id);
+        const value = offers.get(tab.id)?.value;
         return value && tab.source?.slot === "tabs" ? [{ tab, value }] : [];
       })) ?? [];
     return h("select", {

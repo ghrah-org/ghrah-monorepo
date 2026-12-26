@@ -24,12 +24,17 @@ from registry_fixture import ADMIN, Registry, publisher
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPONENT = ROOT / "ghrah-observer-backend/component.toml"
-SERVICE = ROOT / "examples/subject-project-v2/services/observer.toml"
+SERVICE = COMPONENT.with_name("observer.toml")
 APP = publisher("app", "d")
 ADMISSION = {"service": "app", "domain_id": "d", "generation": 1}
 ROUTE = {"method": "POST", "path": "/api/save", "action": "begin"}
 UPLOAD = {"append": "append", "finish": "finish", "abort": "abort", "max_bytes": 10}
 DESC = {"component": "app", "node": "node", "module": "app.js", "routes": [ROUTE], "target": "/app"}
+
+
+def test_legacy_recipe_service_matches_backend():
+    legacy = ROOT / "examples/subject-project-v2/services/observer.toml"
+    assert legacy.read_bytes() == SERVICE.read_bytes()
 
 
 def test_declared_actions_and_facades():
@@ -302,7 +307,18 @@ async def test_publish_ui_preserves_evidence_on_close_error():
 
 
 @pytest.mark.parametrize(
-    "mode", ["empty", "service", "bad-service", "missing", "denied", "conflict"]
+    "mode",
+    [
+        "empty",
+        "standalone",
+        "bad-roots",
+        "no-root",
+        "service",
+        "bad-service",
+        "missing",
+        "denied",
+        "conflict",
+    ],
 )
 async def test_startup_checks_before_listen(tmp_path, monkeypatch, mode):
     from contextlib import asynccontextmanager
@@ -332,10 +348,17 @@ async def test_startup_checks_before_listen(tmp_path, monkeypatch, mode):
     monkeypatch.setattr(lifecycle, "connect_worker", worker)
     if mode == "service":
         config["service_declaration"] = str(SERVICE)
-    if mode not in ("empty", "service"):
+    if mode in ("standalone", "no-root"):
+        del config["asset_roots"]
+        config["desktop_applications"] = {}
+    if mode not in ("empty", "service", "standalone"):
         listen = Mock()
         monkeypatch.setattr(lifecycle.web, "TCPSite", listen)
-        if mode == "bad-service":
+        if mode == "bad-roots":
+            config["asset_roots"] = []
+        elif mode == "no-root":
+            config["observer_publications"] = {"app": DESC}
+        elif mode == "bad-service":
             config["service_declaration"] = str(tmp_path / "missing.toml")
         elif mode == "missing":
             monkeypatch.setattr(

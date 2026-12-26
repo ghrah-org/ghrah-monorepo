@@ -89,7 +89,27 @@
       ]
     }
   ],
-  "editor": true,
+  "applications": [
+    {
+      "entry": "@editor",
+      "title": "文本编辑器",
+      "tabs": true,
+      "files": true
+    },
+    {
+      "entry": "11111111111111111111111111111111",
+      "title": "Subject",
+      "tabs": true,
+      "files": false
+    },
+    {
+      "entry": "22222222222222222222222222222222",
+      "title": "Other",
+      "tabs": false,
+      "files": false
+    }
+  ],
+  "hosts": ["@editor"],
   "lenders": [
     "11111111111111111111111111111111"
   ],

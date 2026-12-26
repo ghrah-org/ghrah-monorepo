@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { stripTypeScriptTypes } from "node:module";
 import { join } from "node:path";
 import type { PublishedNode } from "../src/directory.ts";
 import { root } from "./observer-runtime.ts";
@@ -234,4 +236,33 @@ test("公共状态使用主题的错误色与焦点色，明暗切换后仍可�
   await expect(retry).toHaveCSS("outline-color", "rgb(31, 41, 51)");
   await page.keyboard.press("Enter");
   await expect(page.getByText("READY")).toBeVisible();
+});
+
+test("最小应用与旧构件共存，无借用能力时只读，撤回后恢复空目录", async ({ page }) => {
+  const sample = join(root, "contracts/observer/sample");
+  const { configuration } = JSON.parse(await readFile(join(sample, "publication.json"), "utf8"));
+  const { component, node, module } = configuration.observer_publication.descriptor;
+  expect(probe).toMatchObject({ component, id: node, module: `/components/${component}/${module}` });
+  const source = process.env.OBSERVER_SAMPLE_JS
+    ? await readFile(process.env.OBSERVER_SAMPLE_JS, "utf8")
+    : stripTypeScriptTypes(await readFile(join(sample, "demo.ts"), "utf8"));
+  const loads = await open(page, source);
+  await publish(page, []);
+  await expect(page.locator("main")).toBeEmpty();
+  expect(loads).toEqual([]);
+  await publish(page, [probe, other], 2);
+  await expect(page.getByText("只读预览")).toBeVisible();
+  await expect(page.getByRole("textbox")).toBeVisible();
+  await publish(page, [], 3);
+  await expect(page.locator("main")).toBeEmpty();
+});
+
+test("应用未提供有效默认导出时，旧构件仍能使用", async ({ page }) => {
+  await open(page, "export default 42");
+  await publish(page, [probe, other]);
+  await expect(page.getByRole("alert")).toContainText("无法加载 probe");
+  await page.getByRole("textbox").fill("保留草稿");
+  await publish(page, [other], 2);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("textbox")).toHaveValue("保留草稿");
 });

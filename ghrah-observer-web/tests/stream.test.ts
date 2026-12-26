@@ -1,3 +1,4 @@
+import { textFiles } from "../src/desktop/files.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -88,4 +89,32 @@ test("挂载撤回在下一次连接通知前解除接收端、订阅和可取�
   withdraw();
   assert.deepEqual(seen, ["connecting"]);
   assert.equal(released, 1);
+});
+
+test("文件、标签标题与引用只交给根挂载，撤回令旧回调失效", () => {
+  const { api } = connection("url", () => {}, () => {});
+  const labels: (string | undefined)[] = [];
+  const received: string[] = [];
+  const base = {
+    connection: api, hosting: true, async request() {}, async upload() {},
+    openFiles: (signal: AbortSignal) => textFiles({} as Window, signal),
+    setTabLabel: (name?: string) => labels.push(name),
+    quote: (text: string) => !!received.push(text),
+  };
+  const root = viewHost(base);
+  const child = viewHost(base, false);
+  assert.equal(root.host.files?.mode, "download");
+  assert.equal(child.host.files, undefined);
+  assert.equal(child.host.setTabLabel, undefined);
+  assert.equal(child.host.quote, undefined);
+  assert.equal(child.host.hosting, false);
+  const send = root.host.quote!;
+  const label = root.host.setTabLabel!;
+  label("示例");
+  assert.ok(send("选区"));
+  root.dispose();
+  label("旧标题");
+  assert.equal(send("迟到"), false);
+  assert.deepEqual(labels, ["示例", undefined]);
+  assert.deepEqual(received, ["选区"]);
 });

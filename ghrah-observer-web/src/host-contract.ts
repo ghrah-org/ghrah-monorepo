@@ -1,3 +1,16 @@
+/** 构建时的宿主接口版本，不代表本次挂载已获得可选能力。 */
+export type ObserverHostVersion = 1;
+
+/** 随服务发布声明交给组合方的桌面要求。未获准的必需能力会阻止启动。 */
+export type ObserverCapability = "tabs" | "offer" | "quote" | "textFiles";
+
+export interface ObserverApplication {
+  readonly title: string;
+  readonly minimumHost: ObserverHostVersion;
+  readonly required?: readonly ObserverCapability[];
+  readonly optional?: readonly ObserverCapability[];
+}
+
 /** Observer 向动态构件提供的范围有限的浏览器宿主接口。 */
 export type ObserverJson =
   | null
@@ -18,7 +31,29 @@ export interface ObserverOffer {
   appendQuote(text: string): boolean;
 }
 
+/** 只允许将原对象交回本次挂载。宿主内部保管原生令牌或浏览器句柄。 */
+export interface ObserverDocument {
+  readonly name: string;
+  readonly raw: string;
+  /** 表示可尝试原位保存。文件已更改或授权撤回时仍会失败。 */
+  readonly writable: boolean;
+}
+
+export interface ObserverTextFiles {
+  readonly mode: "native" | "browser" | "download";
+  /** 打开时须传入用户从文件输入框选中的 File。 */
+  readonly inputOnly: boolean;
+  /** 没有另存选择器。未绑定可写句柄的文档只能下载副本。 */
+  readonly copyOnly: boolean;
+  open(source?: File): Promise<ObserverDocument | undefined>;
+  save(current: ObserverDocument | undefined, raw: string, saveAs: boolean): Promise<ObserverDocument | undefined>;
+  release(current?: ObserverDocument): void;
+}
+
 export interface ObserverHost {
+  /** 仅当前根挂载获得。缺省表示没有相应许可。 */
+  readonly files?: ObserverTextFiles;
+  setTabLabel?(name?: string): void;
   /** 由桌面按当前挂载提供，组件卸载时须撤回本次接收端。 */
   readonly borrowed?: boolean;
   offer?(value: ObserverOffer): () => void;

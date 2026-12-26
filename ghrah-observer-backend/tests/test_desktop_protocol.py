@@ -9,6 +9,7 @@ import pytest
 from aiohttp import WSServerHandshakeError
 from aiohttp.test_utils import TestClient, TestServer
 from ghrah_observer_backend.catalog import Catalog, Node, Parent
+from ghrah_observer_backend.desktop.applications import BUNDLED_EDITOR, Applications
 from ghrah_observer_backend.desktop.protocol import DECODERS, MissingRequestError, dispatch, encode
 from ghrah_observer_backend.desktop.state import Desktop
 from ghrah_observer_backend.desktop.topology import Topology
@@ -127,7 +128,7 @@ def test_reject_wrong_desktop_or_malformed_move_before_commit(split):
 
 
 async def test_only_one_desktop_protocol_and_isolated_connections(tmp_path):
-    registry = Registry(None, {})
+    registry = Registry(None, {}, applications=Applications((BUNDLED_EDITOR,)))
     path = "/observer/desktop/v1"
     async with TestClient(TestServer(application(registry, tmp_path))) as client:
         origin = str(client.make_url("/").origin())
@@ -174,7 +175,11 @@ def test_every_command_has_strict_shape_and_atomic_rejections(monkeypatch):
     for module in ("state", "changes"):
         monkeypatch.setattr(f"ghrah_observer_backend.desktop.{module}.uuid4", lambda: next(ids))
     root = Node("project", "a", "subject", "1" * 32, "/components/subject/project.js", "main", None)
-    desktop = Desktop(Catalog(1, (root,)), lenders=frozenset({"subject"}))
+    desktop = Desktop(
+        Catalog(1, (root,)),
+        applications=Applications((BUNDLED_EDITOR,)),
+        lenders=frozenset({"subject"}),
+    )
     operations = json.loads((CONTRACTS / "desktop-commands.json").read_text())
     assert {op["action"] for op in operations} == DECODERS.keys()
     for request, op in enumerate(operations):
