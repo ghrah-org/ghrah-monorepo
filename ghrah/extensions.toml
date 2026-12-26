@@ -14,7 +14,7 @@ include = [
     "ghrah-agent-room-example/pyproject.toml", "ghrah-agent-room-example/LICENSES/", "ghrah-agent-room-example/src/",
     "ghrah-agentconf-client/pyproject.toml", "ghrah-agentconf-client/LICENSES/", "ghrah-agentconf-client/src/",
     "examples/subject-project-v2/uv-build-constraints.txt",
-    "examples/subject-project-v2/services/agentconf-client.toml",
+    "ghrah-agentconf-client/services/agentconf-client.toml", "ghrah-agentconf-client/vendor/",
     "ghrah-subject/agent.toml",
     "examples/agent-room-v2/services/agent-runtime.toml",
     "examples/agent-room-v2/services/room.toml",
@@ -90,7 +90,11 @@ from = "main/ghrah-subject/agent.toml"
 to = "config/agent.toml"
 
 [[stage]]
-from = "main/examples/subject-project-v2/services/agentconf-client.toml"
+from = "main/ghrah-agentconf-client/vendor/*.whl"
+to = "lib/observer-client/"
+
+[[stage]]
+from = "main/ghrah-agentconf-client/services/agentconf-client.toml"
 to = "services/agentconf-client.toml"
 
 [[stage]]
@@ -132,19 +136,20 @@ files = [
 
 [packages.ghrah-agentconf-client]
 version = "0.3.0-alpha.0"
-revision = 3
+revision = 4
 summary = "模型配置与端点目录"
 license = "Apache-2.0"
 maintainers = ["ghrah"]
 requires = [{ id = "ghrah-kernel", version = "=0.1.0-alpha.0", revision = 4 }]
 files = [
     { path = "lib/agentconf-client/*.whl", name = "wheel", format = "wheel" },
+    { path = "lib/observer-client/*.whl", name = "observer-client", format = "wheel" },
     { path = "services/agentconf-client.toml", format = "ghrah-service" },
 ]
 
 [packages.agentconf-settings-web]
 version = "0.3.0-alpha.0"
-revision = 3
+revision = 4
 summary = "模型连接设置界面"
 license = "Apache-2.0"
 maintainers = ["ghrah"]

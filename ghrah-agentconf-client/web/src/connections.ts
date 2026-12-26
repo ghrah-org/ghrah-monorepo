@@ -54,7 +54,7 @@ export default defineComponent({
 
     return () => h("div", { class: "connections" }, [
       h("style", connectionsStyles),
-      h("p", { class: "connections-note" }, "这些设置写在本机的 Agentconf 数据库里，所有项目共用。"),
+      h("p", { class: "connections-note" }, "模型和 MCP 连接保存在本机的 Agentconf 数据库中，所有项目共用。"),
       h("div", { class: "connections-nav", role: "tablist", "aria-label": "连接类型", inert: requested.value !== null },
         (["model", "mcp"] as const).map((name) => h("button", {
           key: name, type: "button", role: "tab", "aria-selected": active.value === name,

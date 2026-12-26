@@ -25,6 +25,9 @@ async def run() -> None:
     async with connect_worker() as worker:
         configuration = worker.configuration
         publish_action = "publish_ui" if "observer_publication" in configuration else "publish"
+        if publish_action == "publish_ui":
+            from ghrah_observer_client import publish_ui
+
         observer = (configuration.get("observer_publication") or {}).get("target", "observer")
         observer_principal = Subject("ghrah", observer, "service").ref
         service = configuration["service_id"]
@@ -70,8 +73,6 @@ async def run() -> None:
                 if context.principal != configuration["administrator"]:
                     raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
                 if action == "publish_ui":
-                    from ghrah_observer_backend.publication import publish_ui
-
                     return await publish_ui(worker.caller, configuration, arguments)
                 if not publish_web:
                     return ProviderResult({"published": False}, "NO_EFFECT")

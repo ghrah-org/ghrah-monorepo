@@ -6,6 +6,15 @@ dependencies = ["ghrah-kernel==0.1.0a0", "agentconf>=0.4.0,<0.5", "pydantic>=2.1
 license = "Apache-2.0"
 license-files = ["LICENSES/*"]
 
+[project.optional-dependencies]
+observer = ["ghrah-observer-client==0.1.0"]
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.uv.sources]
+ghrah-observer-client = { path = "vendor/ghrah_observer_client-0.1.0-py3-none-any.whl" }
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

@@ -7,8 +7,9 @@
     "typecheck": "tsc"
   },
   "devDependencies": {
-    "@ghrah/observer-web": "workspace:*",
+    "@ghrah/observer-web": "file:src/vendor/ghrah-observer-web-0.2.0.tgz",
     "esbuild": "0.25.12",
+    "@playwright/test": "1.64.1",
     "typescript": "5.9.3",
     "vue": "3.5.42"
   }
