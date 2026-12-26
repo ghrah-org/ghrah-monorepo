@@ -5,6 +5,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import os
 import sys
 import urllib.request
 from pathlib import Path
@@ -38,6 +39,40 @@ def _observe(plan: dict, root: Path, ready: dict) -> dict:
     return results
 
 
+def _identity(root: Path, plan: dict, ready: dict) -> dict:
+    """只取进程关系、映像和声明的制品摘要，不保存携带凭证的参数。"""
+    pid = ready["kernel_pid"]
+    proc = Path("/proc") / str(pid)
+    image = proc / "exe"
+    argv = (proc / "cmdline").read_bytes().split(b"\0")
+    parent = int((proc / "stat").read_text().rsplit(")", 1)[1].split()[1])
+    assert parent == os.getpid()
+    artifact = root / plan["system"]["kernel"]
+    native = plan["schema"] == 4
+    if native:
+        assert argv[:2] == [os.fsencode(artifact), b"_kernel"]
+        assert image.resolve(strict=True) == artifact and image.samefile(artifact)
+        assert ready["kernel"]["sha256"] == hashlib.sha256(image.read_bytes()).hexdigest()
+    else:
+        assert argv[:4] == [os.fsencode(sys.executable), b"-m", b"ghrah_kernel", b"_kernel"]
+        assert image.samefile(sys.executable)
+        assert artifact == root / plan["wheels"]["ghrah-kernel"]
+    children = {}
+    for name, service in ready.get("services", {}).items():
+        child = Path("/proc") / str(service["pid"])
+        assert int((child / "stat").read_text().rsplit(")", 1)[1].split()[1]) == pid
+        assert (child / "exe").samefile(sys.executable)
+        children[name] = service["pid"]
+    return {
+        "backend": "rust" if native else "python",
+        "manager_pid": parent,
+        "kernel_pid": pid,
+        "exe": str(image.resolve(strict=True)),
+        "sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
+        "children": children,
+    }
+
+
 async def measure(root: Path, work: Path) -> dict:
     """使用一次性数据根复核服务实际登记的动作、域和就绪时的资源。"""
     file = root / "runtime-plan.json"
@@ -46,6 +81,7 @@ async def measure(root: Path, work: Path) -> dict:
     distribution = load_runtime_plan(file, data_root=work / "data", instance_root=work)
     observed, domains, http = {}, {}, {}
     events = []
+    identity = {}
     stop = asyncio.Event()
     activate = services.activate
     register = KernelClient.register
@@ -73,6 +109,8 @@ async def measure(root: Path, work: Path) -> dict:
         events.append(kind)
         if kind == "ready":
             try:
+                if sys.platform == "linux":
+                    identity.update(_identity(root, plan, details))
                 ready = details.get("services", {})
                 assert set(ready) == set(plan["boot"]) == set(observed)
                 http.update(_observe(plan, root, ready))
@@ -90,11 +128,16 @@ async def measure(root: Path, work: Path) -> dict:
     finally:
         services.activate, KernelClient.register, runtime.emit = activate, register, emit
     assert code == 0 and events == ["ready", "stopped"], events
+    if identity:
+        for pid in [identity["kernel_pid"], *identity["children"].values()]:
+            assert not (Path("/proc") / str(pid)).exists()
+        identity["reaped"] = True
     return {
         plan["id"]: {
             "plan_sha256": hashlib.sha256(file.read_bytes()).hexdigest(),
             "services": observed,
             "events": events,
+            **({"process": identity} if identity else {}),
             "http": http,
         }
     }

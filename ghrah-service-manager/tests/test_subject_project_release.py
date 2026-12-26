@@ -136,6 +136,9 @@ def test_subject_project_loses_names_and_reaps_whole_system(release, tmp_path):
         failed = _event(process)
         assert failed["event"] == "failed", failed
         assert "命名根意外退出" in failed["error"]
+        if json.loads(release.read_bytes())["schema"] == 4:
+            assert failed["phase"] == "running" and failed["kernel"]["backend"] == "rust"
+            assert failed["clean"] and failed["children_reaped"] and failed["domains_live"] == 0
         assert failed["kernel_exit_code"] == 0
         assert process.wait(timeout=5) == 1
         _assert_reaped(ready, control)
@@ -143,7 +146,7 @@ def test_subject_project_loses_names_and_reaps_whole_system(release, tmp_path):
 
 def _write_changed_plan(path: Path, plan: dict) -> None:
     """更新描述自身的摘要，确保反例真正进入服务契约复核。"""
-    if plan["schema"] == 3:
+    if plan["schema"] in (3, 4):
         from ghrah_service_manager.package_runtime import fingerprint
 
         plan["source_commit"] = fingerprint({k: v for k, v in plan.items() if k != "source_commit"})
@@ -162,7 +165,7 @@ def test_subject_project_rejects_a_modified_artifact_before_launch(release, tmp_
         assert failed["event"] == "failed" and failed["phase"] == "manifest", failed
         diagnostic = (
             "运行代文件、大小、模式或摘要不符"
-            if plan["schema"] == 3
+            if plan["schema"] in (3, 4)
             else "制品内容、权限或摘要不一致"
         )
         assert diagnostic in failed["error"]
@@ -180,7 +183,8 @@ def test_subject_project_rejects_an_invalid_names_role_before_launch(release, tm
     with _init(changed, tmp_path) as (process, control):
         failed = _event(process)
         assert failed["event"] == "failed" and failed["phase"] == "manifest", failed
-        assert "system.names" in failed["error"]
+        expected = "system.kernel" if plan["schema"] == 4 else "system.names"
+        assert expected in failed["error"]
         assert "kernel_pid" not in failed and not control.exists()
         assert process.wait(timeout=5) == 1
 

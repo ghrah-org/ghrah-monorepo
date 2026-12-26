@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""空图准入、握手最小权限和完整关机回执。"""
+"""发行图准入、握手最小权限和完整关机回执。"""
 
 import asyncio
 import hashlib
@@ -28,14 +28,14 @@ def _distribution(path):
 
 def test_native_requires_empty_graph(tmp_path):
     graph = _distribution(tmp_path / "host")
-    native_kernel.check_empty_graph(graph)
+    native_kernel.check_graph(graph)
     graph.host["callers"]["control"]["resolution_scope"] = "extra"
     with pytest.raises(ValueError, match="空服务图"):
-        native_kernel.check_empty_graph(graph)
+        native_kernel.check_graph(graph)
     graph.host["callers"]["control"]["resolution_scope"] = None
     graph.services["extra"] = object()
     with pytest.raises(ValueError, match="空服务图"):
-        native_kernel.check_empty_graph(graph)
+        native_kernel.check_graph(graph)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="核对 Linux 进程映像")
@@ -122,8 +122,94 @@ def test_final_record_must_match_shutdown_and_real_process(tmp_path):
     }
     file = tmp_path / "kernel.json"
     file.write_text(json.dumps(report))
-    native_kernel.check_report(tmp_path, 24, "release", receipt)
+    native_kernel.check_report(tmp_path, 24, "release", receipt, empty=True)
     for change in ({"errors": ["failure"]}, {"shutdown": {}}, {"unhandled_policy": ["pending"]}):
         file.write_text(json.dumps(report | change))
         with pytest.raises(RuntimeError, match="关机回执"):
-            native_kernel.check_report(tmp_path, 24, "release", receipt)
+            native_kernel.check_report(tmp_path, 24, "release", receipt, empty=True)
+
+
+@pytest.mark.parametrize("fault", [None, "scope", "caller", "root", "order", "launches", "unknown"])
+def test_native_service_graph_admission(tmp_path, fault):
+    base = _distribution(tmp_path / "kernel")
+    graph = replace(
+        base,
+        kernel=replace(base.kernel, distribution_id="core-minimal"),
+        initial=("names", "core"),
+        names="names",
+        services={"names": object(), "core": object()},
+    )
+    graph.host["callers"]["control"]["resolution_scope"] = "system"
+    graph.host["launches"] = [{"key": key} for key in graph.services]
+    if fault == "scope":
+        graph.host["callers"]["control"]["resolution_scope"] = None
+    elif fault == "caller":
+        graph.host["callers"]["peer"] = {}
+    elif fault == "root":
+        graph = replace(graph, names=None)
+    elif fault == "order":
+        graph = replace(graph, initial=("core", "names"))
+    elif fault == "launches":
+        graph.host["launches"].append({"key": "core"})
+    elif fault == "unknown":
+        graph = replace(graph, kernel=replace(graph.kernel, distribution_id="other"))
+    else:
+        native_kernel.check_graph(graph)
+        return
+    with pytest.raises(ValueError):
+        native_kernel.check_graph(graph)
+
+
+def test_full_exit_records_outlive_summary_window(tmp_path):
+    domains = [{"domain_id": str(i), "reaped": True, "exit_code": 0} for i in range(35)]
+    domains[-1]["exit_code"] = -9
+    receipt = {
+        "version": "release",
+        "domain_count": 35,
+        "domains_truncated": True,
+        "domains": domains[:32],
+    }
+    report = {
+        "shutdown": receipt,
+        "domains": domains,
+        "stats": {"kernel_pid": 24, "version": "release", "domains_live": 0},
+        "errors": [],
+        "unhandled_policy": [],
+    }
+    path = tmp_path / "kernel.json"
+    path.write_text(json.dumps(report))
+    native_kernel.check_report(tmp_path, 24, "release", receipt, empty=False)
+    with pytest.raises(RuntimeError):
+        native_kernel.check_report(tmp_path, 24, "release", receipt, empty=True)
+    for field in ({"reaped": False}, {"exit_code": None}, {"domain_id": "1"}):
+        path.write_text(json.dumps(report | {"domains": [*domains[:-1], domains[-1] | field]}))
+        with pytest.raises(RuntimeError):
+            native_kernel.check_report(tmp_path, 24, "release", receipt, empty=False)
+
+
+async def test_boot_failure_keeps_physical_shutdown_evidence():
+    from ghrah_service_manager.runtime import _close_system
+
+    client = AsyncMock()
+    client.session = {}
+    client.shutdown.return_value = {
+        "clean": True,
+        "children_reaped": True,
+        "unfinished": [],
+        "domain_count": 3,
+        "stats": {"domains_live": 0},
+    }
+    process = SimpleNamespace(wait=AsyncMock(return_value=0))
+    manager = SimpleNamespace(
+        begin_shutdown=lambda: None, shutdown=AsyncMock(return_value=["names"])
+    )
+    verified = []
+    with pytest.raises(RuntimeError, match="ACCESS_DENIED"):
+        await _close_system(
+            manager,
+            client,
+            process,
+            failure=RuntimeError("ACCESS_DENIED"),
+            verify_shutdown=verified.append,
+        )
+    assert verified == [client.shutdown.return_value]

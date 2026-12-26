@@ -120,3 +120,53 @@ for entry in catalog.entries:
         data["ghrah"]["http"]["/shell/theme.css"] = "0" * 64
         path.write_text(json.dumps(data))
         self._check("已发布资源")
+
+
+@unittest.skipUnless(
+    os.getenv("GHRAH_PACKAGE_BATCH") and os.getenv("GHRAH_NATIVE_BATCH"),
+    "需要两批只读的 Python 与 Rust 六版验收目录",
+)
+class KernelComparisonTests(unittest.TestCase):
+    """在已核验的两份计划上只改变单个字段，确认差异不会被归一化抹去。"""
+
+    def test_kernel_difference_whitelist(self) -> None:
+        """分别拒绝授权、未知字段、模板、配置、SDK、额外资源和引导入口漂移。"""
+        subprocess.run(
+            [
+                os.environ.get("GHRAH_MANIFEST_PYTHON", sys.executable),
+                "-B",
+                "-c",
+                """
+import json,os,tomllib
+from copy import deepcopy
+from pathlib import Path
+from package_audit import _compare_kernel_plans
+def read(batch):
+    root = batch/"instances/ghrah/current"
+    plan = json.loads((root/"runtime-plan.json").read_bytes())
+    return plan, tomllib.loads((root/"packages.toml").read_text())
+before,layout = read(Path(os.environ["GHRAH_PACKAGE_BATCH"]))
+batch = Path(os.environ["GHRAH_NATIVE_BATCH"])
+after,native = read(batch)
+_compare_kernel_plans(before,after,layout,native)
+for field in ("access","future","templates","settings","wheel","resource","kernel","pin","layout"):
+    plan, target = deepcopy(after),deepcopy(native)
+    if field == "access": plan["access"][0]["actions"].pop()
+    if field == "future": plan["assembly"]["extra"] = 1
+    if field == "templates": plan["templates"].clear()
+    if field == "settings": plan["services"]["subject"]["settings"]["room_chat"] = False
+    if field == "wheel": plan["wheels"]["ghrah-kernel"] = "other.whl"
+    if field == "resource": plan["assembly"]["inputs"]["resources"]["shell"]["members"].pop()
+    if field == "kernel": plan["system"]["kernel"] = before["system"]["kernel"]
+    if field == "pin": plan["assembly"]["lock"]["members"][0]["sha256"] = "0"*64
+    if field == "layout": target["boot"]["enabled"].pop()
+    try:
+        _compare_kernel_plans(before,plan,layout,target)
+    except ValueError:
+        continue
+    raise AssertionError(field)
+""",
+            ],
+            cwd=SCRIPT.parent,
+            check=True,
+        )

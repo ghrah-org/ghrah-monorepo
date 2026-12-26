@@ -13,7 +13,7 @@ from manifest_release import _equal, _registrations, _sha, release_index
 from mei.index import Index
 from mei.installation import open_snapshot
 from mei.package_distribution import bind_distribution, distribution_documents
-from mei.package_runtime import verify_packages
+from mei.package_runtime import NATIVE_PIN, NATIVE_SHA256, kernel_resource, verify_packages
 
 
 def _members(base: Path, ref: str) -> list[str]:
@@ -30,8 +30,12 @@ def semantics(plan: dict, root: Path) -> dict:
         row.pop(field, None)
     wheels = {value: key for key, value in row["wheels"].items()}
     row["wheels"] = {k: Path(v).name for k, v in row["wheels"].items()}
-    for role in ("kernel", "manager"):
-        row["system"][role] = wheels[row["system"][role]]
+    row["system"]["manager"] = wheels[row["system"]["manager"]]
+    if plan["schema"] == 4:
+        verify_packages(root, plan)
+        row["system"]["kernel"] = "ghrah-kernel-rs"
+    else:
+        row["system"]["kernel"] = wheels[row["system"]["kernel"]]
     for service in (row["services"] | row["templates"]).values():
         ref = service["definition"]
         ref.pop("path")
@@ -67,13 +71,13 @@ def compare(previous: Path, current: Path) -> None:
     _equal(before, after, "runtime-plan")
 
 
-def _inspect(name: str, batch: Path, layout: Path, observed: Path) -> dict:
+def _inspect(name: str, batch: Path, layout: Path, observed: Path, *, schema: int = 3) -> dict:
     work = batch / "replay" / name
     generation = (batch / "instances" / name / "current").resolve(strict=True)
     release = work / "release"
     file = generation / "runtime-plan.json"
     plan = json.loads(file.read_bytes())
-    _equal(3, plan["schema"], "运行描述版本")
+    _equal(schema, plan["schema"], "运行描述版本")
     _equal(name, plan["id"], "发行版身份")
     _equal(_sha(release / file.name), _sha(file), "安装代运行计划")
     _equal(layout.read_bytes(), verify_release_inputs(release, plan), "装配声明")
@@ -189,3 +193,107 @@ def audit_packages(repo: Path, batch: Path, previous: Path, observed: Path) -> d
         "软件源可安装归档集合",
     )
     return {"definitions": definitions, "members": owners, "distributions": editions}
+
+
+def _compare_kernel_plans(before: dict, after: dict, layout: dict, native: dict) -> None:
+    """从 Python 计划推导唯一允许的原生差异，保留未知字段参与完整比较。"""
+    _equal(3, before["schema"], "Python 计划版本")
+    _equal(before["wheels"]["ghrah-kernel"], before["system"]["kernel"], "Python 内核")
+    package = NATIVE_PIN["id"]
+    key = kernel_resource(native)
+    if not key or package in before["packages"] or key in layout.get("resources", {}):
+        raise ValueError("原生制品或资源键冲突")
+    expected = deepcopy(layout)
+    expected["schema"] = 2
+    expected["members"].append(package)
+    expected["system"]["kernel"] = {"resource": key}
+    resource = native["resources"][key]
+    expected.setdefault("resources", {})[key] = resource
+    _equal(expected, native, "packages.toml")
+
+    # 两侧已分别复算计划指纹、布局摘要、组合包及原生单文件的身份。
+    plan = deepcopy(before)
+    plan["schema"] = 4
+    plan["system"]["kernel"] = f"packages/{package}/bin/{package}"
+    plan["packages"][package] = after["packages"][package]
+    meta, new = plan["assembly"], after["assembly"]
+    pins = meta["lock"]["members"]
+    pins.append(NATIVE_PIN)
+    pins.sort(key=lambda pin: pin["id"])
+    meta["inputs"]["resources"][key] = resource
+    meta["uses"]["system.kernel"] = key
+    meta["layout_sha256"] = new["layout_sha256"]
+    plan["source_commit"] = after["source_commit"]
+    if meta["profile"] is not None:
+        meta["profile"].update(
+            target=NATIVE_PIN["target"],
+            revision=new["profile"]["revision"],
+            sha256=new["profile"]["sha256"],
+        )
+    _equal(plan, after, "runtime-plan")
+
+
+def _process(batch: Path, name: str, plan: dict) -> dict:
+    root = (batch / "instances" / name / "current").resolve(strict=True)
+    row = json.loads((batch / "observed" / name / "observed.json").read_bytes())[name]["process"]
+    native = plan["schema"] == 4
+    program = root / plan["system"]["kernel"]
+    _equal("rust" if native else "python", row["backend"], "实际内核")
+    _equal(
+        str(program if native else (root / "env/.venv/bin/python").resolve()),
+        row["exe"],
+        "进程映像",
+    )
+    _equal(NATIVE_SHA256 if native else _sha(program), row["sha256"], "内核摘要")
+    _equal(sorted(plan["boot"]), sorted(row["children"]), "子进程")
+    pids = [row["manager_pid"], row["kernel_pid"], *row["children"].values()]
+    if any(type(pid) is not int or pid <= 0 for pid in pids) or len(set(pids)) != len(pids):
+        raise ValueError("进程身份无效或重复")
+    _equal(True, row["reaped"], "进程回收")
+    return row
+
+
+def audit_kernel_pair(python: Path, rust: Path) -> dict:
+    """对照两批真实复装的六版发行物，分别核验初次装配与复装、服务登记及运行映像。"""
+    names = [
+        "agent-room",
+        "core-minimal",
+        "ghrah",
+        "kernel-only",
+        "subject-abilities",
+        "subject-project",
+    ]
+    result = {}
+    for batch in (python, rust):
+        _equal(names, sorted(release_index(batch / "releases")), "对照发行版集合")
+        Index.load(batch / "index").verify()
+    for name in names:
+        sides = []
+        for batch, schema in ((python, 3), (rust, 4)):
+            release = batch / "releases" / name
+            layout = release / "packages.toml"
+            record = _inspect(name, batch, layout, batch / "observed", schema=schema)
+            original = json.loads((release / "runtime-plan.json").read_bytes())
+            verify_release_inputs(release, original)
+            verify_packages(release, original)
+            current = batch / "instances" / name / "current"
+            installed = json.loads((current / "runtime-plan.json").read_bytes())
+            expected = deepcopy(original)
+            _equal(None, expected["assembly"]["profile"], "初装组合")
+            expected["assembly"]["profile"] = record["profile"]
+            expected["source_commit"] = installed["source_commit"]
+            _equal(expected, installed, "复装运行计划")
+            sides.append(
+                (
+                    installed,
+                    tomllib.loads(layout.read_text()),
+                    record,
+                    _process(batch, name, installed),
+                )
+            )
+        (before, layout, left, first), (after, native, right, second) = sides
+        _compare_kernel_plans(before, after, layout, native)
+        for key in ("registered", "http"):
+            _equal(left[key], right[key], key)
+        result[name] = {"registered": left["registered"], "python": first, "rust": second}
+    return result

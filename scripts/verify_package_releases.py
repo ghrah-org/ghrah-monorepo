@@ -2,6 +2,7 @@
 """在全新实例目录中离线复装本地发行源，并用每版自己的解释器启动验收。"""
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -70,4 +71,11 @@ def replay(batch: Path) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("batch", type=Path, help="本地可信的发行版批次，验收将执行服务")
-    replay(parser.parse_args().batch)
+    parser.add_argument("--compare-python", type=Path, help="与已经复装的 Python 六版批次逐项对照")
+    args = parser.parse_args()
+    replay(args.batch)
+    if args.compare_python:
+        from package_audit import audit_kernel_pair
+
+        result = audit_kernel_pair(args.compare_python.resolve(), args.batch.resolve())
+        (args.batch / "kernel-comparison.json").write_text(json.dumps(result, indent=2) + "\n")

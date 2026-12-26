@@ -9,6 +9,7 @@ import json
 import os
 import secrets
 import sys
+from collections.abc import Callable
 from contextlib import AsyncExitStack, ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -129,6 +130,7 @@ async def _close_system(
     process: KernelProcess,
     *,
     failure: Exception | None = None,
+    verify_shutdown: Callable[[dict], None] | None = None,
 ) -> tuple[list[str], int]:
     """依次收束三层，前一层失败不能消耗后一层的预算或被其结果覆盖。"""
     manager.begin_shutdown()
@@ -157,6 +159,8 @@ async def _close_system(
             report = await client.shutdown(domain_order=[])
             exit_code = await process.wait()
         evidence = _kernel_result(report, exit_code)
+        if verify_shutdown is not None:
+            verify_shutdown(report)
     except Exception as exc:
         detail = "，".join([*errors, manager_result, f"内核关机失败：{_reason(exc)}"])
         raise RuntimeError(detail) from exc
@@ -216,7 +220,7 @@ async def run_system(
             if isinstance(entry, NativeKernelEntry):
                 phase = "launch"
                 diagnostics = {"expected_kernel": native_kernel.identity()}
-                native_kernel.check_empty_graph(distribution)
+                native_kernel.check_graph(distribution)
             policy = (
                 resources.enter_context(open_policy(distribution))
                 if distribution.policy_dir
@@ -249,6 +253,8 @@ async def run_system(
                 await handshake(
                     distribution, process, client, credential, disconnected, diagnostics
                 )
+                if isinstance(entry, NativeKernelEntry):
+                    phase = "boot"
                 manager = ServiceManager(
                     client,
                     distribution.services,
@@ -318,14 +324,27 @@ async def run_system(
                         raise failure or RuntimeError("内核或控制连接提前退出")
                     if failure is None:
                         phase = "shutdown"
-                    stopped, exit_code = await _close_system(
-                        manager, client, process, failure=failure
-                    )
-                    if isinstance(entry, NativeKernelEntry):
+
+                    def verify_shutdown(receipt: dict) -> None:
                         native_kernel.check_report(
-                            root, process.pid, version, client.shutdown_report
+                            root, process.pid, version, receipt, empty=not distribution.services
                         )
-                        diagnostics.update(clean=True, children_reaped=True, domains_live=0)
+                        diagnostics.update(
+                            clean=True,
+                            children_reaped=True,
+                            domains_live=0,
+                            domain_count=receipt["domain_count"],
+                        )
+
+                    stopped, exit_code = await _close_system(
+                        manager,
+                        client,
+                        process,
+                        failure=failure,
+                        verify_shutdown=verify_shutdown
+                        if isinstance(entry, NativeKernelEntry)
+                        else None,
+                    )
                     if cancelled is not None:
                         raise cancelled
             finally:
