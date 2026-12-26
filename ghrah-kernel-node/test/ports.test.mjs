@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import { Caller, jsonPayloads, Provider } from "../src/index.mjs";
 import { decodeEnvelope, envelope } from "../src/wire.mjs";
+import { samples } from "../tools/vectors.mjs";
 
 class TestEndpoint {
   incoming = new PassThrough({ objectMode: true });
@@ -46,8 +46,7 @@ test("Caller 按请求编号匹配响应，并在连接关闭后结束等待", {
 });
 
 test("Caller 从内核超帧回执保留执行证据，直接关闭原调用", { timeout: 2000 }, async () => {
-  const path = new URL("../../ghrah-kernel/tests/fixtures/mechanism-e1-interop.json", import.meta.url);
-  const { frame } = JSON.parse(readFileSync(path))["wait result too large"];
+  const { frame } = samples.frames["wait result too large"];
   const reply = decodeEnvelope(Buffer.from(frame, "hex").subarray(4));
   const endpoint = new TestEndpoint();
   const outgoing = endpoint.outgoing[Symbol.asyncIterator]();
@@ -77,8 +76,7 @@ test("未协商的 Caller 拒绝引用且不调用业务解码器", { timeout: 2
   const caller = new Caller(endpoint, { decode: () => assert.fail("不可解码引用") });
   const pending = caller.wait("i");
   const { value: wait } = await outgoing.next();
-  const path = new URL("../../contracts/kernel/rpc-payload/v1/e1-vectors.json", import.meta.url);
-  const meta = JSON.parse(readFileSync(path))["result reference"].envelope.meta;
+  const meta = samples.frames["result reference"].envelope.meta;
   endpoint.incoming.write(envelope("response", wait.req_id, meta));
   await assert.rejects(pending, { code: "NOT_SUPPORTED" });
   await caller.close();
@@ -125,8 +123,7 @@ test("Provider 核对凭证与目标，并可并发取消正在等待的调用",
   assert.equal(replies.get(6).error.code, "CANCELLED");
   assert.equal(replies.get(6).meta.reported_effect, "UNKNOWN");
   assert.equal(replies.get(7).meta.cancel_requested, true);
-  const path = new URL("../../contracts/kernel/rpc-payload/v1/e1-vectors.json", import.meta.url);
-  const ref = JSON.parse(readFileSync(path)).reference.envelope.meta.rpc_payload_ref;
+  const ref = samples.frames.reference.envelope.meta.rpc_payload_ref;
   const rejected = await exchange(8, { ...invocation, rpc_payload_ref: ref });
   assert.equal(rejected.error.code, "NOT_SUPPORTED");
   assert.equal(rejected.meta.reported_effect, "NO_EFFECT");

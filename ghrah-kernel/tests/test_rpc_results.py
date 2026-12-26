@@ -14,8 +14,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from _kernel_vectors import load
 from test_provider import SCHEMES, Endpoint, bind, invocation
-from test_rpc_payload_contract import ASSETS, SPEC
 
 from ghrah_kernel.kernel.runtime import Kernel
 from ghrah_kernel.kernel.tables import Invocation, KernelFault, ObjectRecord, Scheme
@@ -25,7 +25,9 @@ from ghrah_kernel.protocol import Envelope
 from ghrah_kernel.provider import Provider, ProviderResult, check_write_result
 from ghrah_kernel.rpc_payload import REFERENCE, RESULTS, RPC_PAYLOAD, inline_budget
 
-SAMPLE = json.loads((ASSETS / "results.json").read_text())
+SAMPLES = load()
+SPEC = SAMPLES["rpc/contract"]
+SAMPLE = SAMPLES["rpc/results"]
 
 
 async def test_write_result_budget_is_per_invocation_and_preserves_late_effects() -> None:
