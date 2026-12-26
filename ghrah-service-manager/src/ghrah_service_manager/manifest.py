@@ -8,6 +8,7 @@ import json
 import os
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
+from dataclasses import field as dataclass_field
 from pathlib import Path
 
 from ghrah_kernel.binding_contract import ServiceBinding
@@ -25,6 +26,7 @@ from ghrah_kernel.launch import LaunchRecord
 from ghrah_kernel.worker import CALLER_IPC_ENV
 
 from . import subject_environment
+from .kernel_entry import PythonKernelEntry
 from .lifecycle import ACTIONS, LIFECYCLE_CONTRACT, validate_services
 from .project_agent import validate_template
 from .recovery import StartPolicy
@@ -87,6 +89,7 @@ class Distribution:
     initial: tuple[str, ...]
     services: dict[str, Service]
     host: dict
+    kernel: PythonKernelEntry = dataclass_field(kw_only=True)
     project_agents: ProjectAgentPolicy | None = None
     names: str | None = None
     policy_dir: Path | None = None
@@ -202,6 +205,7 @@ def _assemble_manifest(
     caller_modes: dict[str, str],
     environment: Mapping[str, str] | None,
     *,
+    kernel: PythonKernelEntry,
     names_service: str | None = None,
     policy_dir: Path | None = None,
 ) -> Distribution:
@@ -277,7 +281,9 @@ def _assemble_manifest(
         "launches": [asdict(service.launch) for service in services.values()],
         "callers": {"control": asdict(identity.bind(principal, SCOPE if providers else None))},
     }
-    return Distribution(version, initial, services, host, project_agents, names, policy_dir)
+    return Distribution(
+        version, initial, services, host, project_agents, names, policy_dir, kernel=kernel
+    )
 
 
 def _access(rules: list, providers: dict[str, dict]):

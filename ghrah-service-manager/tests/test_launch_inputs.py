@@ -7,6 +7,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from fixture_manifest import SOURCE_KERNEL
 from ghrah_kernel.integration.contracts import NAMESPACE_SCHEMES
 from ghrah_service_manager import subject_environment as inputs
 from ghrah_service_manager.agent_intents import FILE
@@ -70,7 +71,7 @@ def test_application_owns_interpretation(case, tmp_path, monkeypatch, caplog):
     }
     path = tmp_path / "plan.json"
     environment = {**case["environment"], "GHRAH_SUBJECT_TOKEN": "private-value", "PATH": "unused"}
-    result = _assemble_manifest(path, raw, providers, {}, environment)
+    result = _assemble_manifest(path, raw, providers, {}, environment, kernel=SOURCE_KERNEL)
     receiver = result.services["receiver"].launch
     assert dict(receiver.environment) == case["environment"]
     config = json.loads(receiver.configuration)

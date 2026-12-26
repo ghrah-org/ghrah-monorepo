@@ -9,6 +9,7 @@ from contextlib import closing
 from dataclasses import replace
 
 import pytest
+from fixture_manifest import SOURCE_KERNEL
 from ghrah_service_manager.manifest import Distribution, ProjectAgentPolicy, Service
 from ghrah_service_manager.service_policy import DATABASE, open_policy, preflight
 
@@ -26,7 +27,14 @@ def distribution(tmp_path):
     }
     project_agents = ProjectAgentPolicy("app", "project-agent", tmp_path)
     return Distribution(
-        "test", ("names", "app"), services, {}, project_agents, "names", tmp_path / "init"
+        "test",
+        ("names", "app"),
+        services,
+        {},
+        project_agents,
+        "names",
+        tmp_path / "init",
+        kernel=SOURCE_KERNEL,
     )
 
 

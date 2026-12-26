@@ -13,6 +13,7 @@ from jsonschema.exceptions import SchemaError
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
+from .kernel_entry import PythonKernelEntry
 from .manifest import (
     Distribution,
     _assemble_manifest,
@@ -215,7 +216,13 @@ def _load_runtime_plan(
     environment: Mapping[str, str] | None,
 ) -> Distribution:
     plan = json.loads(path.read_text(encoding="utf-8"))
-    packaged = plan.get("schema") == 3
+    if (
+        plan["kind"] != "runtime-plan"
+        or type(plan["schema"]) is not int
+        or plan["schema"] not in (2, 3)
+    ):
+        raise ValueError("需要正式的 runtime-plan Schema 2 或 3，请重新构建发行版")
+    packaged = plan["schema"] == 3
     base = "packages" if packaged else "components"
     _fields(
         plan,
@@ -237,12 +244,6 @@ def _load_runtime_plan(
         },
         {"project_agents", "observer_publications"},
     )
-    if (
-        plan["kind"] != "runtime-plan"
-        or type(plan["schema"]) is not int
-        or plan["schema"] not in (2, 3)
-    ):
-        raise ValueError("需要正式的 runtime-plan Schema 2 或 3，请重新构建发行版")
     target = f"{platform.system().lower()}-{platform.machine().lower()}"
     if plan["target"] != target:
         raise ValueError(f"运行描述的目标与当前平台 {target} 不一致")
@@ -275,7 +276,9 @@ def _load_runtime_plan(
     )
     files.verify_wheels(wheels)
     files.module(system["manager"], "ghrah_service_manager")
-    files.module(system["kernel"], "ghrah_kernel")
+    kernel_path = files.path(system["kernel"], artifact=True)
+    kernel = PythonKernelEntry(kernel_path, files.artifacts[kernel_path]["version"])
+    files.module(system["kernel"], kernel.module)
     roots = {}
     for key, directory in (("data", data_root), ("instance", instance_root)):
         if directory is not None:
@@ -339,5 +342,12 @@ def _load_runtime_plan(
     modes = _python_caller_modes(raw, providers)
     policy_dir = roots["data"] / "init" if "data" in roots else None
     return _assemble_manifest(
-        path, raw, providers, modes, environment, names_service=names, policy_dir=policy_dir
+        path,
+        raw,
+        providers,
+        modes,
+        environment,
+        kernel=kernel,
+        names_service=names,
+        policy_dir=policy_dir,
     )

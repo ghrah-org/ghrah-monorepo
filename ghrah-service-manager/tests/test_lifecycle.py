@@ -309,7 +309,7 @@ async def test_observer_malformed_publication_is_isolated_then_recovers_with_new
 def plan(tmp_path):
     from pathlib import Path
 
-    from fixture_manifest import _providers
+    from fixture_manifest import SOURCE_KERNEL, _providers
     from ghrah_service_manager.manifest import _assemble_manifest
 
     path = tmp_path / "distribution.toml"
@@ -337,7 +337,7 @@ def plan(tmp_path):
     }
 
     def assemble():
-        return _assemble_manifest(path, raw, providers, {}, {})
+        return _assemble_manifest(path, raw, providers, {}, {}, kernel=SOURCE_KERNEL)
 
     return providers, assemble
 

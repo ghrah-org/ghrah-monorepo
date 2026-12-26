@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
+from fixture_manifest import SOURCE_KERNEL
 from ghrah_service_manager.agent_intents import open_agent_intents, resolve_data_dir
 
 WORKSPACE = Path(__file__).resolve().parents[2]
@@ -219,14 +220,14 @@ from ghrah_kernel.kernel_client import KernelClient
 run = entry.run_empty_system
 hello = KernelClient.hello
 
-async def stop_during_hello(version, stop):
+async def stop_during_hello(version, stop, kernel):
     async def interrupted(self, credential, **options):
         os.kill(os.getpid(), signal.SIGTERM)
         await asyncio.wait_for(stop.wait(), 2)
         return await hello(self, credential, **options)
 
     KernelClient.hello = interrupted
-    return await run(version, stop)
+    return await run(version, stop, kernel)
 
 entry.run_empty_system = stop_during_hello
 raise SystemExit(entry.main())
@@ -512,7 +513,12 @@ async def test_startup_rechecks_agent_database_before_launch(tmp_path, capsys):
 
     subject = {"key": "app", "configuration": json.dumps({"service_id": "app"})}
     plan = Distribution(
-        "test", (), {}, {"launches": [subject]}, ProjectAgentPolicy("app", "template", tmp_path)
+        "test",
+        (),
+        {},
+        {"launches": [subject]},
+        ProjectAgentPolicy("app", "template", tmp_path),
+        kernel=SOURCE_KERNEL,
     )
     preflight_agent_intents(tmp_path)
     (tmp_path / FILE).write_bytes(b"invalid after check")

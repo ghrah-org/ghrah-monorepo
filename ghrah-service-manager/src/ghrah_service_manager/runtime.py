@@ -227,7 +227,9 @@ async def run_system(
             configuration = root / "host.json"
             configuration.write_text(json.dumps(distribution.host), encoding="utf-8")
             credential = secrets.token_hex(16)
-            process, rpc = await launch_kernel(resources, root, configuration, version, credential)
+            process, rpc = await launch_kernel(
+                resources, root, configuration, version, credential, kernel=distribution.kernel
+            )
             disconnected = asyncio.Event()
             rpc.failure_handler = disconnected.set
             client = KernelClient(rpc)

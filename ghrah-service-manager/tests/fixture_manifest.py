@@ -9,6 +9,8 @@ import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 
+import ghrah_kernel
+from ghrah_service_manager.kernel_entry import PythonKernelEntry
 from ghrah_service_manager.manifest import (
     Distribution,
     _assemble_manifest,
@@ -17,6 +19,9 @@ from ghrah_service_manager.manifest import (
     _python_caller_modes,
     _strings,
 )
+
+# 源码夹具没有安装代。直接记录正在测试的模块，生产读取器仍须核对 wheel。
+SOURCE_KERNEL = PythonKernelEntry(Path(ghrah_kernel.__file__).resolve(), "source")
 
 
 def _providers(path: Path, components: list) -> dict[str, dict]:
@@ -135,4 +140,4 @@ def load_manifest(path: Path, *, environment: Mapping[str, str] | None = None) -
                 executor["artifact_root"] = str((path.parent / root).resolve())
         if isinstance(root := settings.get("workspace_ability_root"), str):
             settings["workspace_ability_root"] = str((path.parent / root).resolve())
-    return _assemble_manifest(path, raw, providers, caller_modes, environment)
+    return _assemble_manifest(path, raw, providers, caller_modes, environment, kernel=SOURCE_KERNEL)
