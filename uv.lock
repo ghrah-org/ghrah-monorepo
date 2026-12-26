@@ -320,7 +320,9 @@ dependencies = [
     { name = "jsonschema" },
     { name = "mcp" },
     { name = "pydantic" },
+    { name = "pydantic-core" },
     { name = "pyyaml" },
+    { name = "referencing" },
 ]
 
 [package.metadata]
@@ -331,7 +333,9 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.26,<5" },
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "pydantic", specifier = ">=2.14,<3" },
+    { name = "pydantic-core", specifier = ">=2.50,<3" },
     { name = "pyyaml", specifier = ">=6.0.3,<7" },
+    { name = "referencing", specifier = ">=0.36" },
 ]
 
 [[package]]

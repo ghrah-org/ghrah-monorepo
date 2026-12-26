@@ -7,7 +7,7 @@
     "typecheck": "tsc"
   },
   "devDependencies": {
-    "@ghrah/observer-web": "workspace:*",
+    "@ghrah/observer-web": "file:src/vendor/observer-host-v1.tgz",
     "esbuild": "0.25.12",
     "typescript": "5.9.3",
     "vue": "3.5.42"

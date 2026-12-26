@@ -56,8 +56,8 @@ function client(action, send) {
 
 test("从四份 YAML 独立构造查询，重组分片后继续翻页", { timeout: 30000 }, async () => {
   const child = spawn("uv", [
-    "run", "--offline", "--no-sync", "python", "-B", "ghrah-core/tests/history_protocol_case.py",
-  ], { cwd: new URL("../../", import.meta.url), stdio: ["pipe", "pipe", "inherit"] })
+    "run", "--offline", "--no-sync", "python", "-B", "history_protocol_case.py",
+  ], { cwd: new URL("./", import.meta.url), stdio: ["pipe", "pipe", "inherit"] })
   const exit = once(child, "exit")
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
   async function receive() {

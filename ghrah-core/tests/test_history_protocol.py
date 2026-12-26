@@ -32,8 +32,6 @@ def test_history_publication_is_exact():
         assert {a for a in scheme["actions"] if a.startswith("agent_history_")} == set(HISTORY)
     assert len(HISTORY) == 4
     assert {p.stem for p in DOCS.glob("agent_history_*.yaml")} == set(HISTORY)
-    distribution = tomllib.loads((ROOT.parent / "examples/ghrah/distribution.toml").read_text())
-    binding = distribution["services"][service["id"]]["bindings"]["agent"]
     assert "payload_page" not in runtime["actions"]
     assert (HISTORY_FRAGMENT_SIZE, HISTORY_INLINE_LIMIT) == (16_000, 32_000)
     registry = runpy.run_path(str(ROOT / "tools/history_handlers.py"))["handlers"]()
@@ -48,7 +46,7 @@ def test_history_publication_is_exact():
         assert doc["contract"] == current["contract"] and doc["kind"] == "query"
         assert doc["description"] == inspect.getdoc(handler)
         assert doc["http"] == [] and doc["context"] == ["principal"]
-        assert binding["scheme"] == doc["scheme"] and binding["path"] in doc["preconditions"][0]
+        assert "/scheme/agent/default" in doc["preconditions"][0]
         assert all(doc[key] == value for key, value in notes[name].items())
         for direction, mode in (("input", "validation"), ("output", "serialization")):
             schema = doc[direction]
