@@ -44,9 +44,11 @@ async def run() -> None:
         service_id = config["service_id"]
         if not isinstance(service_id, str) or not service_id.strip():
             raise ValueError("Observer 服务标识无效")
-        assets = {
-            key: Path(value).resolve(strict=True) for key, value in config["asset_roots"].items()
-        }
+        # 没有发布方时，管理器不注入资源映射。
+        roots = config.get("asset_roots", {})
+        if not isinstance(roots, dict):
+            raise ValueError("构件资源目录映射无效")
+        assets = {key: Path(value).resolve(strict=True) for key, value in roots.items()}
         if any(not isinstance(key, str) or not key.strip() for key in assets):
             raise ValueError("构件标识无效")
 

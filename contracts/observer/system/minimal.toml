@@ -1,0 +1,64 @@
+kind = "package-distribution"
+schema = 1
+id = "observer-minimal"
+version = "0.3.0-alpha.1"
+description = "只启动命名服务和 Observer，验证未选入应用的桌面。"
+members = ["ghrah-kernel", "ghrah-service-manager", "ghrah-observer-backend", "ghrah-observer"]
+
+[profile]
+summary = "Observer 空桌面联验"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+
+[resources.shell]
+package = "ghrah-observer"
+export = "shell"
+format = "web-assets"
+members = ["app.js", "index.html", "style.css", "vue.js"]
+
+[resources.style]
+package = "ghrah-observer"
+export = "style"
+format = "web-assets"
+members = ["theme.css", "tokens.json"]
+
+[system]
+runtime.id = "python"
+runtime.schema = 1
+runtime.options.version = "==3.15.*"
+names = "names"
+
+[system.kernel]
+package = "ghrah-kernel"
+artifact = "wheel"
+
+[boot]
+enabled = ["names", "observer"]
+
+[services.names]
+package = "ghrah-kernel"
+definition = "names"
+
+[services.observer]
+package = "ghrah-observer-backend"
+definition = "observer"
+
+[services.observer.dependencies]
+names = "names"
+
+[services.observer.bindings.registration]
+path = "/observer"
+scheme = "observer"
+
+[settings.observer]
+desktop_applications = {}
+
+[projections.observer.web-root]
+kind = "resource"
+resource = "shell"
+to = "/web_root"
+
+[projections.observer.style-root]
+kind = "resource"
+resource = "style"
+to = "/style_root"

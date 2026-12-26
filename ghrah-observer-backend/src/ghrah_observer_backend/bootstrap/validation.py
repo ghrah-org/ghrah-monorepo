@@ -42,11 +42,10 @@ def declarations(component: Path | None = None, service: Path | None = None) -> 
         return _service_schemes(service)
     if component is None:
         package = Path(__file__).resolve().parents[1]
-        if package.parent.name == "src":
-            return _service_schemes(
-                package.parents[2] / "examples/subject-project-v2/services/observer.toml"
-            )
-        return _service_schemes(package / "observer.toml")
+        definition = package / "observer.toml"
+        if package.parent.name == "src" and not definition.is_file():
+            definition = package.parents[1] / "observer.toml"
+        return _service_schemes(definition)
     data = tomllib.loads(component.read_text())
     provider = data.get("providers", {}).get("observer", {})
     if (

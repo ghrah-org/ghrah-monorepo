@@ -1,0 +1,52 @@
+kind = "packaging"
+schema = 3
+targets = ["linux-x86_64"]
+
+[sources.main]
+kind = "local"
+path = "."
+include = [
+    "tsconfig.web.json",
+    "ghrah-observer-web/package.json", "ghrah-observer-web/pnpm-lock.yaml",
+    "ghrah-observer-web/tsconfig.json", "ghrah-observer-web/build.mts", "ghrah-observer-web/src/",
+    "ghrah-web-style/build.mts", "ghrah-web-style/tokens.json",
+]
+
+[build]
+tools = ["node", "pnpm"]
+
+[actions.install]
+phase = "prepare"
+cwd = "main/ghrah-observer-web"
+argv = ["pnpm", "install", "--offline", "--frozen-lockfile", "--ignore-scripts"]
+
+[actions.shell]
+phase = "build"
+needs = ["install"]
+cwd = "main/ghrah-observer-web"
+argv = ["pnpm", "run", "build"]
+
+[actions.theme]
+phase = "build"
+cwd = "main/ghrah-web-style"
+argv = ["node", "build.mts"]
+
+[[stage]]
+from = "main/ghrah-observer-web/dist/"
+to = "web/shell/"
+
+[[stage]]
+from = "main/ghrah-web-style/dist/"
+to = "web/theme/"
+
+[packages.ghrah-observer]
+version = "0.3.0-alpha.0"
+revision = 5
+summary = "带默认主题的 Observer Web 壳"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+requires = [{ id = "ghrah-observer-backend", version = "=0.1.0-alpha.0", revision = 7 }]
+files = [
+    { path = "web/shell/", export = "shell", format = "web-assets", members = ["index.html", "app.js", "style.css", "vue.js"] },
+    { path = "web/theme/", export = "style", format = "web-assets", members = ["theme.css", "tokens.json"] },
+]
