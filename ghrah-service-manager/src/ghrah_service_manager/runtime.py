@@ -16,10 +16,12 @@ from tempfile import TemporaryDirectory
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.mapping_contract import MAPPING_VERSION
 
+from . import native_kernel
 from .agent_control import configure, serve_agents
 from .agent_intents import open_agent_intents
 from .control import serve_control
-from .kernel_host import KernelProcess, launch_kernel
+from .kernel_entry import NativeKernelEntry
+from .kernel_host import KernelProcess, handshake, launch_kernel
 from .manifest import Distribution
 from .service_policy import open_policy
 from .services import ServiceManager
@@ -203,10 +205,18 @@ async def run_system(
 ) -> int:
     """运行发行版服务图并核对全局关闭回执。"""
     version = distribution.version
+    entry = distribution.kernel
+    diagnostics = {}
+    credential = None
+    client = None
     phase = "startup"
     process = None
     with ExitStack() as resources:
         try:
+            if isinstance(entry, NativeKernelEntry):
+                phase = "launch"
+                diagnostics = {"expected_kernel": native_kernel.identity()}
+                native_kernel.check_empty_graph(distribution)
             policy = (
                 resources.enter_context(open_policy(distribution))
                 if distribution.policy_dir
@@ -230,25 +240,15 @@ async def run_system(
             process, rpc = await launch_kernel(
                 resources, root, configuration, version, credential, kernel=distribution.kernel
             )
+            if isinstance(entry, NativeKernelEntry):
+                phase = "handshake"
             disconnected = asyncio.Event()
             rpc.failure_handler = disconnected.set
             client = KernelClient(rpc)
             try:
-                async with asyncio.timeout(5):
-                    session = await client.hello(
-                        credential, requires_ns_root=False, accept_exit_ack=True
-                    )
-                    snapshot = await client.process_snapshot()
-                if (
-                    session["kernel_pid"] != process.pid
-                    or session["version"] != version
-                    or not session["proc_handle"]
-                    or session["ns_root_handle"] is not None
-                    or snapshot["domains"] != []
-                    or process.returncode is not None
-                    or disconnected.is_set()
-                ):
-                    raise RuntimeError("内核未确认空服务图就绪")
+                await handshake(
+                    distribution, process, client, credential, disconnected, diagnostics
+                )
                 manager = ServiceManager(
                     client,
                     distribution.services,
@@ -296,6 +296,7 @@ async def run_system(
                                 version=version,
                                 kernel_pid=process.pid,
                                 service_count=services.count,
+                                **diagnostics,
                                 **details,
                             )
                             await _wait_for_stop(stop, disconnected, process, monitor)
@@ -320,6 +321,11 @@ async def run_system(
                     stopped, exit_code = await _close_system(
                         manager, client, process, failure=failure
                     )
+                    if isinstance(entry, NativeKernelEntry):
+                        native_kernel.check_report(
+                            root, process.pid, version, client.shutdown_report
+                        )
+                        diagnostics.update(clean=True, children_reaped=True, domains_live=0)
                     if cancelled is not None:
                         raise cancelled
             finally:
@@ -338,6 +344,7 @@ async def run_system(
                 kernel_pid=process.pid,
                 kernel_exit_code=exit_code,
                 service_count=0,
+                **diagnostics,
                 **details,
             )
             return 0
@@ -350,15 +357,16 @@ async def run_system(
             if process is not None:
                 try:
                     await _reap_kernel(process)
-                except (OSError, RuntimeError) as cleanup_error:
+                except (OSError, RuntimeError, TimeoutError) as cleanup_error:
                     error += f"，内核回收未确认：{_reason(cleanup_error)}"
                 else:
-                    if client.shutdown_report is None:
+                    if client is None or client.shutdown_report is None:
                         error += f"，{_recovery_evidence(root)}"
             emit(
                 "failed",
                 phase=phase,
-                error=error,
+                error=error.replace(credential, "[redacted]") if credential else error,
+                **diagnostics,
                 kernel_pid=process.pid if process else None,
                 kernel_exit_code=process.returncode if process else None,
             )

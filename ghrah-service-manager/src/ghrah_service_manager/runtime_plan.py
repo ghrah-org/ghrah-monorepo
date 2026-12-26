@@ -21,6 +21,7 @@ from .manifest import (
     _name,
     _python_caller_modes,
 )
+from .native_kernel import NativePlanError
 from .observer_plan import install_publications
 from .recovery import StartPolicy
 from .release_files import ReleaseFiles, release_path
@@ -203,19 +204,26 @@ def load_runtime_plan(
     """从经过本代校验的运行描述构造真实 Init 的启动输入。"""
     if path.is_symlink():
         raise ValueError("运行描述须为发布目录内的普通文件")
+    path = path.resolve()
+    plan = json.loads(path.read_text(encoding="utf-8"))
+    error = NativePlanError if isinstance(plan, dict) and plan.get("schema") == 4 else ValueError
     try:
-        return _load_runtime_plan(path.resolve(), data_root, instance_root, environment)
+        return _load_runtime_plan(plan, path, data_root, instance_root, environment)
     except (KeyError, TypeError, AttributeError) as exc:
-        raise ValueError("runtime-plan.json 字段无效或不完整") from exc
+        raise error("runtime-plan.json 字段无效或不完整") from exc
+    except (OSError, ValueError) as exc:
+        if error is NativePlanError:
+            raise NativePlanError(str(exc)) from exc
+        raise
 
 
 def _load_runtime_plan(
+    plan: dict,
     path: Path,
     data_root: Path | None,
     instance_root: Path | None,
     environment: Mapping[str, str] | None,
 ) -> Distribution:
-    plan = json.loads(path.read_text(encoding="utf-8"))
     if (
         plan["kind"] != "runtime-plan"
         or type(plan["schema"]) is not int
@@ -284,7 +292,7 @@ def _load_runtime_plan(
 
         for module in SDK_MODULES:
             files.module(sdk, module)
-        kernel = NativeKernelEntry(kernel_path, NATIVE_PIN["version"], NATIVE_SHA256)
+        kernel = NativeKernelEntry(kernel_path, NATIVE_PIN["version"], NATIVE_SHA256, plan["id"])
     else:
         kernel = PythonKernelEntry(kernel_path, files.artifacts[kernel_path]["version"])
         files.module(sdk, kernel.module)

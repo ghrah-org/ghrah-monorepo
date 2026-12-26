@@ -236,12 +236,12 @@ async def test_windows_passes_only_trusted_handle_and_sends_token_on_pipe(tmp_pa
 async def test_native_preflight_has_no_implicit_python_launch(tmp_path, monkeypatch):
     from ghrah_service_manager.kernel_entry import NativeKernelEntry
 
-    entry = NativeKernelEntry(tmp_path / "host", "1", "f" * 64)
+    entry = NativeKernelEntry(tmp_path / "host", "1", "f" * 64, "kernel-only")
     with pytest.raises(FrozenInstanceError):
         entry.path = Path(sys.executable)
     spawn = Mock(side_effect=AssertionError("不能创建进程"))
     monkeypatch.setattr(kernel_host.asyncio, "create_subprocess_exec", spawn)
-    with ExitStack() as stack, pytest.raises(ValueError, match="不支持的内核"):
+    with ExitStack() as stack, pytest.raises(ValueError, match="已验收绝对路径|不支持的内核"):
         await kernel_host.launch_kernel(
             stack, tmp_path, tmp_path / "host.json", "v", "test-only", kernel=entry
         )

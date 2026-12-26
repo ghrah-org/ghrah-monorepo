@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .agent_intents import preflight_agent_intents
 from .manifest import Distribution
+from .native_kernel import NativePlanError, identity
 from .runtime import emit, run_system
 from .runtime_plan import load_runtime_plan
 from .service_policy import preflight
@@ -89,7 +90,8 @@ def main() -> int:
     except (OSError, ValueError) as exc:
         if args.check:
             parser.exit(1, f"{exc}\n")
-        emit("failed", phase="manifest", error=str(exc))
+        expected = {"expected_kernel": identity()} if isinstance(exc, NativePlanError) else {}
+        emit("failed", phase="manifest", error=str(exc), **expected)
         return 1
     return asyncio.run(_run(distribution, args.control_socket, args.watch_stdin))
 

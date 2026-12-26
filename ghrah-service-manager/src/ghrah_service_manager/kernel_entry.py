@@ -35,6 +35,7 @@ class NativeKernelEntry:
     path: Path
     version: str
     sha256: str
+    distribution_id: str
     kind: Literal["executable"] = field(default="executable", init=False)
     package: str = field(default="ghrah-kernel-rs", init=False)
 
