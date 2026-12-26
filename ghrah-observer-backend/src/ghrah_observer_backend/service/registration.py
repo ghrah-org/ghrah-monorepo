@@ -20,6 +20,7 @@ class Registrations:
         self,
         *,
         components: frozenset[str],
+        installed: Mapping[str, Publication] | None = None,
         placements: Mapping[str, Placement],
         approved: Mapping[str, RegisterInputDTO],
         mapped: Mapping[str, frozenset[str]],
@@ -38,7 +39,7 @@ class Registrations:
         self._targets = targets
         self._identify = identify
         self._notify = notify
-        self._view = project(Catalog(0, ()), {}, {}, self._placements)
+        self._view = project(Catalog(0, ()), {}, installed or {}, self._placements)
         self._stopped = False
 
     @property

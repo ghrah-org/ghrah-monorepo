@@ -1,0 +1,41 @@
+kind = "packaging"
+schema = 3
+targets = ["linux-x86_64", "windows-x86_64"]
+
+[sources.main]
+kind = "local"
+path = "."
+include = ["package.json", "pnpm-lock.yaml", "tsconfig.json", "src/", "application.json", "LICENSE"]
+
+[build]
+tools = ["node", "pnpm"]
+
+[actions.install]
+phase = "prepare"
+cwd = "main"
+argv = ["pnpm", "install", "--offline", "--frozen-lockfile", "--ignore-scripts"]
+
+[actions.bundle]
+phase = "build"
+needs = ["install"]
+cwd = "main"
+argv = ["node", "--run", "build"]
+
+[[stage]]
+from = "main/dist/editor.js"
+to = "web/text-editor/editor.js"
+
+[[stage]]
+from = "main/application.json"
+to = "web/text-editor/application.json"
+
+[packages.text-editor]
+version = "0.1.0-alpha.0"
+revision = 2
+summary = "本地 UTF-8 文本编辑器"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+requires = [{ id = "ghrah-observer", version = "=0.3.0-alpha.0", revision = 6 }]
+files = [
+    { path = "web/text-editor/", export = "text-editor", format = "web-assets", members = ["application.json", "editor.js"] },
+]

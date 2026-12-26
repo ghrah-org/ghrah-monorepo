@@ -58,6 +58,7 @@ class Registry:
         *,
         rpc_request_actions: dict | None = None,
         applications: Applications = Applications(),
+        static_modules: dict[str, str] | None = None,
     ) -> None:
         raw = {} if descriptions is None else descriptions
         if not isinstance(raw, dict) or not raw.keys() <= assets.keys():
@@ -72,7 +73,10 @@ class Registry:
         if not desktop_only <= assets.keys() or desktop_only.intersection(positions):
             raise ValueError("桌面应用必须是已配置的根构件")
         self.applications = applications
-        paths, nodes = set(), set()
+        static = static_modules or {}
+        if not static.keys() <= desktop_only or static.keys() & approved.keys():
+            raise ValueError("桌面模块必须独占已声明的根入口")
+        paths, nodes = set(), set(static)
         for key, descriptor in approved.items():
             if (
                 descriptor.generation is not None
@@ -99,7 +103,20 @@ class Registry:
         self._epoch = uuid4().hex
         self._listeners: set[asyncio.Event] = set()
         self.registrations = Registrations(
-            components=frozenset(assets),
+            components=frozenset(assets.keys() - static.keys()),
+            installed={
+                key: Publication(
+                    key,
+                    self._epoch,
+                    uuid4().hex,
+                    key,
+                    module,
+                    self.artifacts.inspect_local(key, module),
+                    (),
+                    frozenset(),
+                )
+                for key, module in static.items()
+            },
             placements=positions,
             approved=approved,
             mapped=mapped,

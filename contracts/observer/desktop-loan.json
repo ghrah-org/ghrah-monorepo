@@ -4,6 +4,14 @@
     "schema": 1,
     "nodes": [
       {
+        "id": "note",
+        "owner": "local",
+        "slot": "main",
+        "module": "/components/note/app.js",
+        "publication": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "component": "note"
+      },
+      {
         "id": "project",
         "owner": "a",
         "slot": "main",
@@ -31,7 +39,7 @@
     },
     {
       "id": "66666666666666666666666666666666",
-      "entry": "@editor"
+      "entry": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
     }
   ],
   "surfaces": [
@@ -49,13 +57,13 @@
     },
     {
       "id": "77777777777777777777777777777777",
-      "publication": "@editor",
+      "publication": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
       "role": "window/v1",
       "owner": "66666666666666666666666666666666"
     },
     {
       "id": "88888888888888888888888888888888",
-      "publication": "@editor",
+      "publication": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
       "role": "content/v1",
       "owner": "66666666666666666666666666666666"
     }
@@ -91,7 +99,7 @@
   ],
   "applications": [
     {
-      "entry": "@editor",
+      "entry": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
       "title": "文本编辑器",
       "tabs": true,
       "files": true
@@ -109,7 +117,7 @@
       "files": false
     }
   ],
-  "hosts": ["@editor"],
+  "hosts": ["eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"],
   "lenders": [
     "11111111111111111111111111111111"
   ],

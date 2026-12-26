@@ -1,14 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { localFiles, plainText, serializeText, textFiles } from "../src/desktop/files.ts";
-
-test("编辑保留 UTF-8 BOM 和原换行，未修改时混合换行也逐字保留", () => {
-  const raw = "\uFEFF第一行\r\n第二行\n";
-  assert.equal(plainText(raw), "第一行\n第二行\n");
-  assert.equal(serializeText(raw, plainText(raw)), raw);
-  assert.equal(serializeText(raw, "第三行\n"), "\uFEFF第三行\r\n");
-  assert.equal(serializeText("", "正文\n"), "正文\n");
-});
+import { localFiles, textFiles } from "../src/desktop/files.ts";
 
 test("Tauri 打开、保存和释放只传递本页文档令牌，另存与取消不重用原件", async () => {
   const calls: unknown[] = [];

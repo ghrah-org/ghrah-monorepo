@@ -3,6 +3,7 @@
 - [ghrah-kernel](ghrah-kernel/README.md) 提供微内核、服务监督者和结构化消息 SDK。
 - [ghrah-service-manager](ghrah-service-manager/README.md) 提供系统引导、服务生命周期和停机收尾。
 - `ghrah-observer-backend/` 与 `ghrah-observer-web/` 提供运行期登记、同源 HTTP 入口和 Web 壳。
+- `text-editor/` 是可选的桌面应用，使用 Observer 的标签、文件和选区接口。
 - `ghrah-kernel-node/` 提供通用 Node.js Caller 和 Provider 接入层。
 - `ghrah-core/` 持有 Agent 与消息事实。
 - `ghrah-subject/` 持有 Subject 配置，提供 Project、Project Room、Workspace、Agent 模板管理，以及项目 Agent 工作者。
@@ -28,7 +29,7 @@ uv run pytest ghrah-kernel ghrah-service-manager ghrah-observer-backend ghrah-co
 uv build --all-packages
 pnpm install --frozen-lockfile
 pnpm -r build
-pnpm --filter @ghrah/observer-web --filter @ghrah/subject-web test:unit
+pnpm --filter @ghrah/observer-web --filter @ghrah/text-editor --filter @ghrah/subject-web test:unit
 pnpm --filter @ghrah/kernel-node test
 pnpm --filter @ghrah/observer-web exec playwright test
 ```

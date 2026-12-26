@@ -10,15 +10,12 @@ HOST_VERSION = 1
 
 @dataclass(frozen=True, slots=True)
 class Application:
-    """桌面已核准的入口。只有兼容包内的应用可用保留键。"""
+    """桌面已核准的入口。入口身份随实际发布生成。"""
 
     entry: str
     title: str
     capabilities: frozenset[str]
-
-
-# 旧发行版没有应用清单。显式空清单或选装独立编辑器时不再登记内联副本。
-BUNDLED_EDITOR = Application("@editor", "文本编辑器", frozenset({"tabs", "quote", "textFiles"}))
+    title_en: str | None = None
 
 
 def _names(raw: object) -> frozenset[str]:
@@ -35,7 +32,6 @@ def _names(raw: object) -> frozenset[str]:
 class Applications:
     """声明不是启动许可。实际发布前没有入口，撤回后也不保留别名。"""
 
-    bundled: tuple[Application, ...] = ()
     declared: tuple[Application, ...] = ()
     incompatible: frozenset[str] = frozenset()
 
@@ -53,7 +49,7 @@ class Applications:
         hosts: frozenset[str],
     ) -> tuple[Application, ...]:
         """普通旧构件沿用配置，声明了接口的应用只获得双方都选中的能力。"""
-        result = list(self.bundled)
+        result = []
         declarations = {item.entry: item for item in self.declared}
         for node in catalog.nodes:
             if node.parent or node.publication in native:
@@ -61,7 +57,9 @@ class Applications:
             key = node.component
             spec = declarations.get(key)
             if spec:
-                result.append(Application(node.publication, spec.title, spec.capabilities))
+                result.append(
+                    Application(node.publication, spec.title, spec.capabilities, spec.title_en)
+                )
                 continue
             capabilities = set()
             if key in tabs or key in lenders or key in hosts:
@@ -84,9 +82,7 @@ def applications(
     files: frozenset[str],
 ) -> Applications:
     """拒绝畸形配置。缺少必要能力只停用对应应用，不降为普通构件。"""
-    if "desktop_applications" not in config:
-        return Applications() if "text-editor" in assets else Applications((BUNDLED_EDITOR,))
-    raw = config["desktop_applications"]
+    raw = config.get("desktop_applications", {})
     if not isinstance(raw, dict) or not raw.keys() <= assets:
         raise ValueError("desktop_applications 必须引用已配置的构件")
     supported = {"tabs": tabs, "offer": lenders, "quote": hosts, "textFiles": files}
@@ -95,9 +91,13 @@ def applications(
     for key, value in raw.items():
         if (
             not isinstance(value, dict)
-            or not value.keys() <= {"title", "minimumHost", "required", "optional"}
+            or not value.keys() <= {"title", "titleEn", "minimumHost", "required", "optional"}
             or not isinstance(value.get("title"), str)
             or not value["title"].strip()
+            or (
+                "titleEn" in value
+                and (not isinstance(value["titleEn"], str) or not value["titleEn"].strip())
+            )
             or type(value.get("minimumHost")) is not int
             or value["minimumHost"] < 1
         ):
@@ -112,5 +112,7 @@ def applications(
         if value["minimumHost"] > HOST_VERSION or not required <= granted:
             incompatible.add(key)
         else:
-            declared.append(Application(key, value["title"].strip(), frozenset(granted)))
-    return Applications((), tuple(declared), frozenset(incompatible))
+            declared.append(
+                Application(key, value["title"].strip(), frozenset(granted), value.get("titleEn"))
+            )
+    return Applications(tuple(declared), frozenset(incompatible))

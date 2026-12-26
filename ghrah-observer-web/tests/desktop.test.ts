@@ -80,8 +80,6 @@ test("应用清单必须精确覆盖已发布的 Web 根，不能绕过许可或
   ]) assert.equal(decode({ ...sample, applications }), null);
   assert.equal(decode({ ...sample, editor: true }), null);
   const { applications, ...legacy } = sample;
-  const old = decode({ ...legacy, editor: true })!;
-  assert.ok(old.applications.get("@editor")?.files);
-  assert.equal(old.applications.get(root.publication)?.files, false);
-  assert.equal(decode({ ...legacy, editor: false })?.applications.has("@editor"), false);
+  assert.equal(decode({ ...legacy, editor: true }), null);
+  assert.equal(decode(legacy), null);
 });

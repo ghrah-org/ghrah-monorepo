@@ -278,6 +278,24 @@ importers:
         specifier: 5.9.3
         version: 5.9.3
 
+  text-editor:
+    devDependencies:
+      '@ghrah/observer-web':
+        specifier: file:src/vendor/ghrah-observer-web-0.2.0.tgz
+        version: file:text-editor/src/vendor/ghrah-observer-web-0.2.0.tgz
+      '@playwright/test':
+        specifier: 1.64.1
+        version: 1.64.1
+      esbuild:
+        specifier: 0.25.12
+        version: 0.25.12
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vue:
+        specifier: 3.5.42
+        version: 3.5.42(typescript@5.9.3)
+
 packages:
 
   '@babel/helper-string-parser@7.29.7':
@@ -463,6 +481,10 @@ packages:
 
   '@ghrah/observer-web@file:ghrah-subject/web/src/vendor/ghrah-observer-web-0.2.0.tgz':
     resolution: {integrity: sha512-4pKeRaQhYCG40zQprQTIuRDstVH26Sr56UtZhdO4xdjFZ3hYhyUbLRmgEcplQJ7Bi2F/edH9O1+ph+iLUcNktw==, tarball: file:ghrah-subject/web/src/vendor/ghrah-observer-web-0.2.0.tgz}
+    version: 0.2.0
+
+  '@ghrah/observer-web@file:text-editor/src/vendor/ghrah-observer-web-0.2.0.tgz':
+    resolution: {integrity: sha512-4pKeRaQhYCG40zQprQTIuRDstVH26Sr56UtZhdO4xdjFZ3hYhyUbLRmgEcplQJ7Bi2F/edH9O1+ph+iLUcNktw==, tarball: file:text-editor/src/vendor/ghrah-observer-web-0.2.0.tgz}
     version: 0.2.0
 
   '@jridgewell/sourcemap-codec@1.6.0':
@@ -713,6 +735,8 @@ snapshots:
   '@ghrah/observer-web@file:ghrah-core/web/src/vendor/observer-host-v1.tgz': {}
 
   '@ghrah/observer-web@file:ghrah-subject/web/src/vendor/ghrah-observer-web-0.2.0.tgz': {}
+
+  '@ghrah/observer-web@file:text-editor/src/vendor/ghrah-observer-web-0.2.0.tgz': {}
 
   '@jridgewell/sourcemap-codec@1.6.0': {}
 

@@ -4,8 +4,8 @@
 
 | 包 | 版本和修订 | 直接依赖 | 安装内容 |
 | --- | --- | --- | --- |
-| [ghrah-observer-backend](../../../ghrah-observer-backend/ghrah/recipe.toml) | 0.1.0-alpha.0 / 7 | ghrah-kernel 0.1.0-alpha.0，最低修订 4 | wheel 0.1.0a0、[服务声明](../../../ghrah-observer-backend/observer.toml) |
-| [ghrah-observer](../../../ghrah/observer-web.toml) | 0.3.0-alpha.0 / 5 | ghrah-observer-backend 0.1.0-alpha.0，最低修订 7 | `shell` 导出四个文件，`style` 导出 theme.css 和 tokens.json |
+| [ghrah-observer-backend](../../../ghrah-observer-backend/ghrah/recipe.toml) | 0.1.0-alpha.0 / 8 | ghrah-kernel 0.1.0-alpha.0，最低修订 4 | wheel 0.1.0a0、[服务声明](../../../ghrah-observer-backend/observer.toml) |
+| [ghrah-observer](../../../ghrah/observer-web.toml) | 0.3.0-alpha.0 / 6 | ghrah-observer-backend 0.1.0-alpha.0，最低修订 8 | `shell` 导出四个文件，`style` 导出 theme.css 和 tokens.json |
 
 ## 从干净检出离线构建
 
@@ -47,10 +47,10 @@ node ghrah-observer-web/check-installed.mts \
 | 组合 | 预期 |
 | --- | --- |
 | 空桌面与显式空应用表 | 目录为空，桌面设置无标签，编辑器入口不存在 |
-| 主版旧 Subject、管理器修订 5 与本次两包 | 旧应用可登记，只有一个兼容编辑器入口。浏览器缺少原生文件接口时可以选取文件并下载副本 |
+| 主版按需选入 [text-editor](../../../text-editor/README.md) | 无包时没有入口，选入时仅显示一个入口。浏览器缺少原生文件接口时可以选取文件并下载副本 |
 | 旧 Subject 与管理器修订 6 | 旧应用缺少启动声明，安装预检拒绝，须配套切换 |
 | 最低宿主版本高于 1 或缺必需能力的应用 | 隐藏且不加载。仅缺可选能力的应用可以降级运行 |
-| Web 壳修订 5 与后端修订 6 | 依赖求解拒绝 |
+| Web 壳修订 6 与后端修订 7 | 依赖求解拒绝 |
 | 旧 Web 壳修订 4 与新后端 | 旧壳无法识别新应用清单。旧包只声明最低修订，发行锁需阻止这种混装 |
 
-升级时配套选择两包。需要退回时同时恢复旧 Web 壳修订 4 与后端修订 6，沿用实例数据和应用配置。系统包不包含实例数据、原生宿主或独立的编辑器包。
+升级时配套选择两包。需要退回时同时恢复旧 Web 壳修订 5 与后端修订 7，同时移除独立应用投影，沿用实例数据和应用配置。系统包不包含实例数据、原生宿主或独立的编辑器包。

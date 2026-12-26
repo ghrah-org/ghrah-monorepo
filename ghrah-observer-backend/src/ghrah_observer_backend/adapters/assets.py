@@ -27,7 +27,8 @@ class Assets:
             raise RegistryError("NOT_FOUND", "构件产物不存在") from exc
         raise RegistryError("NOT_FOUND", "构件产物不存在")
 
-    def _inspect(self, component: str, module: str) -> str:
+    def inspect_local(self, component: str, module: str) -> str:
+        """在启动时为本地静态模块生成同源摘要地址。"""
         path = self.path(component, module)
         try:
             with path.open("rb") as stream:
@@ -38,4 +39,4 @@ class Assets:
 
     async def inspect(self, component: str, module: str) -> str:
         """将文件读取与摘要计算移出事件循环。"""
-        return await asyncio.to_thread(self._inspect, component, module)
+        return await asyncio.to_thread(self.inspect_local, component, module)

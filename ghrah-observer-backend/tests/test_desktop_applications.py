@@ -26,13 +26,13 @@ def _desktop(spec, **permissions):
 
 
 def test_empty_and_legacy_configuration():
-    assert _rules({}).bundled
+    assert not _rules({}).declared
     empty = Desktop(Catalog(1, ()), applications=_rules({"desktop_applications": {}}))
     assert encode(empty.snapshot())["applications"] == []
     assert empty.execute(Command(1, 0, Action.LAUNCH, "@editor")) == Rejection.STALE_TARGET
     assert not applications(
         {}, frozenset({"text-editor"}), tabs=KEYS, lenders=KEYS, hosts=KEYS, files=KEYS
-    ).bundled
+    ).declared
 
 
 @pytest.mark.parametrize(

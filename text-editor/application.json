@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "component": "text-editor",
+  "module": "editor.js",
+  "application": {
+    "title": "文本编辑器",
+    "titleEn": "Text Editor",
+    "minimumHost": 1,
+    "required": ["tabs", "textFiles"],
+    "optional": ["quote"]
+  }
+}

@@ -12,6 +12,7 @@ from ghrah_kernel.provider import Provider
 from ghrah_kernel.worker import connect_worker
 
 from ..desktop.applications import applications
+from ..desktop.modules import modules
 from ..linux.blender import programs
 from ..registry import Registry
 from ..routing.facades.registry import RegistryFacade
@@ -25,7 +26,7 @@ async def run() -> None:
     async with connect_worker(
         accept_shared_mapping=True, rpc_payload_directions=("request", "result")
     ) as worker:
-        config = worker.configuration
+        config = dict(worker.configuration)
         schemes = (
             declarations(service=Path(config["service_declaration"]))
             if "service_declaration" in config
@@ -60,6 +61,7 @@ async def run() -> None:
                 raise ValueError(f"{name} 必须为已配置的构件名称列表")
             return frozenset(keys)
 
+        static = modules(config, assets)
         tabs = components("desktop_tabs")
         lenders = components("desktop_lenders")
         hosts = components("desktop_borrow_hosts")
@@ -77,6 +79,7 @@ async def run() -> None:
             config.get("placements"),
             config.get("observer_publications"),
             applications=desktop,
+            static_modules=static,
             rpc_request_actions=config.get("rpc_request_actions", {}),
         )
         for component in config.get("observer_publications", {}):
@@ -115,7 +118,7 @@ async def run() -> None:
                 identities,
                 service_id,
                 administrator,
-                frozenset(assets),
+                frozenset(assets.keys() - static.keys()),
                 lambda key: provider.bound[key]["name"],
             )
             provider = Provider(

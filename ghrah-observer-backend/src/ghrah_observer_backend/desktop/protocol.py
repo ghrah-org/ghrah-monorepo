@@ -186,6 +186,7 @@ def encode(
             {
                 "entry": a.entry,
                 "title": a.title,
+                **({"titleEn": a.title_en} if a.title_en else {}),
                 "tabs": "tabs" in a.capabilities,
                 "files": "textFiles" in a.capabilities,
             }

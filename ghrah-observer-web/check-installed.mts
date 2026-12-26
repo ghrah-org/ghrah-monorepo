@@ -16,6 +16,7 @@ const plan = join(root, "runtime-plan.json");
 const { id, assembly } = JSON.parse(await readFile(plan, "utf8"));
 assert.ok(id === "ghrah" || id === "observer-minimal");
 const empty = id === "observer-minimal";
+const installedEditor = assembly.lock.members.some((m: { id: string }) => m.id === "text-editor");
 const { packages } = JSON.parse(await readFile(receipt, "utf8"));
 const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const resources = new Map<string, string>();
@@ -46,6 +47,7 @@ async function check(url: string) {
     }
     const directory = await page.request.get(url + "/observer/directory?schema=1");
     const { nodes } = await directory.json();
+    assert.ok(!nodes.some((n: { component: string }) => n.component === "text-editor"));
     if (empty) assert.deepEqual(nodes, []);
     else assert.ok(nodes.some((n: { component: string }) => n.component === "subject"));
     await page.goto(url + "/desktop");
@@ -55,9 +57,9 @@ async function check(url: string) {
     const settings = page.locator('.obs-window[aria-label="桌面设置"]');
     await expect(settings).toBeVisible();
     await expect(settings.locator(".obs-tabs")).toHaveCount(0);
-    await expect(button("文本编辑器")).toHaveCount(empty ? 0 : 1);
-    if (!empty) {
-      await expect(button("Subject")).toBeEnabled();
+    await expect(button("文本编辑器")).toHaveCount(installedEditor ? 1 : 0);
+    if (!empty) await expect(button("Subject")).toBeEnabled();
+    if (installedEditor) {
       await page.evaluate(() => {
         Object.assign(window, { showOpenFilePicker: undefined, showSaveFilePicker: undefined });
       });
@@ -74,7 +76,7 @@ async function check(url: string) {
       assert.equal(await readFile(await (await saved).path(), "utf8"), "存档内容");
     }
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ id, nodes: nodes.length, files: resources.size, editor: !empty }));
+    console.log(JSON.stringify({ id, nodes: nodes.length, files: resources.size, editor: installedEditor }));
   } finally {
     await browser.close();
   }
