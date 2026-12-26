@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "upstream_commit": "974a671713f9c4f2a04accbe4f1d786601171bb6",
+  "sha256": {
+    "ghrah-kernel/tests/fixtures/mechanism-e1-interop.json": "13832c670355be05a657931586b07f3d53f1d5650efaea3600465dc4b8ab1105",
+    "contracts/kernel/shared-mapping/v1/contract.json": "063c7ca70986ca1675a4e09652e572b93152b5be4c24322e855246880bb8ef82",
+    "contracts/kernel/shared-mapping/v1/e1-vectors.json": "48fbc780084107a98ab7276f54fec184aaf9765bcb268fd5253aa550a04f7a7d",
+    "contracts/kernel/rpc-payload/v1/cases.json": "2107f0ca6b71861292386f4ca2ab417278015d86768cce958c47f0559fb069ee",
+    "contracts/kernel/rpc-payload/v1/contract.json": "80394d38f5c226956b59be9c49a4ed504b152409fce4559c035924b774cb1d65",
+    "contracts/kernel/rpc-payload/v1/e1-vectors.json": "79e5b7d31d1708058ba2dd84ab224be9df71291769dfc0d1c02fc4c482999e2d",
+    "contracts/kernel/rpc-payload/v1/requests.json": "7d44b54d5344221a2af4e533bc4add1d241efc9fb48fead4f570b589c6e26ff4",
+    "contracts/kernel/rpc-payload/v1/results.json": "a4102e4ca49132d8d6d14d2b654e580d4a98a8dd7e4cb13d982ca811aa2358b7"
+  },
+  "python_source_sha256": "ac000b024215ddc0b9852f9e012dbfddd9c03ed4a98fb10496ffcac258027809"
+}

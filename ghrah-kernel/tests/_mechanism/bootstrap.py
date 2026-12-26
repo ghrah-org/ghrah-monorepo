@@ -8,12 +8,13 @@ import asyncio
 import json
 import os
 import secrets
-import sys
 import tempfile
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from multiprocessing import Pipe
 from pathlib import Path
+
+from _kernel_process import launch_test_kernel
 
 from ghrah_kernel.client import RpcClient
 from ghrah_kernel.endpoint import AsyncEndpoint
@@ -117,11 +118,7 @@ async def open_service_chain(
             )
         )
         try:
-            process = await asyncio.create_subprocess_exec(
-                sys.executable,
-                "-m",
-                "ghrah_kernel",
-                "_kernel",
+            process = await launch_test_kernel(
                 "--control-fd",
                 str(kernel_control.fileno()),
                 "--control-token",

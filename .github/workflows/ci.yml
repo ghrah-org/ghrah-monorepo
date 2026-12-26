@@ -4,6 +4,19 @@ on:
   workflow_dispatch:
 
 jobs:
+  rust-kernel:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ghrah-kernel-rs
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --release --locked --all-targets --all-features -- -D warnings
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked --no-default-features
+
   python:
     strategy:
       fail-fast: false

@@ -1,0 +1,297 @@
+{
+  "schema": 1,
+  "platform": "linux-x86_64",
+  "profile": "mechanism-e1",
+  "scope": "受管进程夹具。服务图覆盖由正式安装代另验。",
+  "cleanup": "退出时核对夹具原有的进程、报告和资源断言，保留未通过的首个检查。",
+  "cases": [
+    {
+      "node": "test_shared_mapping_settlement.py::test_wire_window_waits_for_host_release_even_after_sdk_return",
+      "group": "transport",
+      "operation": "shared_mapping/v1",
+      "actor": "读端",
+      "precondition": "已取得窗口",
+      "sync": "SDK 归还但视图仍在",
+      "expected": "下一窗须等待宿主释放"
+    },
+    {
+      "node": "test_shared_mapping_settlement.py::test_wire_bounded_admission_and_establishment_timeouts",
+      "group": "transport",
+      "operation": "shared_mapping/v1",
+      "actor": "读端",
+      "precondition": "额度受限",
+      "sync": "建立请求超过期限",
+      "expected": "拒绝并清理待建传输"
+    },
+    {
+      "node": "test_shared_mapping_settlement.py::test_wire_shared_and_session_credit_restored_by_host_release[GHRAH_MAPPING_BYTES]",
+      "group": "transport",
+      "operation": "shared_mapping/v1",
+      "actor": "读端",
+      "precondition": "全局额度已满",
+      "sync": "释放宿主租约",
+      "expected": "全局额度恢复"
+    },
+    {
+      "node": "test_shared_mapping_settlement.py::test_wire_shared_and_session_credit_restored_by_host_release[GHRAH_MAPPING_SESSION_BYTES]",
+      "group": "transport",
+      "operation": "shared_mapping/v1",
+      "actor": "读端",
+      "precondition": "会话额度已满",
+      "sync": "释放宿主租约",
+      "expected": "会话额度恢复"
+    },
+    {
+      "node": "test_shared_mapping_settlement.py::test_wire_caller_disconnect_and_root_exit_keep_inherited_host_lease",
+      "group": "transport",
+      "operation": "shared_mapping/v1",
+      "actor": "读端",
+      "precondition": "继承视图",
+      "sync": "原调用者断连退出",
+      "expected": "继续计费至最后别名释放"
+    },
+    {
+      "node": "test_shared_mapping_settlement.py::test_wire_provider_disconnect_reclaims_only_after_writer_stops",
+      "group": "transport",
+      "operation": "shared_mapping/v1",
+      "actor": "提供方",
+      "precondition": "持有写端",
+      "sync": "提供方断连",
+      "expected": "停止写入后才能回收"
+    },
+    {
+      "node": "test_shared_mapping_settlement.py::test_wire_cancel_keeps_credit_while_provider_retains_write_view",
+      "group": "transport",
+      "operation": "shared_mapping/v1",
+      "actor": "提供方",
+      "precondition": "持有写视图",
+      "sync": "调用取消",
+      "expected": "等待写端释放后归还额度"
+    },
+    {
+      "node": "test_shared_mapping_drain.py::test_installation_can_start_disabled_and_only_bootstrap_can_enable",
+      "group": "transport",
+      "operation": "shared_mapping/v1",
+      "actor": "管理员",
+      "precondition": "初始禁用",
+      "sync": "普通会话与管理会话分别启用",
+      "expected": "仅管理员可修改接纳策略"
+    },
+    {
+      "node": "test_shared_mapping_drain.py::test_drain_rejects_new_admission_but_allows_window_progress_and_disposition",
+      "group": "transport",
+      "operation": "shared_mapping/v1",
+      "actor": "管理员",
+      "precondition": "已有窗口",
+      "sync": "排空期间申请及推进",
+      "expected": "拒绝新建并允许原传输归还"
+    },
+    {
+      "node": "test_shared_mapping_drain.py::test_drain_deadline_revokes_unfinished_and_reenable_isolates_old_generation",
+      "group": "transport",
+      "operation": "shared_mapping/v1",
+      "actor": "管理员",
+      "precondition": "尚有传输",
+      "sync": "排空超时后重启接纳",
+      "expected": "旧传输失效且新代独立"
+    },
+    {
+      "node": "test_shared_mapping_drain.py::test_shutdown_uses_drain_and_reports_lease_held_past_root_exit",
+      "group": "transport",
+      "operation": "shutdown",
+      "actor": "管理员",
+      "precondition": "读端保留视图",
+      "sync": "根进程退出后仍持租约",
+      "expected": "停机报告保留未释放事实"
+    },
+    {
+      "node": "test_shared_mapping_drain.py::test_shutdown_allows_releasing_existing_mapping_through_e1",
+      "group": "transport",
+      "operation": "shutdown",
+      "actor": "管理员",
+      "precondition": "已交付映射",
+      "sync": "关停时通过控制帧释放",
+      "expected": "接受归还并完成排空"
+    },
+    {
+      "node": "integration/test_rpc_payload_process.py::test_wait_delivery_preserves_execution_across_frame_boundary[nonblocking]",
+      "group": "transport",
+      "operation": "wait",
+      "actor": "调用方",
+      "precondition": "已派发调用",
+      "sync": "跨帧边界重复及复合等待",
+      "expected": "交付失败仍保留执行证据"
+    },
+    {
+      "node": "integration/test_rpc_payload_process.py::test_alternate_request_and_result_representations[nonblocking]",
+      "group": "transport",
+      "operation": "rpc-payload/v1",
+      "actor": "受管调用方",
+      "precondition": "双向协商",
+      "sync": "大小请求和结果交替发送",
+      "expected": "精确选择传输方式及计数"
+    },
+    {
+      "node": "integration/test_rpc_payload_process.py::test_managed_mapped_results[nonblocking]",
+      "group": "transport",
+      "operation": "rpc-payload/v1",
+      "actor": "受管调用方",
+      "precondition": "协商结果方向",
+      "sync": "领取冻结结果",
+      "expected": "正确取回且不重复执行"
+    },
+    {
+      "node": "test_direct_download.py::test_cross_process_download_exceeds_e1_frame_and_revokes_delivered_endpoints",
+      "group": "transport",
+      "operation": "channel",
+      "actor": "读端",
+      "precondition": "获准独立下载",
+      "sync": "超帧交接后撤权",
+      "expected": "端点失效并停止交付"
+    },
+    {
+      "node": "test_events_streams.py::test_timers_and_multiwait_consume_only_selected_queue",
+      "group": "transport",
+      "operation": "kernel.time",
+      "actor": "调用方",
+      "precondition": "拥有时间句柄",
+      "sync": "定时器和事件同时可等待",
+      "expected": "只消费选中目标"
+    },
+    {
+      "node": "test_service_chain.py::test_real_agent_ability_chain_and_explicit_replacement",
+      "group": "lifecycle",
+      "operation": "invoke",
+      "actor": "观察端",
+      "precondition": "Agent 与 Ability 已登记",
+      "sync": "调用后替换实例",
+      "expected": "业务成功且旧引用失效"
+    },
+    {
+      "node": "test_service_chain.py::test_spawn_replay_and_atomic_bundle_registration",
+      "group": "lifecycle",
+      "operation": "kernel.proc.spawn",
+      "actor": "管理员",
+      "precondition": "固定启动记录",
+      "sync": "并发重放并尝试冲突登记",
+      "expected": "复用同一实例且登记原子"
+    },
+    {
+      "node": "test_service_chain.py::test_session_ownership_action_gates_and_invocation_ownership",
+      "group": "lifecycle",
+      "operation": "open",
+      "actor": "观察端",
+      "precondition": "受限动作句柄",
+      "sync": "另一会话尝试使用",
+      "expected": "拒绝越权且调用归属不变"
+    },
+    {
+      "node": "test_service_chain.py::test_wait_timeout_and_handle_close_preserve_inflight_call",
+      "group": "lifecycle",
+      "operation": "wait",
+      "actor": "调用方",
+      "precondition": "在途调用",
+      "sync": "超时后关闭句柄",
+      "expected": "在途结果仍可结算"
+    },
+    {
+      "node": "test_service_chain.py::test_namespace_rejects_unknown_scheme_or_mismatched_instance",
+      "group": "lifecycle",
+      "operation": "register",
+      "actor": "管理员",
+      "precondition": "命名根已登记",
+      "sync": "绑定错误 Scheme 或实例",
+      "expected": "拒绝错误目标"
+    },
+    {
+      "node": "test_service_chain.py::test_two_live_instances_require_explicit_namespace_rebind",
+      "group": "lifecycle",
+      "operation": "open",
+      "actor": "观察端",
+      "precondition": "两个实例同时存活",
+      "sync": "显式重绑命名",
+      "expected": "解析至指定实例"
+    },
+    {
+      "node": "test_service_chain.py::test_provider_termination_settles_dispatched_call_unknown",
+      "group": "lifecycle",
+      "operation": "invoke",
+      "actor": "调用方",
+      "precondition": "已派发",
+      "sync": "提供方中途死亡",
+      "expected": "保留未知效果"
+    },
+    {
+      "node": "test_service_chain.py::test_agent_open_failure_recovers_and_retire_remains_physically_manageable",
+      "group": "lifecycle",
+      "operation": "kernel.proc.retire",
+      "actor": "管理员",
+      "precondition": "服务仍在运行",
+      "sync": "打开失败后恢复再退场",
+      "expected": "逻辑退场后仍可回收进程"
+    },
+    {
+      "node": "test_supervision.py::test_supervisor_boots_real_agent_chain_and_stops_in_reverse_order",
+      "group": "lifecycle",
+      "operation": "kernel.proc.spawn",
+      "actor": "监督者",
+      "precondition": "受管服务图",
+      "sync": "启动调用后逆序停机",
+      "expected": "监督状态和停止顺序一致"
+    },
+    {
+      "node": "test_supervision.py::test_snapshot_counts_inflight_by_target_domain",
+      "group": "lifecycle",
+      "operation": "kernel.proc.snapshot",
+      "actor": "监督者",
+      "precondition": "目标存在在途调用",
+      "sync": "读取快照与域状态",
+      "expected": "各域计数与实际归属一致"
+    },
+    {
+      "node": "test_supervision.py::test_drain_finishes_accepted_call_and_rejects_new_work_without_exit_claim",
+      "group": "lifecycle",
+      "operation": "kernel.proc.drain",
+      "actor": "监督者",
+      "precondition": "目标有在途调用",
+      "sync": "排空期间提交新工作",
+      "expected": "已接纳完成且拒绝新增"
+    },
+    {
+      "node": "test_shutdown.py::test_shutdown_requires_live_management_cap_and_valid_parameters",
+      "group": "lifecycle",
+      "operation": "shutdown",
+      "actor": "管理员",
+      "precondition": "有效管理句柄",
+      "sync": "非法参数和失效句柄",
+      "expected": "拒绝并保留正常运行状态"
+    },
+    {
+      "node": "test_exit_confirmation.py::test_policy_settlement_precedes_exit_and_old_observation_remains_closable",
+      "group": "lifecycle",
+      "operation": "kernel.proc.ack_exit",
+      "actor": "监督者",
+      "precondition": "存在未决策略",
+      "sync": "先确认退出再结算策略",
+      "expected": "先拒绝再确认且观察句柄可关闭"
+    },
+    {
+      "node": "test_exit_confirmation.py::test_supervisor_lost_ack_replays_without_restarting",
+      "group": "lifecycle",
+      "operation": "kernel.proc.ack_exit",
+      "actor": "监督者",
+      "precondition": "已提交退出确认",
+      "sync": "模拟确认响应丢失",
+      "expected": "按原身份重放且不重复启动"
+    },
+    {
+      "node": "test_exit_confirmation.py::test_readable_mapping_outlives_producer_exit_until_reader_releases",
+      "group": "lifecycle",
+      "operation": "kernel.proc.ack_exit",
+      "actor": "监督者",
+      "precondition": "读端持有快照",
+      "sync": "提供方退出并确认后读端归还",
+      "expected": "保留计费直至宿主释放"
+    }
+  ]
+}
