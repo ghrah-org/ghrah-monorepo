@@ -36,7 +36,9 @@ def _portable(path: Path) -> None:
                 raise ValueError(f"wheel 含原生文件 {name}")
 
 
-def _project(source: Path, plan: dict, directory: Path, manager: Path, target: str) -> None:
+def _project(
+    source: Path, plan: dict, directory: Path, replacements: dict[str, dict[str, Path]], target: str
+) -> None:
     definitions = {}
     for recipe in ("subject-project", "extensions", "recipe"):
         definitions.update(tomllib.loads((ROOT / f"ghrah/{recipe}.toml").read_text())["packages"])
@@ -47,8 +49,13 @@ def _project(source: Path, plan: dict, directory: Path, manager: Path, target: s
         definition = definitions[name]
         if meta["hooks"] or definition.get("hooks") or meta["version"] != definition["version"]:
             raise ValueError(f"仅支持无脚本且与配方版本匹配的成员 {name}")
-        if name != MANAGER and meta["revision"] != definition["revision"]:
+        updates = replacements.get(name, {})
+        if meta["revision"] > definition["revision"] or (
+            not updates and meta["revision"] != definition["revision"]
+        ):
             raise ValueError(f"成员修订号与配方不匹配 {name}")
+        if updates.keys() - {item["path"] for item in entry["files"]}:
+            raise ValueError(f"原发行版缺少指定制品 {name}")
         if any(
             a["format"] not in {"wheel", "web-assets", "ghrah-service", "ability-definitions"}
             for a in meta["artifacts"]
@@ -60,19 +67,24 @@ def _project(source: Path, plan: dict, directory: Path, manager: Path, target: s
             original = source / "packages" / name / path
             if item["mode"] != 0o644:
                 raise ValueError(f"不支持可执行制品 {path}")
-            if name == MANAGER and original.name == manager.name:
+            if path in updates:
+                replacement = updates[path]
+                if not replacement.is_file() or replacement.is_symlink():
+                    raise ValueError(f"必须提供普通文件 {replacement}")
                 if (
-                    original.read_bytes() != manager.read_bytes()
+                    original.read_bytes() != replacement.read_bytes()
                     and definition["revision"] <= meta["revision"]
                 ):
-                    raise ValueError("管理器变更须提高修订号")
-                original = manager
+                    raise ValueError(f"制品变更须提高修订号 {name}")
+                original = replacement
             if path.endswith(".whl"):
                 _portable(original)
             dest = directory / name / path
             dest.parent.mkdir(exist_ok=True, parents=True)
             shutil.copyfile(original, dest)
             stage.append({"from": f"recipe/{name}/{path}", "to": path})
+    if replacements.keys() - packages.keys():
+        raise ValueError("发行版缺少要更新的成员")
     recipe = {
         "kind": "packaging",
         "schema": 3,
@@ -83,7 +95,9 @@ def _project(source: Path, plan: dict, directory: Path, manager: Path, target: s
     (directory / "recipe.toml").write_text(tomlkit.dumps(recipe), encoding="utf-8")
 
 
-def _prepare(source: Path, manager: Path, target: str, out: Path) -> None:
+def _prepare(
+    source: Path, manager: Path, target: str, out: Path, observer: Path | None, shell: Path | None
+) -> None:
     plan = json.loads((source / "runtime-plan.json").read_bytes())
     if plan["schema"] != 3 or plan["id"] != "ghrah" or "observer" not in plan["boot"]:
         raise ValueError("需要包含 Observer 的 ghrah Schema 3 发行版")
@@ -92,10 +106,17 @@ def _prepare(source: Path, manager: Path, target: str, out: Path) -> None:
     check_requirements((source / PINS).read_bytes(), plan["wheels"])
     if manager.name != Path(plan["system"]["manager"]).name:
         raise ValueError("管理器版本与发行版不符")
+    replacements = {MANAGER: {f"lib/service-manager/{manager.name}": manager}}
+    if observer and shell:
+        replacements["ghrah-observer-backend"] = {f"lib/observer/{observer.name}": observer}
+        replacements["ghrah-observer"] = {
+            f"web/shell/{name}": shell / name
+            for name in ("app.js", "style.css", "index.html", "vue.js")
+        }
     out.mkdir(parents=True)
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
-        _project(source, plan, work / "ghrah", manager, target)
+        _project(source, plan, work / "ghrah", replacements, target)
         stage_static(load_recipe(work), work / "stage")
         write_batch(work / "stage/packages", work / "archives")
         build_index(out / "index", list((work / "archives").glob("*.ghpkg")))
@@ -153,6 +174,8 @@ def main() -> None:
     prepare = commands.add_parser("prepare")
     prepare.add_argument("--release", type=Path, required=True)
     prepare.add_argument("--manager", type=Path, required=True)
+    prepare.add_argument("--observer-wheel", type=Path)
+    prepare.add_argument("--shell", type=Path)
     prepare.add_argument("--platform", choices=["linux-x86_64", "windows-x86_64"], required=True)
     assemble = commands.add_parser("assemble")
     assemble.add_argument("--source", type=Path, required=True)
@@ -161,7 +184,16 @@ def main() -> None:
         command.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     if args.action == "prepare":
-        _prepare(args.release.resolve(), args.manager, args.platform, args.out.resolve())
+        if bool(args.observer_wheel) != bool(args.shell):
+            prepare.error("--observer-wheel 和 --shell 必须同时提供")
+        _prepare(
+            args.release.resolve(),
+            args.manager,
+            args.platform,
+            args.out.resolve(),
+            args.observer_wheel,
+            args.shell,
+        )
     else:
         _assemble(args.source.resolve(), args.out.resolve(), args.revision)
 

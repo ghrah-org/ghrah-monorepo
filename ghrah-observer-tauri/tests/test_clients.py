@@ -159,6 +159,18 @@ def test_windows_and_linux_share_distribution():
     runtime = windows / "runtime"
     release = runtime / "release"
     linux = root / "linux-x86_64/portable/release"
+    # 两端相同仍可能是同一份旧发行版。再核对本次构建的桌面壳与后端源码。
+    packages = linux / "packages"
+    shell = packages / "ghrah-observer/web/shell"
+    for name in ("app.js", "index.html", "style.css", "vue.js"):
+        assert (shell / name).read_bytes() == (
+            APP.parent / "ghrah-observer-web/dist" / name
+        ).read_bytes()
+    (backend,) = (packages / "ghrah-observer-backend/lib/observer").glob("*.whl")
+    src = APP.parent / "ghrah-observer-backend/src"
+    with ZipFile(backend) as wheel:
+        for module in (src / "ghrah_observer_backend/desktop").glob("*.py"):
+            assert wheel.read(module.relative_to(src).as_posix()) == module.read_bytes()
     host = json.loads((windows / "host.json").read_bytes())
     assert host["runtime_included"] is True
     assert host["platform"] == "windows-x86_64"

@@ -59,7 +59,7 @@ to = "web/theme/"
 
 [packages.ghrah-observer-backend]
 version = "0.1.0-alpha.0"
-revision = 4
+revision = 5
 summary = "Observer 服务实现和发布接口"
 license = "Apache-2.0"
 maintainers = ["ghrah"]
@@ -71,11 +71,11 @@ files = [
 
 [packages.ghrah-observer]
 version = "0.3.0-alpha.0"
-revision = 2
+revision = 3
 summary = "带默认主题的 Observer Web 壳"
 license = "Apache-2.0"
 maintainers = ["ghrah"]
-requires = [{ id = "ghrah-observer-backend", version = "=0.1.0-alpha.0", revision = 3 }]
+requires = [{ id = "ghrah-observer-backend", version = "=0.1.0-alpha.0", revision = 5 }]
 files = [
   { path = "web/shell/", export = "shell", format = "web-assets", members = ["index.html", "app.js", "style.css", "vue.js"] },
   { path = "web/theme/", export = "style", format = "web-assets", members = ["theme.css", "tokens.json"] },

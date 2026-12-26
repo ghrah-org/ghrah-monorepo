@@ -97,13 +97,16 @@ dist/host/ghrah-observer-tauri --instance ghrah --ghrah "$(command -v ghrah)"
 
 ```sh
 python -I ghrah-observer-tauri/packaging/prepare_release.py prepare --platform windows-x86_64 \
-  --release "$RELEASE" --manager "$MANAGER_WHEEL" --out inputs
+  --release "$RELEASE" --manager "$MANAGER_WHEEL" --observer-wheel "$OBSERVER_WHEEL" \
+  --shell ghrah-observer-web/dist --out inputs
 ```
+
+`OBSERVER_WHEEL` 指向由本次源码构建的 Observer 后端 wheel，Web 壳由 `pnpm --filter @ghrah/observer-web build` 生成。两者需一同提供。若原发行目录已包含相同修订的最新制品，可同时省略这两个选项。修改组件内容时须在打包配方中增加对应修订号。
 
 把 `inputs` 目录、[Windows 运行时打包脚本](ghrah-observer-tauri/packaging/windows_runtime.py)、工具链组 `tools`、按工具依赖锁获取的 `tool-deps` 和按发行版依赖锁获取的 `wheels` 一起放在 Windows x64 发布机。轮子须兼容目标解释器。使用 uv 管理的 CPython 3.15.2 和已安装同一工具链组的发布环境。组合包修订号随发布批次分配。
 
 ```powershell
-python -I inputs\prepare_release.py assemble --source inputs --out native --revision 5
+python -I inputs\prepare_release.py assemble --source inputs --out native --revision 6
 python -I windows_runtime.py --release native\release --tools tools --tool-wheels tool-deps --wheels wheels --uv (Get-Command uv.exe).Source --out payload
 ```
 
