@@ -117,3 +117,4 @@ uv run --no-sync python ghrah-service-manager/tools/export_service_contract.py \
 
 - [服务管理器使用说明](../README.md)
 - 组件交付字段见 mei 组件中的 `docs/component-manifest.md`。
+- [Service Manager 独立交付和启动输入 v1](delivery.md)

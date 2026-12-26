@@ -106,3 +106,66 @@ def test_package_file_permissions(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
             package_runtime._files(tmp_path, [row])
     finally:
         path.chmod(0o644)
+
+
+@pytest.mark.parametrize(
+    "unsafe",
+    [
+        "../data",
+        "/data",
+        "dir/../data",
+        "C:/data",
+        "dir\\data",
+        "./data",
+        "dir//data",
+        "file:stream",
+    ],
+)
+def test_paths_cannot_leave_generation(tmp_path, unsafe):
+    with pytest.raises(ValueError, match="代内相对路径"):
+        release_files.release_path(tmp_path, unsafe)
+
+
+def test_package_rejects_directory_links(tmp_path):
+    """在真实宿主创建目录链接，Windows 使用无需开发者模式的目录联接。"""
+    import os
+    import subprocess
+
+    from ghrah_service_manager import package_runtime
+
+    package = tmp_path / "package"
+    package.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link = package / "linked"
+    if os.name == "nt":
+        subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", link, outside], check=True)
+    else:
+        link.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match="禁止链接"):
+        package_runtime._files(package, [])
+    with pytest.raises(ValueError, match="越界"):
+        release_files.release_path(package, "linked/data")
+
+
+def test_package_inventory_checks_each_file(tmp_path):
+    """模式合法时仍独立核对大小、摘要、重复项与未登记文件。"""
+    import hashlib
+
+    from ghrah_service_manager import package_runtime
+
+    path = tmp_path / "data"
+    path.write_bytes(b"ok")
+    path.chmod(0o644)
+    row = dict(path="data", size=2, sha256=hashlib.sha256(b"ok").hexdigest(), mode=0o644)
+    assert package_runtime._files(tmp_path, [row]) == {"data"}
+    for table in (
+        [],
+        [row, row],
+        [dict(row, sha256="0" * 64)],
+        [dict(row, size=3)],
+        [dict(row, mode=0o600)],
+        [dict(row, path="../data")],
+    ):
+        with pytest.raises(ValueError):
+            package_runtime._files(tmp_path, table)

@@ -305,3 +305,67 @@ def test_offline_parser_has_no_runtime_imports(tmp_path):
         ],
         check=True,
     )
+
+
+def test_launch_inputs_bound_to_provider_defaults(tmp_path):
+    """只能从定义关联的已登记默认制品取得环境申请，替换引用或内容均失败。"""
+    from ghrah_service_manager.runtime_plan import _settings
+
+    definition = """kind = "service"
+schema = 2
+id = "subject"
+provider = "project"
+service_kind = "project"
+entry.artifact = "wheel"
+entry.loader = {id = "python-module", schema = 1, options = {module = "example.receiver"}}
+schemes.probe = {contract = "example/v1", actions = ["read"]}
+config.defaults_artifact = "defaults"
+"""
+    defaults = 'launch_inputs = {schema = 1, environment = ["GHRAH_SUBJECT_LOG_LEVEL"]}'
+    reference = _component(
+        tmp_path,
+        "ghrah-subject",
+        {
+            "spec": ("subject.toml", "assets", "ghrah-service", definition),
+            "wheel": ("entry.whl", "package", "wheel", "..."),
+            "defaults": ("default.toml", "assets", "toml-defaults", defaults),
+            "other": ("other.toml", "assets", "toml-defaults", defaults),
+        },
+    )
+    files = ReleaseFiles(tmp_path, {"ghrah-subject": reference})
+    base = "components/ghrah-subject/"
+    item = {
+        "definition": {
+            "component": "ghrah-subject",
+            "path": base + "subject.toml",
+            "id": "subject",
+        },
+        "provider": "project",
+        "kind": "project",
+        "entry": {
+            "type": "python-module",
+            "path": base + "entry.whl",
+            "module": "example.receiver",
+        },
+        "configuration": {"defaults_artifact": base + "default.toml"},
+        "schemes": {"probe": {"contract": "example/v1", "actions": ["read"]}},
+        "settings": {},
+        "bindings": {},
+        "imports": {},
+        "dependencies": {},
+        "projections": [],
+    }
+    plan = {"services": {"receiver": item}, "templates": {}, "access": []}
+    check_services(plan, files)
+    owner = {
+        "launch": {"module": item["entry"]["module"]},
+        "definition": ("ghrah-subject", "subject"),
+    }
+    assert _settings("receiver", item, owner, files, {}) == {}
+    assert owner["launch_keys"] == ("GHRAH_SUBJECT_LOG_LEVEL",)
+    item["configuration"]["defaults_artifact"] = base + "other.toml"
+    with pytest.raises(ValueError, match="defaults_artifact"):
+        check_services(plan, files)
+    (tmp_path / base / "default.toml").write_text(defaults + "\n")
+    with pytest.raises(ValueError, match="摘要"):
+        ReleaseFiles(tmp_path, {"ghrah-subject": reference})

@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "仅使用服务设置",
+      "settings": {"data_dir": "data"},
+      "environment": {},
+      "expected": {"database": "data/project.sqlite3", "project_data_root": "data/projects", "log_level": "INFO"}
+    },
+    {
+      "name": "环境键与相对路径",
+      "settings": {},
+      "environment": {
+        "GHRAH_SUBJECT_DB_PATH": "data/other.db",
+        "GHRAH_SUBJECT_PROJECT_DEFAULT_ROOT_LOCATOR_TEMPLATE": "projects/{project_id}",
+        "GHRAH_SUBJECT_WORKSPACE_ROOT": "workspace",
+        "GHRAH_SUBJECT_ABILITY_INSTALL_ROOT": "abilities",
+        "GHRAH_SUBJECT_AGENTCONF_DB_PATH": "models.db",
+        "GHRAH_SUBJECT_LOG_LEVEL": "warning"
+      },
+      "expected": {
+        "database": "data/other.db", "project_data_root": "projects",
+        "managed_workspace_root": "workspace", "ability_install_root": "abilities",
+        "agentconf_db_path": "models.db", "log_level": "WARNING"
+      }
+    },
+    {
+      "name": "两个输入指向同一个文件",
+      "settings": {"data_dir": "data"},
+      "environment": {"GHRAH_SUBJECT_DB_PATH": "./data/project.sqlite3"},
+      "expected": {"database": "data/project.sqlite3"}
+    },
+    {
+      "name": "数据库路径冲突",
+      "settings": {"data_dir": "data"},
+      "environment": {"GHRAH_SUBJECT_DB_PATH": "other.db"},
+      "error": "冲突"
+    },
+    {
+      "name": "缺少数据库路径",
+      "settings": {},
+      "environment": {},
+      "error": "须确定 Subject 数据库文件"
+    },
+    {
+      "name": "禁止远程模板",
+      "settings": {"data_dir": "data"},
+      "environment": {"GHRAH_SUBJECT_PROJECT_DEFAULT_ROOT_LOCATOR_TEMPLATE": "file://other/projects/{project_id}"},
+      "error": "必须使用本机文件路径"
+    },
+    {
+      "name": "日志级别无效",
+      "settings": {"data_dir": "data"},
+      "environment": {"GHRAH_SUBJECT_LOG_LEVEL": "invalid"},
+      "error": "不是有效的日志级别"
+    }
+  ]
+}
