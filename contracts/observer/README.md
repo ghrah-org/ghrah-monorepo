@@ -5,7 +5,7 @@
 | 制品 | 使用入口 | 最低接口与依赖 |
 | --- | --- | --- |
 | `ghrah-observer-client==0.1.0` | `from ghrah_observer_client import publish_ui` | `ghrah.observer.registry/v1` 受管登记，Python 3.15，`ghrah-kernel==0.1.0a0` |
-| `@ghrah/observer-web@0.1.0` | `import type { ObserverHost } from "@ghrah/observer-web/host"` | `ObserverHostVersion = 1`，TypeScript 严格模式和 DOM 类型，样本锁定 TypeScript 5.9.3 |
+| `@ghrah/observer-web@0.2.0` | `import type { ObserverHost } from "@ghrah/observer-web/host"` | `ObserverHostVersion = 1`，TypeScript 严格模式和 DOM 类型，样本锁定 TypeScript 5.9.3 |
 
 ## 构建和验收
 
@@ -43,6 +43,47 @@ pnpm --dir sample test
 
 Kernel 的远端拒绝、传输异常和取消沿调用链返回。已取得的句柄在退出时关闭，关闭时的远端错误或系统错误只写日志。旧调用方可继续从 `ghrah_observer_backend.publication` 导入。客户端只提供这一兼容子包，与完整后端安装在同一环境时不覆盖后端文件。卸载客户端后，后端自带的旧模块仍可使用。检查完整服务是否可用时，不能仅凭顶层命名空间存在作判断。
 
-## Web 接入边界
+## 登记桌面应用
 
-类型包仅导出 `./host` 的声明。需要 Vue 的构件从宿主的 `/shell/vue.js` 共用运行时。宿主版本是编译约定，运行时仍要逐次判断 `offer`、`quote` 和 `hosting`。缺少借用能力时，最小应用保留只读预览。v1 没有授予任意本机文件读写权限，也没有约定桌面应用的版本协商字段。
+应用先用现有的 `register` 发布 Web 根构件。组合方把应用的 `ObserverApplication` 要求写入 Observer 配置的 `desktop_applications`，键为构件名。Observer 只接受已有资源目录的根构件。部署前可用[最小应用的配置样本](sample/publication.json)核对身份。示例中 `desktop_*` 是 Observer 的配置，`configuration` 和 `arguments` 是发布方输入，三者分开传递。
+
+例如以下组合允许 `probe` 显示标签，未授权接纳其他应用的选区，因此仍可启动并只读预览。
+
+```toml
+[settings.observer]
+desktop_tabs = ["probe"]
+
+[settings.observer.desktop_applications.probe]
+title = "示例预览"
+minimumHost = 1
+required = ["tabs"]
+optional = ["quote"]
+```
+
+| 应用请求 | 组合方许可 | 使用方式 |
+| --- | --- | --- |
+| `tabs` | `desktop_tabs` | 根视图用 `host.setTabLabel?.(name)` 更新自己的标签。默认单内容窗口 |
+| `offer` | `desktop_lenders` | 当前内容的接收端用 `host.offer` 登记，卸载或更换目标时调用返回的撤回函数 |
+| `quote` | `desktop_borrow_hosts` | 用户借入内容后，根视图用 `host.quote?.(selectedText)` 只提交当前选区 |
+| `textFiles` | `desktop_files` | 根视图用 `host.files` 打开、保存或释放用户授权的文档 |
+
+新应用的借出与接纳均要求已获得 `tabs`。两端必须属于不同的实例。非当前标签或断线时无法写入草稿。归还、撤回或接收端替换后旧回调失效。标签授权不会自动带来文件权限。文件接口、标签命名和引用方法不向子插槽传递。允许借出的内容子树可由实际输入框登记接收端。
+
+当前宿主接口版本为 1。超过该版本或缺少必需能力时，入口及其子树不进入桌面。可选能力不满足时只省去该能力。只有实际登记的发布身份才能启动，目录出现时不预加载脚本。撤回后窗口与本次挂载的授权一并失效，重新发布需重新启动。桌面专用入口不会出现在普通页。类型包只导出 `./host` 的声明，使用 Vue 的构件从 `/shell/vue.js` 共享运行时。
+
+## 文件能力与降级
+
+`textFiles` 表示支持用户选择的文本文件，不能据此假定有原位写入权限。应用应检查以下运行时结果。
+
+- 缺少 `host.files` 时禁用对应操作并给出说明。可用时，`mode` 指示原生桥 `native`、浏览器选择器 `browser` 或下载副本 `download`。原生桥缺失时回到可用的浏览器方式。
+- `inputOnly` 为真时用文件输入框获取 `File`，交给 `open(file)`。其他情况下使用 `open()`。文档只包含名称、原文和可尝试原位保存的标记。
+- 用 `save(doc, raw, false)` 保存，另存时传 `true`。当 `copyOnly` 为真且文档没有写入句柄时，按钮应明确显示下载副本。取消或下载只返回 `undefined`，应用需保留未保存状态。成功后保管新文档并 `release` 旧对象。
+- 只能交回同一挂载取得的原始文档对象。复制、跨标签或释放后再保存会被拒绝。挂载撤回会释放所有剩余令牌，迟到的打开结果也会释放。已发出的原生写入仍以宿主实际回执为准。
+
+接口不会传递本机路径、原生令牌或浏览器句柄给构件。应用模块和壳仍在同一 JavaScript 环境执行，组合方须核验可信制品。此接口不隔离恶意同源脚本。
+
+## 旧组合兼容
+
+旧配置未提供 `desktop_applications` 且未选入 `text-editor` 资源时，登记一个内置兼容入口。显式空表可关闭它。独立应用通过已登记模块地址加载，内置兼容模块仍随旧四文件壳构建。旧根构件继续沿用标签和借还许可，桌面设置始终为单内容窗口。
+
+桌面快照的 `applications` 按精确发布给出标题、标签和文件许可，借出、接纳仍由 `lenders` 和 `hosts` 列出。新壳可读旧版 `editor` 快照，拒绝同一快照并存两套声明。旧壳不认识新字段，升级或回退时应配套切换后端与壳。

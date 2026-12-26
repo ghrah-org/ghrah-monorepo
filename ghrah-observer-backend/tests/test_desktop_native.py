@@ -8,6 +8,7 @@ from uuid import UUID
 
 import pytest
 from ghrah_observer_backend.catalog import Catalog, Node
+from ghrah_observer_backend.desktop.applications import BUNDLED_EDITOR, Applications
 from ghrah_observer_backend.desktop.changes import Create, Lend, MoveContent, SplitContent
 from ghrah_observer_backend.desktop.native import (
     Inventory,
@@ -19,7 +20,7 @@ from ghrah_observer_backend.desktop.native import (
     WindowEvent,
 )
 from ghrah_observer_backend.desktop.protocol import dispatch, encode, structure
-from ghrah_observer_backend.desktop.state import EDITOR, Action, Command, Desktop, Rejection
+from ghrah_observer_backend.desktop.state import Action, Command, Desktop, Rejection
 from ghrah_observer_backend.desktop.topology import Role, Topology
 from ghrah_observer_backend.desktop.tree import Location
 
@@ -36,7 +37,12 @@ RESULT = WindowEvent(2, Operation.MAP, 2, "Blender Render")
 
 
 def _desktop():
-    return Desktop(CATALOG, native_entries=frozenset({ENTRY}), lenders=frozenset({"room", "gui"}))
+    return Desktop(
+        CATALOG,
+        applications=Applications((BUNDLED_EDITOR,)),
+        native_entries=frozenset({ENTRY}),
+        lenders=frozenset({"room", "gui"}),
+    )
 
 
 def _command(desktop, action, target):
@@ -246,14 +252,14 @@ def test_revoke_publication_while_room_is_on_loan(opened):
     _start(other)
     assert other.observe(app, Signal.EXITED) == STALE
     assert _command(desktop, Action.LAUNCH, WEB.publication) is None
-    assert _command(desktop, Action.LAUNCH, EDITOR) is None
+    assert _command(desktop, Action.LAUNCH, BUNDLED_EDITOR.entry) is None
     snap = desktop.snapshot()
     tree = snap.topology
     _, room, editor = tree.instances
     (tab,) = tree.owned_by(room.id, Role.CONTENT)
     source = tree.attachment.parent_of(tab)
     destination = Location(tree.windows_of(editor.id)[0], "guest")
-    assert snap.allowed == frozenset({(WEB.publication, EDITOR)})
+    assert snap.allowed == frozenset({(WEB.publication, BUNDLED_EDITOR.entry)})
     for action, target in (
         (Create.TAB, main),
         (Create.WINDOW, app),
@@ -305,7 +311,7 @@ def test_invalid_session_or_event_cannot_publish_partial_structures(opened):
     desktop, _, _, _ = opened
     snap = desktop.snapshot()
     with pytest.raises(ValueError):
-        Desktop(CATALOG, native_entries=frozenset({EDITOR}))
+        Desktop(CATALOG, native_entries=frozenset({BUNDLED_EDITOR.entry}))
     with pytest.raises(ValueError):
         replace(snap, sessions=())
     with pytest.raises(ValueError):

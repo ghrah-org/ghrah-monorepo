@@ -6,12 +6,12 @@ from enum import StrEnum
 from uuid import uuid4
 
 from ..catalog import Catalog
+from .applications import Application, Applications
 from .changes import Candidate, Create, Lend, MoveContent, Return, SplitContent, StaleTargetError
 from .native import NativeFact, NativeSession
 from .topology import Role, Topology
 
 PREFERENCES = "@preferences"
-EDITOR = "@editor"
 
 
 class Action(StrEnum):
@@ -48,10 +48,9 @@ class Snapshot:
     catalog: Catalog
     revision: int
     topology: Topology
-    lenders: frozenset[str] = frozenset()
+    applications: tuple[Application, ...] = ()
     native_entries: frozenset[str] = frozenset()
     sessions: tuple[NativeSession, ...] = ()
-    borrow_hosts: frozenset[str] = frozenset()
     borrow_programs: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
@@ -84,40 +83,23 @@ class Snapshot:
         return next((s for s in self.sessions if s.instance == instance), None)
 
     @property
+    def lenders(self) -> frozenset[str]:
+        """允许提供当前选区接收端的精确根发布。"""
+        return frozenset(a.entry for a in self.applications if "offer" in a.capabilities)
+
+    @property
     def allowed(self) -> frozenset[tuple[str, str]]:
-        """将发行版允许的来源绑定到本次目录中的精确根发布和接纳入口。"""
-        sources = frozenset(
-            n.publication
-            for n in self.catalog.nodes
-            if n.parent is None
-            and n.component in self.lenders
-            and n.publication not in self.native_entries
-        )
-        hosts = set(self.hosts)
-        if self.lenders:
-            hosts.add(EDITOR)
-        return frozenset((source, host) for source in sources for host in hosts)
+        """只有不同应用之间可以借还。"""
+        hosts = self.hosts
+        return frozenset((s, h) for s in self.lenders for h in hosts if s != h)
 
     @property
     def hosts(self) -> frozenset[str]:
-        """发行版显式允许接纳 Room 的外部窗口入口。"""
-        nodes = {
-            n.publication
-            for n in self.catalog.nodes
-            if n.parent is None
-            and n.component in self.borrow_hosts
-            and n.publication not in self.native_entries
-        }
-        programs = {
-            program.publication
-            for program in self.catalog.programs
-            if program.title in self.borrow_programs
-        }
-        return frozenset(nodes | programs)
-
-
-def _available(catalog: Catalog) -> set[str]:
-    return catalog.roots | {PREFERENCES, EDITOR}
+        """接纳能力与文件、标签能力分别授权。"""
+        programs = {p.publication for p in self.catalog.programs if p.title in self.borrow_programs}
+        return frozenset(
+            programs | {a.entry for a in self.applications if "quote" in a.capabilities}
+        )
 
 
 class Desktop:
@@ -127,6 +109,7 @@ class Desktop:
         self,
         catalog: Catalog,
         *,
+        applications: Applications = Applications(),
         lenders: frozenset[str] = frozenset(),
         tabbed: frozenset[str] = frozenset(),
         native_entries: frozenset[str] = frozenset(),
@@ -137,26 +120,31 @@ class Desktop:
             raise ValueError("原生入口必须是当前目录中的精确根发布")
         if any(p.publication not in native_entries for p in catalog.programs):
             raise ValueError("选装程序必须绑定适配器")
-        # 借出与接纳依赖普通窗口的 tabs / guest 槽。单独允许标签不授予借还权限。
-        self._tabbed = frozenset(tabbed) | lenders | borrow_hosts
+        self._applications = applications
+        self._tabs, self._lenders, self._hosts = tabbed, lenders, borrow_hosts
+        catalog = catalog.excluding(applications.incompatible)
         self._snapshot = Snapshot(
             catalog,
             0,
             Topology(uuid4().hex, (), (), {}),
-            frozenset(lenders),
-            frozenset(native_entries),
-            borrow_hosts=borrow_hosts,
+            self._resolve(catalog, native_entries),
+            native_entries,
             borrow_programs=borrow_programs,
         )
+
+    def _resolve(self, catalog: Catalog, native: frozenset[str]) -> tuple[Application, ...]:
+        return self._applications.resolve(catalog, native, self._tabs, self._lenders, self._hosts)
+
+    def _available(self, catalog: Catalog) -> set[str]:
+        return catalog.roots | {PREFERENCES} | {a.entry for a in self._applications.bundled}
 
     def snapshot(self) -> Snapshot:
         """读取已提交的结构，不执行回收或任何命令。"""
         return self._snapshot
 
     def _has_tabs(self, entry: str) -> bool:
-        return entry == EDITOR or any(
-            n.publication == entry and n.parent is None and n.component in self._tabbed
-            for n in self._snapshot.catalog.nodes
+        return any(
+            a.entry == entry and "tabs" in a.capabilities for a in self._snapshot.applications
         )
 
     def _commit(
@@ -167,16 +155,17 @@ class Desktop:
         active = tuple(sessions.values())
         if changed or catalog.revision != current.catalog.revision or active != current.sessions:
             entries = current.native_entries
+            resolved = current.applications
             if catalog.revision != current.catalog.revision:
                 entries = entries.intersection(catalog.roots)
+                resolved = self._resolve(catalog, entries)
             self._snapshot = Snapshot(
                 catalog,
                 current.revision + int(changed),
                 topology if changed else current.topology,
-                current.lenders,
+                resolved,
                 entries,
                 active,
-                current.borrow_hosts,
                 current.borrow_programs,
             )
 
@@ -204,7 +193,8 @@ class Desktop:
         current = self._snapshot
         if catalog.revision <= current.catalog.revision:
             return
-        available = _available(catalog)
+        catalog = catalog.excluding(self._applications.incompatible)
+        available = self._available(catalog)
         topology = current.topology
         removed = {app.id for app in topology.instances if app.entry not in available}
         if removed:
@@ -234,7 +224,7 @@ class Desktop:
 
     def _launch(self, candidate: Candidate, entry: str, sessions: dict[str, NativeSession]) -> None:
         snapshot = self._snapshot
-        if entry not in _available(snapshot.catalog) or any(
+        if entry not in self._available(snapshot.catalog) or any(
             app.entry == entry for app in snapshot.topology.instances
         ):
             raise StaleTargetError

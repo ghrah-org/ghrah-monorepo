@@ -6,10 +6,12 @@ import { useEntries, type Entry } from "./entries.ts";
 import { application } from "./frame.ts";
 import { language, t } from "./locale.ts";
 import { usePreferences } from "./preferences.ts";
-import { TextEditor } from "./editor.ts";
+import { loadApplication } from "./loader.ts";
+import { textFiles } from "./files.ts";
+import type { MountHost } from "../view-host.ts";
 import { useLoans } from "./loans.ts";
 import type { ObserverOffer } from "../host-contract.ts";
-import { activeNodes, editor } from "./protocol.ts";
+import { activeNodes } from "./protocol.ts";
 import { waiting } from "./native.ts";
 import { useSession } from "./session.ts";
 import { useWindows } from "./windows.ts";
@@ -30,9 +32,10 @@ function statusMessage(session: Session) {
   ]);
 }
 
-function useContent(session: Session, loans: ReturnType<typeof useLoans>, selected: Map<string, string>) {
+function useContent(session: Session, loans: ReturnType<typeof useLoans>, selected: Map<string, string>,
+  labels: Map<string, string>) {
   const base = createHost(session.api);
-  const views = useViews(base, t);
+  const views = useViews(base, t, loadApplication);
   watch(session.snapshot, snapshot => views.update(snapshot ? activeNodes(snapshot) : [], snapshot?.desktop,
     new Set(snapshot?.apps.flatMap(app => app.contents.map(content => content.id)))),
     { immediate: true, flush: "sync" });
@@ -45,21 +48,25 @@ function useContent(session: Session, loans: ReturnType<typeof useLoans>, select
     setup(props) {
       const containingWindow = () => session.snapshot.value?.windows.find(win =>
         win.tabs.some(tab => tab.id === props.contentId));
-      const host = Object.freeze({
+      const grant = session.snapshot.value!.applications.get(props.entry)!;
+      const host = Object.freeze<MountHost>({
         ...base, contentId: props.contentId,
         get borrowed() {
           return session.snapshot.value?.windows.some(win => win.guest?.surface === props.contentId);
         },
-        get hosting() {
-          return !!containingWindow()?.guest;
-        },
-        quote(text: string) {
+        setTabLabel: grant.tabs ? name => {
+          if (name) labels.set(props.contentId, name);
+          else labels.delete(props.contentId);
+        } : undefined,
+        openFiles: grant.files ? lifetime => textFiles(window, lifetime) : undefined,
+        get hosting() { return !!containingWindow()?.guest; },
+        get quote() {
           const win = containingWindow();
-          if (!win?.guest) return false;
-          const accept = loans.quote(win.guest, props.contentId, () => selected.get(win.id));
-          return accept ? accept(text) : false;
+          if (!win?.guest || !session.writable.value) return undefined;
+          return loans.quote(win.guest, props.contentId, () => selected.get(win.id));
         },
-        offer: (value: ObserverOffer) => loans.offer(props.contentId, value),
+        offer: session.snapshot.value!.lenders.includes(props.entry)
+          ? (value: ObserverOffer) => loans.offer(props.contentId, value) : undefined,
       });
       return () => {
         const node = session.snapshot.value?.nodes.find(n => n.publication === props.entry);
@@ -108,11 +115,10 @@ export const Desktop = defineComponent({
     const { session, wm, entries, controls, selected, windows } = useDesktop();
     const settings = usePreferences();
     const loans = useLoans(session);
-    const Content = useContent(session, loans, selected);
     const labels = reactive(new Map<string, string>());
+    const Content = useContent(session, loans, selected, labels);
     return () => {
       const list = entries.value;
-      const byWindow = new Map(windows.value.map(win => [win.id, win]));
       const byEntry = new Map(list.map(item => [item.key, item]));
       const active = list.find(item => item.frame && item.frame.id === wm.front.value);
       const connected = session.status.value === "connected";
@@ -126,24 +132,17 @@ export const Desktop = defineComponent({
           // 先更新所有窗口目标，再移动独立内容。移入新窗和归还时复用同一份组件状态。
           h(Fragment, windows.value.map(win =>
             application(byEntry.get(win.entry)!, win, wm, selected, session.send, session.writable.value,
-              !win.single && ((win.entry === editor && session.snapshot.value?.lenders.length) || (session.snapshot.value?.hosts ?? []).includes(win.entry))
+              !win.single && session.snapshot.value?.hosts.includes(win.entry)
+                && (win.guest || session.snapshot.value.lenders.some(key => key !== win.entry))
                 ? loans.toolbar(win) : null, labels))),
           h(Fragment, list.flatMap(item => item.app?.contents.map(tab => {
             const parent = tab.source?.parent;
-            const guest = parent ? byWindow.get(parent)?.guest : undefined;
             const unavailable = !!tab.loan && !loans.recipient(tab.loan);
             const hidden = tab.loan ? unavailable : !parent || selected.get(parent) !== tab.id;
             const to = tab.loan ? "#obs-guest-" + tab.loan.destination.parent
               : parent ? "#obs-slot-" + parent : "#obs-parked";
             const view = item.node ? h(Content, { entry: item.key, contentId: tab.id })
-              : item.key === editor ? h(TextEditor, {
-                label: (name?: string) => {
-                  if (name) labels.set(tab.id, name);
-                  else labels.delete(tab.id);
-                },
-                binding: guest?.binding, disabled: !session.writable.value,
-                quote: guest ? loans.quote(guest, tab.id, () => selected.get(guest.destination.parent)) : undefined,
-              }) : settings.render();
+              : settings.render();
             return h(Teleport, { key: tab.id, to }, [
               unavailable && h("p", { class: "obs-empty", role: "status" }, t.withdrawn),
               h("div", { class: "obs-view", "data-content": tab.id, hidden, inert: hidden },

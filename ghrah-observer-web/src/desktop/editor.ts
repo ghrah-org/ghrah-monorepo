@@ -1,20 +1,20 @@
 import { computed, defineComponent, h, onUnmounted, ref, shallowRef, watch, type PropType } from "vue";
-import { localFiles, plainText, serializeText, type DocumentFile } from "./files.ts";
+import type { ObserverHost, ObserverDocument } from "../host-contract.ts";
+import { plainText, serializeText } from "./files.ts";
 import { t } from "./locale.ts";
 
 /** 本地文本由本标签持有。用户点击时仅传递选区，组件不接收来源应用的宿主句柄。 */
 export const TextEditor = defineComponent({
   props: {
-    quote: Function as PropType<(text: string) => boolean>,
-    binding: String,
-    disabled: Boolean,
-    label: { type: Function as PropType<(label?: string) => void>, required: true },
+    host: { type: Object as PropType<ObserverHost>, required: true },
   },
   setup(props) {
     const input = ref<HTMLTextAreaElement>();
     const picker = ref<HTMLInputElement>();
-    const files = localFiles(window);
-    const file = shallowRef<DocumentFile>();
+    const { host } = props;
+    if (!host.files) return () => h("p", { role: "status" }, t.filesUnavailable);
+    const files = host.files;
+    const file = shallowRef<ObserverDocument>();
     const text = ref("");
     const original = computed(() => plainText(file.value?.raw ?? ""));
     const dirty = computed(() => text.value !== original.value);
@@ -23,7 +23,7 @@ export const TextEditor = defineComponent({
     const selected = ref(false);
     const notice = ref("");
     const name = computed(() => file.value?.name || t.untitled);
-    const copy = computed(() => files.copyOnly && !file.value?.handle);
+    const copy = computed(() => files.copyOnly && !file.value?.writable);
 
     function preventLoss(event: BeforeUnloadEvent) {
       event.preventDefault();
@@ -33,10 +33,10 @@ export const TextEditor = defineComponent({
       if (changed) window.addEventListener("beforeunload", preventLoss);
       else window.removeEventListener("beforeunload", preventLoss);
     });
-    watch([name, dirty], () => props.label((dirty.value ? "• " : "") + name.value), { immediate: true });
+    watch([name, dirty], () => host.setTabLabel?.((dirty.value ? "• " : "") + name.value), { immediate: true });
     onUnmounted(() => {
       disposed = true;
-      props.label();
+      host.setTabLabel?.();
       files.release(file.value);
       window.removeEventListener("beforeunload", preventLoss);
     });
@@ -88,9 +88,9 @@ export const TextEditor = defineComponent({
       const el = input.value;
       selected.value = !!el && el.selectionEnd > el.selectionStart;
     }
-    watch(() => props.binding, () => { notice.value = ""; update(); });
+    watch(() => host.hosting, () => { notice.value = ""; update(); });
     return () => {
-      const quote = props.quote;
+      const quote = host.quote;
       return h("div", { class: "obs-editor", onKeydown: shortcut }, [
         h("div", [
           files.inputOnly && h("input", { ref: picker, type: "file", hidden: true,
@@ -104,7 +104,7 @@ export const TextEditor = defineComponent({
           h("strong", { title: name.value }, name.value),
           h("span", { role: "status" }, notice.value || (dirty.value ? t.modified : "")),
           quote && h("button", {
-            disabled: busy.value || !selected.value || props.disabled,
+            disabled: busy.value || !selected.value,
             onClick() {
               const el = input.value;
               if (!el) return;

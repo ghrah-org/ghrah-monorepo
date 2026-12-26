@@ -9,3 +9,9 @@ host.quote("选区");
 host.readFile("/private.txt");
 // @ts-expect-error 网关方法受限。
 host.request("/settings", "DELETE");
+// @ts-expect-error 未协商文件能力前不能调用。
+host.files.open();
+// @ts-expect-error 保存不能接受任意路径。
+host.files?.save("/private.txt", "正文", false);
+// @ts-expect-error 不能给其他标签指定标题。
+host.setTabLabel?.("另一个标签", "名称");

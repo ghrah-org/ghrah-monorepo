@@ -65,14 +65,15 @@ test("拒绝未知协议和跨桌面回执", () => {
 
 test("跨实例保持桌面 main 顺序，不能从应用分组或实体创建顺序推断", () => {
   const other = { entry: "@preferences", id: "a".repeat(32) };
-  const empty = { ...win, id: "b".repeat(32), publication: other.entry, owner: other.id };
+  const empty = { ...single, id: "b".repeat(32), publication: other.entry, owner: other.id };
+  const settings = { ...first, id: "c".repeat(32), publication: other.entry, owner: other.id };
   const children = [single.id, empty.id, win.id];
   const snapshot = decode({
     apps: [...valid.apps, other],
-    surfaces: [...valid.surfaces, empty],
-    slots: [{ ...main, children }, tabs, content],
+    surfaces: [...valid.surfaces, empty, settings],
+    slots: [{ ...main, children }, tabs, content, { parent: empty.id, slot: "content", children: [settings.id] }],
   })!;
   assert.deepEqual(snapshot.windows.map(w => w.id), children);
   assert.deepEqual(snapshot.apps[0]!.windows.map(w => w.id), [single.id, win.id]);
-  assert.deepEqual(snapshot.apps[1]!.windows[0]!.tabs, []);
+  assert.equal(snapshot.apps[1]!.windows[0]!.single, true);
 });

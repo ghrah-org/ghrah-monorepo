@@ -61,8 +61,8 @@ function mountKeys(nodes: readonly PublishedNode[], epoch?: string) {
   return keys;
 }
 
-export function useViews(defaultHost: ObserverHost, labels: ViewLabels) {
-  const modules = moduleCache();
+export function useViews(defaultHost: ObserverHost, labels: ViewLabels, load?: Parameters<typeof moduleCache>[0]) {
+  const modules = moduleCache(load);
   const children = shallowRef(childrenByParent([]));
   let keys = mountKeys([]);
   const mounted = new Set<{ key: string; content?: string; dispose: () => void }>();
@@ -71,10 +71,11 @@ export function useViews(defaultHost: ObserverHost, labels: ViewLabels) {
   const Instance = defineComponent({
     props: {
       base: { type: Object as PropType<ObserverHost>, required: true },
+      root: Boolean,
       mount: { type: String, required: true },
     },
     setup(props, { slots }) {
-      const { host, dispose } = viewHost(props.base);
+      const { host, dispose } = viewHost(props.base, props.root);
       const entry = { key: props.mount, content: host.contentId, dispose };
       mounted.add(entry);
       onBeforeUnmount(() => { mounted.delete(entry); dispose(); });
@@ -115,7 +116,7 @@ export function useViews(defaultHost: ObserverHost, labels: ViewLabels) {
       child.slot, (props: unknown) => render(child, props, host),
     ]));
     return h(ViewBoundary, { key, message: labels.viewFailed(node.id), retry: labels.retry }, {
-      default: () => h(Instance, { base: host, mount: key }, {
+      default: () => h(Instance, { base: host, root: !node.parent, mount: key }, {
         default: (scoped: ObserverHost) =>
           h(state.component, { host: scoped, ...(scope === undefined ? {} : { scope }) }, slots),
       }),

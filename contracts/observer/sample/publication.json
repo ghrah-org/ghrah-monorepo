@@ -1,6 +1,15 @@
 {
   "registry": "ghrah.observer.registry/v1",
   "host": 1,
+  "desktop_tabs": ["probe"],
+  "desktop_applications": {
+    "probe": {
+      "title": "示例预览",
+      "minimumHost": 1,
+      "required": ["tabs"],
+      "optional": ["quote"]
+    }
+  },
   "configuration": {
     "observer_publication": {
       "path": "/observer",

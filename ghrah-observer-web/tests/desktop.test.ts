@@ -71,3 +71,17 @@ test("十个命令的共用样例保留完整参数，并绑定本连接的序�
     assert.deepEqual(decoded, { ...command, ...version, request });
   });
 });
+
+test("应用清单必须精确覆盖已发布的 Web 根，不能绕过许可或混入旧标记", () => {
+  const [item] = sample.applications;
+  for (const applications of [
+    [], [item, item], [{ ...item, entry: child.publication }], [{ ...item, files: "yes" }],
+    [{ ...item, tabs: false }], [{ ...item, module: "/shell/app.js" }], [{ ...item, entry: "@preferences" }],
+  ]) assert.equal(decode({ ...sample, applications }), null);
+  assert.equal(decode({ ...sample, editor: true }), null);
+  const { applications, ...legacy } = sample;
+  const old = decode({ ...legacy, editor: true })!;
+  assert.ok(old.applications.get("@editor")?.files);
+  assert.equal(old.applications.get(root.publication)?.files, false);
+  assert.equal(decode({ ...legacy, editor: false })?.applications.has("@editor"), false);
+});

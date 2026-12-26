@@ -11,6 +11,7 @@ from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.provider import Provider
 from ghrah_kernel.worker import connect_worker
 
+from ..desktop.applications import applications
 from ..linux.blender import programs
 from ..registry import Registry
 from ..routing.facades.registry import RegistryFacade
@@ -48,11 +49,32 @@ async def run() -> None:
         }
         if any(not isinstance(key, str) or not key.strip() for key in assets):
             raise ValueError("构件标识无效")
+
+        def components(name: str) -> frozenset[str]:
+            keys = config.get(name, [])
+            if not isinstance(keys, list) or any(
+                not isinstance(key, str) or key not in assets for key in keys
+            ):
+                raise ValueError(f"{name} 必须为已配置的构件名称列表")
+            return frozenset(keys)
+
+        tabs = components("desktop_tabs")
+        lenders = components("desktop_lenders")
+        hosts = components("desktop_borrow_hosts")
+        desktop = applications(
+            config,
+            frozenset(assets),
+            tabs=tabs,
+            lenders=lenders,
+            hosts=hosts,
+            files=components("desktop_files"),
+        )
         registry = Registry(
             worker.caller,
             assets,
             config.get("placements"),
             config.get("observer_publications"),
+            applications=desktop,
             rpc_request_actions=config.get("rpc_request_actions", {}),
         )
         for component in config.get("observer_publications", {}):
@@ -62,14 +84,6 @@ async def run() -> None:
         administrator = config["administrator"]
         if not isinstance(administrator, str) or not administrator.strip():
             raise ValueError("Observer 管理主体无效")
-
-        def components(name: str) -> frozenset[str]:
-            keys = config.get(name, [])
-            if not isinstance(keys, list) or any(
-                not isinstance(key, str) or key not in assets for key in keys
-            ):
-                raise ValueError(f"{name} 必须为已配置的构件名称列表")
-            return frozenset(keys)
 
         launchers = programs(config.get("desktop_blender"))
         borrow_programs = config.get("desktop_borrow_programs", [])
@@ -81,10 +95,10 @@ async def run() -> None:
             registry,
             shell,
             theme_css,
-            tabbed=components("desktop_tabs"),
-            lenders=components("desktop_lenders"),
+            tabbed=tabs,
+            lenders=lenders,
             programs=launchers,
-            borrow_hosts=components("desktop_borrow_hosts"),
+            borrow_hosts=hosts,
             borrow_programs=frozenset(borrow_programs),
         )
         runner = web.AppRunner(app, shutdown_timeout=0.25)

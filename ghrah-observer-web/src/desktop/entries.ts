@@ -1,6 +1,7 @@
 import { computed } from "vue";
+import { bundledTitle } from "./loader.ts";
 import { t } from "./locale.ts";
-import { editor, preferences, type PublishedNode } from "./protocol.ts";
+import { preferences, type PublishedNode } from "./protocol.ts";
 import type { Frame } from "./windows.ts";
 import type { DesktopSnapshot, Instance } from "./topology.ts";
 
@@ -29,10 +30,10 @@ export function useEntries(current: () => DesktopSnapshot | undefined, lookup: (
     const apps = new Map(snapshot?.apps.map(app => [app.entry, app]));
     const items: Entry[] = roots.map(node => ({
       key: node.publication, node,
-      title: node.component.charAt(0).toUpperCase() + node.component.slice(1),
+      title: bundledTitle(node.publication) ?? snapshot?.applications.get(node.publication)?.title
+          ?? node.component.charAt(0).toUpperCase() + node.component.slice(1),
     }));
     if (snapshot) items.push(...snapshot.programs);
-    if (snapshot?.editor) items.push({ key: editor, title: t.editor });
     items.push({ key: preferences, title: t.settings });
     return items.map(item => {
       const app = apps.get(item.key);

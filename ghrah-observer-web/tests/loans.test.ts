@@ -60,6 +60,8 @@ test("重复借入同一内容后旧回调失效，接收端撤回或替换不�
   writable.value = true;
   assert.equal(fresh("当前选区"), true);
   withdraw();
+  links.offer(loan.surface, target);
+  assert.equal(fresh("同一对象再次登记"), false);
   links.offer(loan.surface, { ...target });
   assert.equal(fresh("已换接收端"), false);
   assert.deepEqual(received, ["首次", "当前选区"]);

@@ -8,7 +8,7 @@ const root = new URL("../../", import.meta.url);
 const text = (path: string) => readFileSync(new URL(path, root), "utf8");
 
 test("目录和桌面协议可在没有 DOM、网络和 Vue 的类型环境中独立检查", () => {
-  const sources = ["directory.ts", "desktop/protocol.ts", "desktop/native.ts", "desktop/topology.ts"]
+  const sources = ["directory.ts", "desktop/protocol.ts", "desktop/applications.ts", "desktop/native.ts", "desktop/topology.ts"]
     .map(path => fileURLToPath(new URL("../src/" + path, import.meta.url)));
   const program = ts.createProgram(sources, {
     noEmit: true, strict: true, noUncheckedIndexedAccess: true, types: [],

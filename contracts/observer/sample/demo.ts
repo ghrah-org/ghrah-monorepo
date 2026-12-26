@@ -1,6 +1,9 @@
-import type { ObserverHost, ObserverHostVersion } from "@ghrah/observer-web/host";
+import type { ObserverHost, ObserverApplication } from "@ghrah/observer-web/host";
 
-export const minimumHost: ObserverHostVersion = 1;
+export const application = {
+  title: "示例预览", minimumHost: 1, required: ["tabs"], optional: ["quote"],
+} as const satisfies ObserverApplication;
+export const minimumHost = application.minimumHost;
 
 /** 无外借 Room 时仍可展示内容，不请求文件或桌面权限。 */
 export default function Demo({ host }: { host: ObserverHost }): string {

@@ -41,6 +41,7 @@ async def serve_desktop(
     desktop = Desktop(
         catalog,
         lenders=lenders,
+        applications=registry.applications,
         tabbed=tabbed,
         native_entries=native,
         borrow_hosts=borrow_hosts,

@@ -16,6 +16,7 @@ from ghrah_kernel.rpc_requests import request_capacity
 
 from .adapters.assets import Assets
 from .adapters.targets import KernelTargets
+from .desktop.applications import Applications
 from .entity.catalog import Catalog
 from .entity.context import RegistryError
 from .entity.publication import Match, Publication
@@ -56,6 +57,7 @@ class Registry:
         descriptions: dict | None = None,
         *,
         rpc_request_actions: dict | None = None,
+        applications: Applications = Applications(),
     ) -> None:
         raw = {} if descriptions is None else descriptions
         if not isinstance(raw, dict) or not raw.keys() <= assets.keys():
@@ -66,6 +68,10 @@ class Registry:
             approved = {key: register(data, MAX_REQUEST_BODY_BYTES) for key, data in raw.items()}
         except (RegistryError, KeyError, TypeError) as exc:
             raise ValueError("受管发布描述无效") from exc
+        desktop_only = applications.desktop_only
+        if not desktop_only <= assets.keys() or desktop_only.intersection(positions):
+            raise ValueError("桌面应用必须是已配置的根构件")
+        self.applications = applications
         paths, nodes = set(), set()
         for key, descriptor in approved.items():
             if (
@@ -123,7 +129,7 @@ class Registry:
 
     def snapshot(self) -> dict[str, object]:
         """HTTP 与事件流共用当前进程的完整目录。"""
-        return self.catalog().page(self._epoch)
+        return self.catalog().excluding(self.applications.desktop_only).page(self._epoch)
 
     def _notify(self) -> None:
         for listener in self._listeners:

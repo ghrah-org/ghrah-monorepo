@@ -68,7 +68,9 @@
       ]
     }
   ],
-  "editor": true,
+  "applications": [
+    { "entry": "11111111111111111111111111111111", "title": "Room", "tabs": true, "files": false }
+  ],
   "lenders": [],
   "loans": [],
   "native": [],

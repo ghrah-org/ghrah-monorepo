@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import demo, { minimumHost } from "./demo.js";
+import demo, { application, minimumHost } from "./demo.js";
 
 const sample = JSON.parse(readFileSync(new URL("./publication.json", import.meta.url)));
 assert.equal(sample.host, minimumHost);
+assert.deepEqual(sample.desktop_applications.probe, application);
 assert.equal(sample.configuration.observer_publication.descriptor.module, "demo.js");
 const unavailable = () => assert.fail("不应调用宿主能力");
 const host = {

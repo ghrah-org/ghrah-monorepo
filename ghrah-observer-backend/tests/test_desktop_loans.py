@@ -8,9 +8,10 @@ from uuid import UUID
 
 import pytest
 from ghrah_observer_backend.catalog import Catalog, Node, Program
+from ghrah_observer_backend.desktop.applications import BUNDLED_EDITOR, Applications
 from ghrah_observer_backend.desktop.native import Operation, Signal, WindowEvent
 from ghrah_observer_backend.desktop.protocol import dispatch, encode
-from ghrah_observer_backend.desktop.state import EDITOR, Desktop
+from ghrah_observer_backend.desktop.state import Desktop
 from ghrah_observer_backend.desktop.topology import Role, Topology
 from ghrah_observer_backend.desktop.tree import Location
 
@@ -59,9 +60,11 @@ def _lend(d, key, source, dest, **args):
 
 
 def _setup():
-    d = Desktop(CATALOG, lenders=frozenset({"subject"}))
+    d = Desktop(
+        CATALOG, applications=Applications((BUNDLED_EDITOR,)), lenders=frozenset({"subject"})
+    )
     owner, home, room = _launch(d, SOURCE.publication)
-    borrower, window, _ = _launch(d, EDITOR)
+    borrower, window, _ = _launch(d, BUNDLED_EDITOR.entry)
     old = d.snapshot().topology
     t = _lend(d, room, home, window)
     assert t.ownership == old.ownership and t.surfaces == old.surfaces
@@ -112,8 +115,10 @@ def test_loan_cannot_be_bypassed_or_replayed():
 
 
 def test_editor_without_loan_permissions():
-    d = Desktop(CATALOG, tabbed=frozenset({"subject"}))
-    _, window, _ = _launch(d, EDITOR)
+    d = Desktop(
+        CATALOG, applications=Applications((BUNDLED_EDITOR,)), tabbed=frozenset({"subject"})
+    )
+    _, window, _ = _launch(d, BUNDLED_EDITOR.entry)
     _, home, room = _launch(d, SOURCE.publication)
     _lend(d, room, home, window, error="STALE_TARGET")
 
