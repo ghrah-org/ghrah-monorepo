@@ -11,6 +11,7 @@ from ghrah.ability_management.ability_settings import (
     execution_pins,
     mcp_tools,
 )
+from ghrah.ability_management.publication import resolve_publisher
 from ghrah.adapters.ability import (
     AbilityAccessAdapter,
     AbilityCatalogAdapter,
@@ -57,6 +58,7 @@ class AbilityManagement:
     """复用同一 Core 实例的权威目录和安装根。"""
 
     def __init__(self, core: Core, config: dict, handlers: BuiltinHandlers = core_tools) -> None:
+        self._publisher = resolve_publisher(config)
         install_root = config.get("ability_install_root")
         if install_root is not None and (not isinstance(install_root, str) or not install_root):
             raise ValueError("ability_install_root 必须是非空目录路径")
@@ -114,9 +116,11 @@ class AbilityManagement:
         """由 Core 向 Observer 登记自己的构件和管理 HTTP 路由。"""
         config = self._config
         if "observer_publication" in config:
-            from ghrah_observer_backend.publication import publish_ui
-
-            return await publish_ui(caller, config, args)
+            if self._publisher is None:
+                raise ProviderFault(
+                    "ACCESS_DENIED", "发行版未选择 Observer 发布", effect="NO_EFFECT"
+                )
+            return await self._publisher(caller, config, args)
         if not config.get("publish_web", False):
             return ProviderResult({"published": False}, "NO_EFFECT")
         routes = [

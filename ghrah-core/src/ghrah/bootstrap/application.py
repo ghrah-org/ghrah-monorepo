@@ -7,6 +7,7 @@ from functools import partial
 from pathlib import Path
 
 import httpx2 as httpx
+from ghrah.ability_management.publication import resolve_publisher
 from ghrah.ability_management.service import SCHEME as ABILITY_SCHEME
 from ghrah.ability_management.service import AbilityManagement
 from ghrah.adapters.agents import AgentChainQueryAdapter, AgentCommandAdapter
@@ -325,6 +326,7 @@ async def run() -> None:
         asyncio.TaskGroup() as tasks,
     ):
         config = worker.configuration
+        resolve_publisher(config)
         publish_action = "publish_ui" if "observer_publication" in config else "publish"
         database = Path(config["data_dir"]).resolve() / "core.sqlite3"
         _configure_core_logging(database.parent)

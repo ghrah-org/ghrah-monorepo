@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "call": "tool_ref",
+      "args": [{"package": "workspace", "version": "1.0.0", "member": "list"}],
+      "result": {"package": "workspace", "version": "1.0.0", "member": "list"}
+    },
+    {"call": "tool_ref", "args": [{"member": "list"}], "error": "INVALID_ARGUMENT"},
+    {"call": "identifier", "args": ["branch-01", "分支"], "result": null},
+    {"call": "identifier", "args": ["../a", "分支"], "error": "INVALID_ARGUMENT"},
+    {"call": "encode_tool_json", "args": [{"b": true, "a": "你好"}], "result": "{\"a\":\"你好\",\"b\":true}"},
+    {"call": "encoded_size", "args": ["梅"], "result": 5}
+  ]
+}

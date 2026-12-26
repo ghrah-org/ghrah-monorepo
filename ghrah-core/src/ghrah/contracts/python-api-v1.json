@@ -1,0 +1,128 @@
+{
+  "schema": 1,
+  "version": "0.3.0a0",
+  "database_schema": 46,
+  "modules": {
+    "ghrah.executor_registry": [
+      "ACTION",
+      "EXECUTE",
+      "PLAN",
+      "fields",
+      "tool_ref"
+    ],
+    "ghrah.legacy.ability.host": [
+      "AbilityHost",
+      "HostCall",
+      "HostOffer"
+    ],
+    "ghrah.legacy.ability.records": [
+      "JsonValue",
+      "MAX_TOOL_BYTES",
+      "ToolRef",
+      "encode_tool_json"
+    ],
+    "ghrah.legacy.agents.entity.managed_effects": [
+      "ManagedCallAddress"
+    ],
+    "ghrah.legacy.agents.entity.model_options": [
+      "ModelOptions"
+    ],
+    "ghrah.legacy.agents.entity.model_tool_wire": [
+      "ToolDefinition"
+    ],
+    "ghrah.legacy.agents.entity.model_usage": [
+      "TokenUsage",
+      "token_count"
+    ],
+    "ghrah.legacy.agents.entity.tool_approval": [
+      "ApprovedPlan",
+      "DirectPlan"
+    ],
+    "ghrah.legacy.agents.entity.turn_state": [
+      "ModelInput",
+      "ToolCall"
+    ],
+    "ghrah.legacy.agents.service.model_tool_wire": [
+      "call_wire",
+      "input_wire",
+      "read_chat_calls",
+      "read_inputs",
+      "read_responses_calls",
+      "read_tools",
+      "tool_body"
+    ],
+    "ghrah.legacy.chat.actor": [
+      "MAX_REPLY_BYTES",
+      "Message",
+      "ModelError",
+      "TextModel"
+    ],
+    "ghrah.legacy.errors": [
+      "CoreError"
+    ],
+    "ghrah.legacy.persistence.file_lock": [
+      "file_lock"
+    ],
+    "ghrah.legacy.validation": [
+      "encoded_size",
+      "identifier",
+      "text_value"
+    ],
+    "ghrah.message_management": [
+      "COMMIT",
+      "GET_SENT",
+      "MOUNT",
+      "SEND_FROM"
+    ],
+    "ghrah.project_runtime": [
+      "room_model_assets"
+    ],
+    "ghrah.project_runtime.contracts": [
+      "MANAGED_SEND",
+      "PROJECT_MOUNT"
+    ],
+    "ghrah.project_runtime.endpoint_token_budget": [
+      "EndpointTokenLimits",
+      "FALLBACK_OUTPUT_TOKENS"
+    ],
+    "ghrah.project_runtime.manager_contract": [
+      "ABILITY_ACTIONS",
+      "ABILITY_BIND",
+      "ABILITY_LIST",
+      "ABILITY_UPDATE_MEMBERS",
+      "ABILITY_WRITES",
+      "BRANCH_COMPACT",
+      "BRANCH_COMPACTION_STATUS",
+      "BRANCH_CONFIGURATION",
+      "BRANCH_CONFIGURATION_ACTIONS",
+      "BRANCH_CONFIGURE",
+      "BRANCH_DEFAULT",
+      "BRANCH_DIRECTORY",
+      "BRANCH_TRANSCRIPT",
+      "BRANCH_UPDATE",
+      "CHAIN_BRANCHES",
+      "CHAIN_FORK",
+      "CHAIN_READS",
+      "CHAIN_TOPOLOGY",
+      "CHAIN_TURN",
+      "TURN_ADMISSION"
+    ],
+    "ghrah.project_runtime.model_contract": [
+      "ACTION",
+      "CONTRACT",
+      "CORE_AGENT_PATH",
+      "INPUT_ACTION",
+      "MAX_INPUT_BYTES",
+      "RESULT_LEASE_SECONDS",
+      "SCHEME"
+    ],
+    "ghrah.project_runtime.provider_calls": [
+      "call_provider",
+      "provider_reference"
+    ],
+    "ghrah.project_runtime.room_model_assets": [
+      "ACTION",
+      "MOUNT"
+    ]
+  }
+}

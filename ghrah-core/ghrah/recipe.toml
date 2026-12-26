@@ -1,0 +1,43 @@
+kind = "packaging"
+schema = 3
+targets = ["linux-x86_64"]
+
+[sources.main]
+kind = "local"
+path = "."
+include = [
+    "pyproject.toml", "LICENSES/", "src/ghrah/", "core-abilities.toml",
+    "uv-build-constraints.txt",
+]
+
+[build]
+tools = ["uv", "python3.15"]
+
+[actions.wheel]
+phase = "build"
+cwd = "main"
+argv = [
+    "uv", "build", "--offline", "--no-sources", "--no-create-gitignore", "--wheel",
+    "--python", "python3.15", "--build-constraints", "uv-build-constraints.txt",
+    "--out-dir", "wheels", ".",
+]
+
+[[stage]]
+from = "main/wheels/*.whl"
+to = "lib/core/"
+
+[[stage]]
+from = "main/core-abilities.toml"
+to = "services/core-abilities.toml"
+
+[packages.ghrah-core]
+version = "0.3.0-alpha.0"
+revision = 5
+summary = "Core 执行环境和能力服务"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+requires = [{ id = "ghrah-kernel", version = "=0.1.0-alpha.0", revision = 4 }]
+files = [
+    { path = "lib/core/*.whl", name = "wheel", format = "wheel" },
+    { path = "services/core-abilities.toml", format = "ghrah-service" },
+]

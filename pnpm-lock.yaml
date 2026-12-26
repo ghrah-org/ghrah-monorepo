@@ -210,8 +210,8 @@ importers:
   ghrah-core/web:
     devDependencies:
       '@ghrah/observer-web':
-        specifier: workspace:*
-        version: link:../../ghrah-observer-web
+        specifier: file:src/vendor/observer-host-v1.tgz
+        version: file:ghrah-core/web/src/vendor/observer-host-v1.tgz
       esbuild:
         specifier: 0.25.12
         version: 0.25.12
@@ -449,6 +449,10 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
+
+  '@ghrah/observer-web@file:ghrah-core/web/src/vendor/observer-host-v1.tgz':
+    resolution: {integrity: sha512-mi4+nlqr+XUHAKSUcB1uSRZ9YZDF97m/diErnLx39xYrBNLwXrq82D8YliXzasLHfSmrfz8CmThvUKBTm5weqA==, tarball: file:ghrah-core/web/src/vendor/observer-host-v1.tgz}
+    version: 0.0.0-4e101ec8
 
   '@jridgewell/sourcemap-codec@1.6.0':
     resolution: {integrity: sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==}
@@ -692,6 +696,8 @@ snapshots:
 
   '@esbuild/win32-x64@0.25.12':
     optional: true
+
+  '@ghrah/observer-web@file:ghrah-core/web/src/vendor/observer-host-v1.tgz': {}
 
   '@jridgewell/sourcemap-codec@1.6.0': {}
 
