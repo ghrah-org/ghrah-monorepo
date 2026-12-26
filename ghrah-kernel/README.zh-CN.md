@@ -70,9 +70,9 @@ Kernel 核验数据访问许可，限制传输过程中占用的资源，记录�
 
 ## 延伸阅读
 
-以下配套文档已预留入口，正文待补。
+开发与交付请先读 Kernel 开发规范，其余链接包含预留入口。
 
 - [空系统测试发行版](../examples/kernel-only/README.zh-CN.md) — 组件组合、启动与停机验证。
-- [Kernel 开发规范](docs/development.zh-CN.md) — 职责边界与验证要求。
+- [Kernel 与 SDK 的独立交付](docs/development.zh-CN.md) — 构建、验证与兼容范围。
 - [Kernel ABI 设计](docs/abi.zh-CN.md) — Kernel 与调用方共同遵守的接口契约。
 - [Kernel 底层机制](docs/mechanisms.zh-CN.md) — 注册、调用、数据交付与资源回收的实现。

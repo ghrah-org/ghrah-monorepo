@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from test_rpc_payload_contract import ASSETS
+from _kernel_vectors import load
 
 from ghrah_kernel import rpc_requests
 from ghrah_kernel.client import RemoteError
@@ -20,7 +20,7 @@ from ghrah_kernel.protocol import Envelope
 from ghrah_kernel.rpc_payload import REQUESTS
 from ghrah_kernel.rpc_requests import RequestError, receive_request, submit
 
-SAMPLE = json.loads((ASSETS / "requests.json").read_text())
+SAMPLE = load()["rpc/requests"]
 
 
 @pytest.mark.parametrize("confirmed", [True, False, None])

@@ -1,0 +1,47 @@
+kind = "packaging"
+schema = 3
+targets = ["linux-x86_64"]
+
+[sources.main]
+kind = "local"
+path = "."
+include = [
+    "pyproject.toml", "README.md", "LICENSES/", "src/ghrah_kernel/",
+    "uv-build-constraints.txt", "component.toml", "tools/export_names.py",
+]
+
+[build]
+tools = ["uv", "python3.15"]
+
+[actions.wheel]
+phase = "build"
+cwd = "main"
+argv = [
+    "uv", "build", "--offline", "--no-sources", "--no-create-gitignore", "--wheel",
+    "--python", "python3.15", "--build-constraints", "uv-build-constraints.txt",
+    "--out-dir", "wheels", ".",
+]
+
+[actions.names]
+phase = "build"
+cwd = "main"
+argv = ["python3.15", "-I", "-B", "tools/export_names.py"]
+
+[[stage]]
+from = "main/wheels/*.whl"
+to = "lib/kernel/"
+
+[[stage]]
+from = "main/names.toml"
+to = "services/names.toml"
+
+[packages.ghrah-kernel]
+version = "0.1.0-alpha.0"
+revision = 4
+summary = "微内核与命名服务"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+files = [
+    { path = "lib/kernel/*.whl", name = "wheel", format = "wheel" },
+    { path = "services/names.toml", format = "ghrah-service" },
+]

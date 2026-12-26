@@ -9,7 +9,9 @@ import importlib.util
 import json
 import math
 import secrets
+import sys
 from multiprocessing import Pipe
+from pathlib import Path
 
 from ghrah_kernel.client import RpcClient
 from ghrah_kernel.endpoint import AsyncEndpoint
@@ -27,7 +29,33 @@ from ghrah_kernel.launch import LaunchCatalog, LaunchRecord
 from ghrah_kernel.wire import MessageConnection
 
 
-async def verify() -> dict:
+async def _inspect_from_node(kernel: Kernel, principal: str, script: Path) -> dict:
+    token = secrets.token_hex(16)
+    own, peer = Pipe(duplex=True)
+    kernel.attach_caller(peer, token, "observer", principal=principal, resolution_scope="local")
+    with own:
+        process = await asyncio.create_subprocess_exec(
+            "node",
+            script,
+            "--inspect",
+            str(own.fileno()),
+            pass_fds=(own.fileno(),),
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+        )
+    try:
+        async with asyncio.timeout(15):
+            output, _ = await process.communicate(token.encode())
+        if process.returncode:
+            raise RuntimeError("Node SDK 调用命名服务失败")
+        return json.loads(output)
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+
+
+async def verify(node: Path | None = None) -> dict:
     """实际创建并注册命名服务进程，从普通连接打开自身解析根。"""
     assert importlib.util.find_spec("_mechanism") is None
     assert importlib.util.find_spec("ghrah") is None
@@ -78,6 +106,9 @@ async def verify() -> dict:
         assert view == {"scope": "local", "principal": user.ref, "paths": []}
         await user_client.close(opened)
         await user_client.aclose()
+        if node is not None:
+            other = await _inspect_from_node(kernel, user.ref, node)
+            assert other == view
         for handle in registration["scheme_handles"].values():
             await admin.close(handle)
         terminal = await admin.kill(domain["domain_id"])
@@ -101,4 +132,4 @@ async def verify() -> dict:
 
 
 if __name__ == "__main__":
-    print(json.dumps(asyncio.run(verify())))
+    print(json.dumps(asyncio.run(verify(Path(sys.argv[1]) if sys.argv[1:] else None))))

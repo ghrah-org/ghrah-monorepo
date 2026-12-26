@@ -3,15 +3,14 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import asyncio
-import json
 import os
 import socket
 import sys
 from dataclasses import asdict
 from multiprocessing.connection import Connection
-from pathlib import Path
 
 import pytest
+from _kernel_vectors import load
 
 from ghrah_kernel.endpoint import AsyncEndpoint, NonblockingEndpoint
 from ghrah_kernel.payloads import decode_payload, encode_payload
@@ -20,14 +19,7 @@ from ghrah_kernel.protocol import decode_envelope, encode_envelope
 from ghrah_kernel.snapshot_contract import SNAPSHOT_PAGES, page
 from ghrah_kernel.wire import MessageConnection
 
-PRODUCT = Path(__file__).resolve().parents[2]
-VECTORS = {
-    **json.loads(
-        Path(__file__).with_name("fixtures").joinpath("mechanism-e1-interop.json").read_text()
-    ),
-    **json.loads((PRODUCT / "contracts/kernel/shared-mapping/v1/e1-vectors.json").read_text()),
-    **json.loads((PRODUCT / "contracts/kernel/rpc-payload/v1/e1-vectors.json").read_text()),
-}
+VECTORS = load()["frames"]
 
 
 def fields(data):

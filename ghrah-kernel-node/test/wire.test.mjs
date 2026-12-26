@@ -1,23 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { encode } from "cborg";
 import { decodeEnvelope, encodeFrame, envelope, MAX_FRAME, readFrames, referenceError } from "../src/wire.mjs";
+import { samples } from "../tools/vectors.mjs";
 
-function fixture(path) {
-  return JSON.parse(readFileSync(new URL(path, import.meta.url)));
-}
-
-const mappingPath = "../../contracts/kernel/shared-mapping/v1/";
-const mappingVectors = fixture(`${mappingPath}e1-vectors.json`);
-const rpcPath = "../../contracts/kernel/rpc-payload/v1/";
-const rpc = fixture(`${rpcPath}contract.json`);
-const cases = fixture(`${rpcPath}cases.json`);
-const vectors = {
-  ...fixture("../../ghrah-kernel/tests/fixtures/mechanism-e1-interop.json"),
-  ...mappingVectors, ...fixture(`${rpcPath}e1-vectors.json`),
-};
+const mappingVectors = samples["mapping/e1-vectors"];
+const rpc = samples["rpc/contract"];
+const cases = samples["rpc/cases"];
+const vectors = samples.frames;
 
 test("普通调用保持内联，引用格式和预算与共同契约一致", () => {
   assert.equal(rpc.frame_bytes, MAX_FRAME);
@@ -45,7 +36,7 @@ test("普通调用保持内联，引用格式和预算与共同契约一致", ()
 });
 
 test("大请求的提交与查询仅指向原调用，旧端不能领取", () => {
-  const sample = fixture(`${rpcPath}requests.json`);
+  const sample = samples["rpc/requests"];
   const message = decodeEnvelope(encodeFrame(envelope("request", 1, sample.dispatch)).subarray(4));
   const ref = message.meta.rpc_payload_ref;
   assert.equal(referenceError(message, "request"), "NOT_SUPPORTED");
@@ -60,7 +51,7 @@ test("大请求的提交与查询仅指向原调用，旧端不能领取", () =>
 });
 
 test("结果引用绑定同一版本，未协商的 Node 调用端拒绝领取", () => {
-  const sample = fixture(`${rpcPath}results.json`);
+  const sample = samples["rpc/results"];
   const message = decodeEnvelope(encodeFrame(envelope("response", 1, sample.wait)).subarray(4));
   const ref = message.meta.rpc_payload_ref;
   assert.equal(referenceError(message, "result"), "NOT_SUPPORTED");
@@ -72,7 +63,7 @@ test("结果引用绑定同一版本，未协商的 Node 调用端拒绝领取",
 });
 
 test("共享映射的窗口、额度和结算向量与契约一致", () => {
-  const contract = fixture(`${mappingPath}contract.json`);
+  const contract = samples["mapping/contract"];
   const selection = mappingVectors.reader_selection.envelope.meta.shared_mapping;
   assert.deepEqual(selection.modes, contract.modes);
   for (const [field, limit] of Object.entries(contract.defaults_linux)) {
@@ -83,7 +74,7 @@ test("共享映射的窗口、额度和结算向量与契约一致", () => {
 });
 
 test("共享映射排空策略和接纳代切换与契约一致", () => {
-  const contract = fixture(`${mappingPath}contract.json`);
+  const contract = samples["mapping/contract"];
   const draining = mappingVectors.policy_draining.envelope.meta;
   const expired = mappingVectors.policy_drain_expired.envelope.meta;
   const enabled = mappingVectors.policy_new_generation.envelope.meta;

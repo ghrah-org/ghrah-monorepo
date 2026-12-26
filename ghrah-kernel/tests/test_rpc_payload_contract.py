@@ -4,14 +4,13 @@
 
 """普通调用的版本协商、真实 E1 尺寸与旧端互通。"""
 
-import json
 import sys
 from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from _kernel_vectors import load
 from test_provider import SCHEMES, Endpoint, bind, invocation, request
 
 from ghrah_kernel.client import RemoteError
@@ -44,10 +43,10 @@ from ghrah_kernel.rpc_payload import (
 )
 from ghrah_kernel.wire import MAX_MESSAGE_BYTES, MessageTooLarge
 
-ASSETS = Path(__file__).resolve().parents[2] / "contracts/kernel/rpc-payload/v1"
-SPEC = json.loads((ASSETS / "contract.json").read_text())
-VECTORS = json.loads((ASSETS / "e1-vectors.json").read_text())
-CASES = json.loads((ASSETS / "cases.json").read_text())
+SAMPLES = load()
+SPEC = SAMPLES["rpc/contract"]
+VECTORS = SAMPLES["rpc/e1-vectors"]
+CASES = SAMPLES["rpc/cases"]
 
 
 def vector(name):

@@ -3,11 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import hashlib
-import json
 import sys
-from pathlib import Path
 
 import pytest
+from _kernel_vectors import load
 from _mechanism.bootstrap import open_service_chain
 from test_mapping_capacity import _wait_for_stat
 from test_shared_mapping import _PATH, WINDOW_BYTES, mount_mapping, pending
@@ -15,11 +14,11 @@ from test_shared_mapping import _PATH, WINDOW_BYTES, mount_mapping, pending
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.mapping_contract import MAPPING_VERSION, OPERATIONS, SHARED_MAPPING
 
-ASSETS = Path(__file__).resolve().parents[2] / "contracts/kernel/shared-mapping/v1"
+CONTRACT = load()["mapping/contract"]
 
 
 def test_python_operations_match_the_common_contract():
-    contract = json.loads((ASSETS / "contract.json").read_text())
+    contract = CONTRACT
     assert contract["extension"] == SHARED_MAPPING and contract["version"] == MAPPING_VERSION
     assert OPERATIONS == {
         operation: (set(fields["required"]), set(fields["optional"]))
@@ -37,7 +36,7 @@ async def test_opt_in_authentication_and_explicit_snapshot_controls():
         async def probe(arguments):
             return await host.control.call(handle, "probe", arguments)
 
-        contract = json.loads((ASSETS / "contract.json").read_text())
+        contract = CONTRACT
         policy = await host.control.mapping_policy_status()
         assert await probe({"mapping_capabilities": True}) == {
             "role": "reader",
