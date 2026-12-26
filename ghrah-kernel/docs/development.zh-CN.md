@@ -37,3 +37,15 @@ uv run --no-project --offline --python 3.15.2 python -I -B \
 ## 相关文档
 
 - [Kernel 简介](../README.zh-CN.md)
+
+## Linux 原生内核进程对照
+
+在含 Kernel、协议和管理器测试工程的检出中运行。接收方从独立受信批次取得回执摘要。程序和原始回执可以来自同一归档，禁止从待验归档自行推导受信值。程序文件名为 `ghrah-kernel-rs`，须保留回执指定的执行权限。每次指定不存在的输出目录。
+
+```sh
+uv run --locked python -B ghrah-kernel/tests/kernel_parity.py \
+  --rust-binary "$BATCH/ghrah-kernel-rs" --rust-receipt "$BATCH/receipt.json" \
+  --rust-receipt-sha256 "$RECEIPT_SHA256" --out "$OUT"
+```
+
+程序不依赖 Cargo 或原生源码。退出码 0 表示通过，1 表示仍有差异，2 表示输入、基线或执行无效。检查 `inputs.json`、`summary.json` 和两端独立的 `*-observations.json`。外部候选只用于测试，不参与安装和生产引导。

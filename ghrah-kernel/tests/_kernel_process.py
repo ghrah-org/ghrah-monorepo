@@ -28,6 +28,13 @@ class KernelTarget:
     sha256: str
     processes: list[dict] = field(default_factory=list)
 
+    def checked_command(self) -> tuple[str, ...]:
+        """每次启动前重新检查，含快速拒绝的启动样例。"""
+        command = self.command
+        if digest(Path(command[0])) != self.sha256:
+            raise RuntimeError("测试内核制品与预期摘要不符")
+        return command
+
     @property
     def command(self) -> tuple[str, ...]:
         """原生内核与 Python 模块使用相同的控制参数。"""
@@ -54,10 +61,9 @@ async def launch_test_kernel(*args: str, **options) -> asyncio.subprocess.Proces
         return await asyncio.create_subprocess_exec(
             sys.executable, "-m", "ghrah_kernel", "_kernel", *args, **options
         )
-    expected = Path(target.command[0]).resolve(strict=True)
-    if digest(expected) != target.sha256:
-        raise RuntimeError("测试内核制品与预期摘要不符")
-    process = await asyncio.create_subprocess_exec(*target.command, "_kernel", *args, **options)
+    command = target.checked_command()
+    expected = Path(command[0]).resolve(strict=True)
+    process = await asyncio.create_subprocess_exec(*command, "_kernel", *args, **options)
     try:
         exe = Path(f"/proc/{process.pid}/exe")
         actual = exe.resolve(strict=True)

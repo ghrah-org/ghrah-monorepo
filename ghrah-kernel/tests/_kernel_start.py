@@ -78,7 +78,7 @@ def _reject(target: KernelTarget, data: dict, root: Path) -> None:
         # 快速拒绝可能早于读取 /proc，另以退出状态和诊断验证，不算成功启动。
         result = subprocess.run(
             [
-                *target.command,
+                *target.checked_command(),
                 "_kernel",
                 *_arguments(config, report, "test", child.fileno(), "test"),
             ],
