@@ -112,7 +112,7 @@ class SubjectHarness:
         assert handle == action
         if action == "register":
             self.registrations.append(arguments)
-            return {"changed": True}
+            return {"registered": True, "changed": True}
         self.calls.append(action)
         try:
             if action == "project_agent_branch_default":

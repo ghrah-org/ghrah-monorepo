@@ -1,8 +1,7 @@
 import { expect } from "@playwright/test";
 import { execFile, spawn } from "node:child_process";
-import { readFile, unlink, writeFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
-import { createServer } from "node:net";
+import { existsSync } from "node:fs";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -34,29 +33,25 @@ export async function start(manifest: string, socket: string, release?: { agentc
   const generation = release && process.env.GHRAH_CHAIN_ACCEPTANCE_GENERATION;
   let python = join(root, ".venv/bin/python");
   let cwd = root;
-  let planPath: string | undefined;
-  const args = [join(root, "ghrah-service-manager/tests/fixture_runtime.py"), "--fixture", manifest, "--control-socket", socket];
-  const command = generation && release ? await (async () => {
-    const bound = createServer();
-    await new Promise<void>((resolve) => bound.listen(0, "127.0.0.1", resolve));
-    const address = bound.address();
-    await new Promise<void>((resolve) => bound.close(() => resolve()));
-    if (!address || typeof address === "string") throw new Error("无法取得隔离 Observer 端口");
-    const plan = JSON.parse(await readFile(join(generation, "runtime-plan.json"), "utf8"));
-    plan.services.observer.settings.port = address.port;
-    for (const service of ["subject", "core-abilities", "agentconf-client"]) {
-      plan.services[service].settings.agentconf_db_path = release.agentconf;
-    }
-    plan.templates["project-agent-runtime"].settings.agentconf_db_path = release.agentconf;
-    const file = join(generation, `acceptance-${randomUUID()}.json`);
-    await writeFile(file, JSON.stringify(plan));
-    planPath = file;
+  let env = process.env;
+  let command = [join(root, "ghrah-service-manager/tests/fixture_runtime.py"), "--fixture", manifest, "--control-socket", socket];
+  if (generation && release) {
+    // 安装代的运行描述受摘要保护。沿用发布端口，串行运行，在独立 HOME 中准备默认模型库。
+    const file = join(generation, "runtime-plan.json");
     python = join(generation, "env/.venv/bin/python");
     cwd = dirname(manifest);
-    return ["-I", "-m", "ghrah_service_manager", "--runtime-plan", file,
+    env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+      !key.startsWith("GHRAH_") && !key.startsWith("AGENTCONF_")));
+    Object.assign(env, { HOME: cwd, XDG_CONFIG_HOME: cwd, GHRAH_HOME: cwd });
+    const models = join(cwd, ".agentconf");
+    await mkdir(models, { recursive: true });
+    if (existsSync(release.agentconf)) {
+      await copyFile(release.agentconf, join(models, "config.db"));
+    }
+    command = ["-I", "-B", "-m", "ghrah_service_manager", "--runtime-plan", file,
       "--data-root", join(cwd, "data"), "--instance-root", cwd, "--control-socket", socket];
-  })() : args;
-  const runtime = spawn(python, command, { cwd, stdio: ["ignore", "pipe", "pipe"] });
+  }
+  const runtime = spawn(python, command, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
   let ready: Ready | undefined;
   runtime.stderr.setEncoding("utf8").on("data", (data) => { stderr += data; });
@@ -74,7 +69,6 @@ export async function start(manifest: string, socket: string, release?: { agentc
   async function stop() {
     terminate();
     const result = await closed;
-    if (planPath) await unlink(planPath);
     expect(result, stderr).toBe(0);
   }
   async function control(action: "start" | "stop", service: string) {
@@ -88,7 +82,6 @@ export async function start(manifest: string, socket: string, release?: { agentc
   } catch (error) {
     terminate();
     await closed;
-    if (planPath) await unlink(planPath);
     throw error;
   }
 }

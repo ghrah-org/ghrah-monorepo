@@ -50,6 +50,8 @@ def open_workspace(
         version = workspace.execute("PRAGMA user_version").fetchone()[0]
         owner = workspace.execute("PRAGMA application_id").fetchone()[0]
         if (owner, version) == (0, 0):
+            if workspace.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone():
+                raise SubjectError("STORAGE_UNAVAILABLE", "拒绝初始化未知的非空 Workspace 数据库")
             _migrate(db, workspace, project_id)
             version = 1
         elif owner != APPLICATION_ID or version not in (1, 2, 3):

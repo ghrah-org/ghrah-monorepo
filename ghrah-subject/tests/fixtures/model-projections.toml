@@ -1,0 +1,25 @@
+# 在测试组合中将同一非默认模型库分别授予实际使用者。
+
+[projections.subject.models]
+kind = "instance-path"
+base = "data"
+path = "agentconf/config.db"
+to = "/agentconf_db_path"
+
+[projections.agentconf-client.models]
+kind = "instance-path"
+base = "data"
+path = "agentconf/config.db"
+to = "/agentconf_db_path"
+
+[projections.core-abilities.models]
+kind = "instance-path"
+base = "data"
+path = "agentconf/config.db"
+to = "/agentconf_db_path"
+
+[projections.project-agent-runtime.models]
+kind = "instance-path"
+base = "data"
+path = "agentconf/config.db"
+to = "/agentconf_db_path"

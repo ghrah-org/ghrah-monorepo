@@ -1,0 +1,20 @@
+kind = "service"
+schema = 2
+id = "subject-settings"
+provider = "settings"
+service_kind = "instance-settings"
+
+[entry]
+artifact = "wheel"
+loader.id = "python-module"
+loader.schema = 1
+loader.options.module = "ghrah_subject.navigation_nodes"
+
+[schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["publish_ui"]
+
+[observer.web]
+module = "settings.js"
+node = "subject.settings"
+slots = ["agent-templates", "ability", "connections"]

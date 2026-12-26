@@ -1,0 +1,20 @@
+kind = "service"
+schema = 2
+id = "subject-navigation"
+provider = "navigation"
+service_kind = "navigation"
+
+[entry]
+artifact = "wheel"
+loader.id = "python-module"
+loader.schema = 1
+loader.options.module = "ghrah_subject.navigation_nodes"
+
+[schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["publish_ui"]
+
+[observer.web]
+module = "navigation.js"
+node = "subject.navigation"
+slots = ["instance"]

@@ -1,0 +1,59 @@
+kind = "packaging"
+schema = 3
+targets = ["linux-x86_64"]
+
+[sources.main]
+kind = "local"
+path = "."
+include = [
+    "pyproject.toml", "LICENSES/", "src/ghrah_subject/", "uv-build-constraints.txt",
+    "services/", "launch-defaults-v1.toml",
+]
+
+[build]
+tools = ["uv", "python3.15"]
+
+[actions.wheel]
+phase = "build"
+cwd = "main"
+argv = [
+    "uv", "build", "--offline", "--no-sources", "--no-create-gitignore", "--wheel",
+    "--python", "python3.15", "--build-constraints", "uv-build-constraints.txt",
+    "--out-dir", "wheels", ".",
+]
+
+[[stage]]
+from = "main/wheels/*.whl"
+to = "lib/subject/"
+
+[[stage]]
+from = "main/services/"
+to = "services/"
+
+[[stage]]
+from = "main/launch-defaults-v1.toml"
+to = "config/launch-defaults-v1.toml"
+
+[[stage]]
+from = "main/src/ghrah_subject/ability_packages/"
+to = "abilities/workspace/"
+
+[packages.ghrah-subject]
+version = "0.3.0-alpha.0"
+revision = 5
+summary = "Subject 项目服务"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+requires = [{ id = "ghrah-core", version = "=0.3.0-alpha.0", revision = 5 }, { id = "ghrah-kernel", version = "=0.1.0-alpha.0", revision = 4 }]
+files = [
+    { path = "config/launch-defaults-v1.toml", name = "launch-defaults", format = "toml-defaults" },
+    { path = "lib/subject/*.whl", name = "wheel", format = "wheel" },
+    { path = "services/subject.toml", format = "ghrah-service" },
+    { path = "services/project-agent-runtime.toml", format = "ghrah-service" },
+    { path = "services/subject-agent-manager.toml", format = "ghrah-service" },
+    { path = "services/subject-agent-templates.toml", format = "ghrah-service" },
+    { path = "services/subject-instance-settings.toml", format = "ghrah-service" },
+    { path = "services/subject-navigation.toml", format = "ghrah-service" },
+    { path = "services/subject-settings.toml", format = "ghrah-service" },
+    { path = "abilities/workspace/", export = "workspace-abilities", format = "ability-definitions", members = ["fs/0.2.0/ability.yaml","fs/0.3.0/ability.yaml","fs/ability.yaml","host.toml","shell/ability.yaml"] },
+]

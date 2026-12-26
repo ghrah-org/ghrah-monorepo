@@ -57,7 +57,7 @@ from .bootstrap.validation import (
     load_contract,
     validate_contract,
 )
-from .config import SubjectConfig
+from .config import resolve_launch
 from .project_agents import BASE_BROWSER_ACTIONS, TURN_ADMISSION
 from .project_agents import USAGE as AGENT_USAGE
 from .protocol import (
@@ -91,7 +91,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
         publish_action = "publish_ui" if "observer_publication" in config else "publish"
         observer = (config.get("observer_publication") or {}).get("target", "observer")
         observer_principal = Subject("ghrah", observer, "service").ref
-        subject_config = SubjectConfig.from_env(config, os.environ)
+        subject_config, config, selected = resolve_launch(config, os.environ)
         logging.basicConfig(level=subject_config.log_level)
         if "workspace_roots" in config:
             logging.getLogger(__name__).warning(
@@ -225,7 +225,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
             )
             lifetime.callback(protocol.appearance.close)
             storage_report = (
-                storage_settings.report(subject_config, config, os.environ, protocol.workspaces)
+                storage_settings.report(subject_config, config, selected, protocol.workspaces)
                 if storage_settings.ACTION in observer_actions
                 else None
             )
@@ -370,7 +370,7 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                     if context.principal != config["administrator"]:
                         raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
                     if action == "publish_ui":
-                        from ghrah_observer_backend.publication import publish_ui
+                        from .bootstrap.observer import publish_ui
 
                         return await publish_ui(worker.caller, config, arguments)
                     handle = await worker.caller.open("/observer", actions=["register"])

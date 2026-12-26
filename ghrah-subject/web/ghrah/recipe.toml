@@ -1,0 +1,66 @@
+kind = "packaging"
+schema = 3
+targets = ["linux-x86_64"]
+
+[sources.main]
+kind = "local"
+path = "."
+include = ["package.json", "pnpm-lock.yaml", "tsconfig.json", "src/", "prepare-package.mts"]
+
+[build]
+tools = ["node", "pnpm"]
+
+[actions.install]
+phase = "prepare"
+cwd = "main"
+argv = ["pnpm", "install", "--offline", "--frozen-lockfile", "--ignore-scripts"]
+
+[actions.prepare]
+phase = "prepare"
+needs = ["install"]
+cwd = "main"
+argv = ["node", "prepare-package.mts"]
+
+[actions.bundle]
+phase = "build"
+needs = ["prepare"]
+cwd = "main/packages/project"
+argv = ["node", "--run", "build"]
+
+[[stage]]
+from = "main/packages/project/dist/agent-manager.js"
+to = "web/project/agent-manager.js"
+
+[[stage]]
+from = "main/packages/project/dist/instance.js"
+to = "web/project/instance.js"
+
+[[stage]]
+from = "main/packages/project/dist/navigation.js"
+to = "web/project/navigation.js"
+
+[[stage]]
+from = "main/packages/project/dist/project.js"
+to = "web/project/project.js"
+
+[[stage]]
+from = "main/packages/project/dist/room-card.js"
+to = "web/project/room-card.js"
+
+[[stage]]
+from = "main/packages/project/dist/settings.js"
+to = "web/project/settings.js"
+
+[[stage]]
+from = "main/packages/project/dist/template-page.js"
+to = "web/project/template-page.js"
+
+[packages.subject-project-web]
+version = "0.3.0-alpha.0"
+revision = 4
+summary = "Subject 项目管理界面"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+files = [
+    { path = "web/project/", export = "subject", format = "web-assets", members = ["agent-manager.js","instance.js","navigation.js","project.js","room-card.js","settings.js","template-page.js"] },
+]
