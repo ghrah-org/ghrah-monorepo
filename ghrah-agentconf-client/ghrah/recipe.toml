@@ -1,0 +1,48 @@
+kind = "packaging"
+schema = 3
+targets = ["linux-x86_64"]
+
+[sources.main]
+kind = "local"
+path = "."
+include = [
+    "pyproject.toml", "LICENSES/", "src/ghrah_agentconf_client/", "uv-build-constraints.txt",
+    "services/agentconf-client.toml", "vendor/ghrah_observer_client-0.1.0-py3-none-any.whl",
+]
+
+[build]
+tools = ["uv", "python3.15"]
+
+[actions.wheel]
+phase = "build"
+cwd = "main"
+argv = [
+    "uv", "build", "--offline", "--no-sources", "--no-create-gitignore", "--wheel",
+    "--python", "python3.15", "--build-constraints", "uv-build-constraints.txt",
+    "--out-dir", "wheels", ".",
+]
+
+[[stage]]
+from = "main/wheels/*.whl"
+to = "lib/agentconf-client/"
+
+[[stage]]
+from = "main/vendor/*.whl"
+to = "lib/observer-client/"
+
+[[stage]]
+from = "main/services/agentconf-client.toml"
+to = "services/agentconf-client.toml"
+
+[packages.ghrah-agentconf-client]
+version = "0.3.0-alpha.0"
+revision = 4
+summary = "模型配置与端点目录"
+license = "Apache-2.0"
+maintainers = ["ghrah"]
+requires = [{ id = "ghrah-kernel", version = "=0.1.0-alpha.0", revision = 4 }]
+files = [
+    { path = "lib/agentconf-client/*.whl", name = "wheel", format = "wheel" },
+    { path = "lib/observer-client/*.whl", name = "observer-client", format = "wheel" },
+    { path = "services/agentconf-client.toml", format = "ghrah-service" },
+]

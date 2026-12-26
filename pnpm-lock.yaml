@@ -195,8 +195,11 @@ importers:
   ghrah-agentconf-client/web:
     devDependencies:
       '@ghrah/observer-web':
-        specifier: workspace:*
-        version: link:../../ghrah-observer-web
+        specifier: file:src/vendor/ghrah-observer-web-0.2.0.tgz
+        version: file:ghrah-agentconf-client/web/src/vendor/ghrah-observer-web-0.2.0.tgz
+      '@playwright/test':
+        specifier: 1.64.1
+        version: 1.64.1
       esbuild:
         specifier: 0.25.12
         version: 0.25.12
@@ -450,6 +453,10 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@ghrah/observer-web@file:ghrah-agentconf-client/web/src/vendor/ghrah-observer-web-0.2.0.tgz':
+    resolution: {integrity: sha512-4pKeRaQhYCG40zQprQTIuRDstVH26Sr56UtZhdO4xdjFZ3hYhyUbLRmgEcplQJ7Bi2F/edH9O1+ph+iLUcNktw==, tarball: file:ghrah-agentconf-client/web/src/vendor/ghrah-observer-web-0.2.0.tgz}
+    version: 0.2.0
+
   '@ghrah/observer-web@file:ghrah-core/web/src/vendor/observer-host-v1.tgz':
     resolution: {integrity: sha512-mi4+nlqr+XUHAKSUcB1uSRZ9YZDF97m/diErnLx39xYrBNLwXrq82D8YliXzasLHfSmrfz8CmThvUKBTm5weqA==, tarball: file:ghrah-core/web/src/vendor/observer-host-v1.tgz}
     version: 0.0.0-4e101ec8
@@ -700,6 +707,8 @@ snapshots:
 
   '@esbuild/win32-x64@0.25.12':
     optional: true
+
+  '@ghrah/observer-web@file:ghrah-agentconf-client/web/src/vendor/ghrah-observer-web-0.2.0.tgz': {}
 
   '@ghrah/observer-web@file:ghrah-core/web/src/vendor/observer-host-v1.tgz': {}
 
