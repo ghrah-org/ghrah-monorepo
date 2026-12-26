@@ -1,0 +1,17 @@
+{
+  "name": "@ghrah/text-editor",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "pnpm typecheck && esbuild src/editor.ts --bundle --format=esm --target=es2022 --alias:vue=/shell/vue.js --external:/shell/vue.js --outfile=dist/editor.js && node -e \"require('node:fs').copyFileSync('application.json','dist/application.json')\"",
+    "typecheck": "tsc",
+    "test:unit": "node --test tests/*.test.ts"
+  },
+  "devDependencies": {
+    "@ghrah/observer-web": "file:src/vendor/ghrah-observer-web-0.2.0.tgz",
+    "esbuild": "0.25.12",
+    "@playwright/test": "1.64.1",
+    "typescript": "5.9.3",
+    "vue": "3.5.42"
+  }
+}

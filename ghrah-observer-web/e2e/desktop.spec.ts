@@ -17,6 +17,15 @@ async function withDesktop(page: Page, fixture: "chat" | "project", run: (runtim
       await writeFile(manifest, sample.replaceAll("../ghrah-", root + "ghrah-")
         .replace('".ghrah-data/subject-project"', JSON.stringify(join(directory, "subject"))));
     }
+    const source = await readFile(manifest, "utf8");
+    const withEditor = source.replace('desktop_tabs = ["subject"]', 'desktop_tabs = ["subject", "text-editor"]')
+      .replace("[settings.observer]\n", [
+        "[settings.observer]",
+        'desktop_modules.text-editor = ' + JSON.stringify(join(root, "text-editor/dist")),
+        'desktop_files = ["text-editor"]', 'desktop_borrow_hosts = ["text-editor"]',
+        fixture === "chat" ? 'desktop_tabs = ["text-editor"]' : "", "",
+      ].join("\n"));
+    await writeFile(manifest, withEditor);
     const runtime = await start(manifest, join(directory, "control.sock"));
     try {
       await page.goto(runtime.url + "/desktop");
@@ -162,6 +171,7 @@ test("断线后保留当前视图，取消重连不丢失窗口，确认后新�
 test("英文桌面支持键盘启动、关闭窗口与托盘恢复", async ({ page }) => {
   await withDesktop(page, "project", async ({ url }) => {
     await page.goto(url + "/desktop?lang=en");
+    await expect(dock(page, "Text Editor")).toHaveCount(1);
     await dock(page, "Launcher").click();
     const search = page.getByRole("textbox", { name: "Search apps" });
     await search.fill("desktop settings");

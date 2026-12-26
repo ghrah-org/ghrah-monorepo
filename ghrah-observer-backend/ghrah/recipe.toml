@@ -32,7 +32,7 @@ to = "services/observer.toml"
 
 [packages.ghrah-observer-backend]
 version = "0.1.0-alpha.0"
-revision = 7
+revision = 8
 summary = "Observer 服务实现和发布接口"
 license = "Apache-2.0"
 maintainers = ["ghrah"]

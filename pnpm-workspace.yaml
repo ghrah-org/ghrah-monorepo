@@ -1,4 +1,5 @@
 packages:
+  - text-editor
   - ghrah-observer-web
   - ghrah-web-style
   - ghrah-kernel-node

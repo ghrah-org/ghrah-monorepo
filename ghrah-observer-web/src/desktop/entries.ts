@@ -1,6 +1,5 @@
 import { computed } from "vue";
-import { bundledTitle } from "./loader.ts";
-import { t } from "./locale.ts";
+import { language, t } from "./locale.ts";
 import { preferences, type PublishedNode } from "./protocol.ts";
 import type { Frame } from "./windows.ts";
 import type { DesktopSnapshot, Instance } from "./topology.ts";
@@ -28,11 +27,14 @@ export function useEntries(current: () => DesktopSnapshot | undefined, lookup: (
     const snapshot = current();
     const roots = snapshot?.nodes.filter(node => !node.parent) ?? [];
     const apps = new Map(snapshot?.apps.map(app => [app.entry, app]));
-    const items: Entry[] = roots.map(node => ({
-      key: node.publication, node,
-      title: bundledTitle(node.publication) ?? snapshot?.applications.get(node.publication)?.title
-          ?? node.component.charAt(0).toUpperCase() + node.component.slice(1),
-    }));
+    const items: Entry[] = roots.map(node => {
+      const application = snapshot?.applications.get(node.publication);
+      const title = (language === "en" && application?.titleEn) || application?.title;
+      return {
+        key: node.publication, node,
+        title: title ?? node.component.charAt(0).toUpperCase() + node.component.slice(1),
+      };
+    });
     if (snapshot) items.push(...snapshot.programs);
     items.push({ key: preferences, title: t.settings });
     return items.map(item => {

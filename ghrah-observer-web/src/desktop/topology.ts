@@ -1,5 +1,5 @@
 import { readSessions, type NativeSession } from "./native.ts";
-import { bundled, readApplications, type Application } from "./applications.ts";
+import { readApplications, type Application } from "./applications.ts";
 import { envelope, fields, identity, type Action, type Snapshot } from "./protocol.ts";
 
 export interface Location {
@@ -171,8 +171,7 @@ export function decodeTopology(data: string): DesktopSnapshot | null {
   }
   const registry = readApplications(input, decoded.base.nodes, new Set(native));
   if (!registry) return null;
-  const { applications, nodes, inline, legacy } = registry;
-  if (inline) entries.add(bundled);
+  const { applications, nodes } = registry;
   const lenders = new Set<string>();
   for (const key of input.lenders) {
     if (!identity(key) || !applications.get(key)?.tabs || lenders.has(key)) return null;
@@ -186,7 +185,6 @@ export function decodeTopology(data: string): DesktopSnapshot | null {
       || (!native.includes(key) && !applications.get(key)?.tabs)) return null;
     hosts.add(key);
   }
-  if (legacy && inline) hosts.add(bundled);
   const tree = readStructure(input, entries, new Set(native), loans, lenders, hosts);
   if (!tree) return null;
   for (const win of tree.windows) {

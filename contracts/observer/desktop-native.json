@@ -5,6 +5,14 @@
     "schema": 1,
     "nodes": [
       {
+        "id": "note",
+        "owner": "local",
+        "slot": "main",
+        "module": "/components/note/app.js",
+        "publication": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "component": "note"
+      },
+      {
         "id": "gui",
         "owner": "gui-domain",
         "slot": "main",
@@ -56,7 +64,7 @@
   ],
   "applications": [
     {
-      "entry": "@editor",
+      "entry": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
       "title": "文本编辑器",
       "tabs": true,
       "files": true
@@ -68,7 +76,7 @@
       "files": false
     }
   ],
-  "hosts": ["@editor"],
+  "hosts": ["eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"],
   "lenders": [
     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   ],

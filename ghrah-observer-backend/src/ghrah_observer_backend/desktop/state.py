@@ -136,7 +136,7 @@ class Desktop:
         return self._applications.resolve(catalog, native, self._tabs, self._lenders, self._hosts)
 
     def _available(self, catalog: Catalog) -> set[str]:
-        return catalog.roots | {PREFERENCES} | {a.entry for a in self._applications.bundled}
+        return catalog.roots | {PREFERENCES}
 
     def snapshot(self) -> Snapshot:
         """读取已提交的结构，不执行回收或任何命令。"""

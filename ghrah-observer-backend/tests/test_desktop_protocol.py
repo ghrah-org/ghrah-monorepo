@@ -9,7 +9,7 @@ import pytest
 from aiohttp import WSServerHandshakeError
 from aiohttp.test_utils import TestClient, TestServer
 from ghrah_observer_backend.catalog import Catalog, Node, Parent
-from ghrah_observer_backend.desktop.applications import BUNDLED_EDITOR, Applications
+from ghrah_observer_backend.desktop.applications import Application, Applications
 from ghrah_observer_backend.desktop.protocol import DECODERS, MissingRequestError, dispatch, encode
 from ghrah_observer_backend.desktop.state import Desktop
 from ghrah_observer_backend.desktop.topology import Topology
@@ -17,6 +17,8 @@ from ghrah_observer_backend.desktop.tree import Location
 from ghrah_observer_backend.registry import Registry
 from ghrah_observer_backend.server import application
 
+EDITOR = Node("note", "local", "note", "e" * 32, "/components/note/app.js", "main", None)
+APPS = Applications((Application("note", "文本编辑器", frozenset({"tabs", "quote", "textFiles"})),))
 CONTRACTS = Path(__file__).parents[2] / "contracts/observer"
 SAMPLE = json.loads((CONTRACTS / "desktop-split.json").read_text())
 INVALID = json.loads((CONTRACTS / "desktop-invalid-slots.json").read_text())
@@ -128,7 +130,10 @@ def test_reject_wrong_desktop_or_malformed_move_before_commit(split):
 
 
 async def test_only_one_desktop_protocol_and_isolated_connections(tmp_path):
-    registry = Registry(None, {}, applications=Applications((BUNDLED_EDITOR,)))
+    (tmp_path / "app.js").write_text("export default {}")
+    registry = Registry(
+        None, {"note": tmp_path}, applications=APPS, static_modules={"note": "app.js"}
+    )
     path = "/observer/desktop/v1"
     async with TestClient(TestServer(application(registry, tmp_path))) as client:
         origin = str(client.make_url("/").origin())
@@ -146,7 +151,7 @@ async def test_only_one_desktop_protocol_and_isolated_connections(tmp_path):
             initial = await a.receive_json()
             second = await b.receive_json()
             assert initial["schema"] == second["schema"] == 1
-            launch = _command(initial, "launch", "@editor")
+            launch = _command(initial, "launch", initial["applications"][0]["entry"])
             await b.send_json(launch)
             assert (await b.receive_json()) == second | {
                 "receipt": {"request": 1, "error": "STALE_TARGET"}
@@ -176,8 +181,8 @@ def test_every_command_has_strict_shape_and_atomic_rejections(monkeypatch):
         monkeypatch.setattr(f"ghrah_observer_backend.desktop.{module}.uuid4", lambda: next(ids))
     root = Node("project", "a", "subject", "1" * 32, "/components/subject/project.js", "main", None)
     desktop = Desktop(
-        Catalog(1, (root,)),
-        applications=Applications((BUNDLED_EDITOR,)),
+        Catalog(1, (EDITOR, root)),
+        applications=APPS,
         lenders=frozenset({"subject"}),
     )
     operations = json.loads((CONTRACTS / "desktop-commands.json").read_text())

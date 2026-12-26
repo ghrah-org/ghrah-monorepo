@@ -6,7 +6,6 @@ import { useEntries, type Entry } from "./entries.ts";
 import { application } from "./frame.ts";
 import { language, t } from "./locale.ts";
 import { usePreferences } from "./preferences.ts";
-import { loadApplication } from "./loader.ts";
 import { textFiles } from "./files.ts";
 import type { MountHost } from "../view-host.ts";
 import { useLoans } from "./loans.ts";
@@ -35,7 +34,7 @@ function statusMessage(session: Session) {
 function useContent(session: Session, loans: ReturnType<typeof useLoans>, selected: Map<string, string>,
   labels: Map<string, string>) {
   const base = createHost(session.api);
-  const views = useViews(base, t, loadApplication);
+  const views = useViews(base, t);
   watch(session.snapshot, snapshot => views.update(snapshot ? activeNodes(snapshot) : [], snapshot?.desktop,
     new Set(snapshot?.apps.flatMap(app => app.contents.map(content => content.id)))),
     { immediate: true, flush: "sync" });

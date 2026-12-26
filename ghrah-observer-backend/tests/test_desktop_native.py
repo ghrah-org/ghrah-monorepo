@@ -8,7 +8,7 @@ from uuid import UUID
 
 import pytest
 from ghrah_observer_backend.catalog import Catalog, Node
-from ghrah_observer_backend.desktop.applications import BUNDLED_EDITOR, Applications
+from ghrah_observer_backend.desktop.applications import Application, Applications
 from ghrah_observer_backend.desktop.changes import Create, Lend, MoveContent, SplitContent
 from ghrah_observer_backend.desktop.native import (
     Inventory,
@@ -24,6 +24,8 @@ from ghrah_observer_backend.desktop.state import Action, Command, Desktop, Rejec
 from ghrah_observer_backend.desktop.topology import Role, Topology
 from ghrah_observer_backend.desktop.tree import Location
 
+EDITOR = Node("note", "local", "note", "e" * 32, "/components/note/app.js", "main", None)
+APPS = Applications((Application("note", "文本编辑器", frozenset({"tabs", "quote", "textFiles"})),))
 SAMPLE = json.loads(
     (Path(__file__).parents[2] / "contracts/observer/native-replay.json").read_text()
 )
@@ -38,8 +40,8 @@ RESULT = WindowEvent(2, Operation.MAP, 2, "Blender Render")
 
 def _desktop():
     return Desktop(
-        CATALOG,
-        applications=Applications((BUNDLED_EDITOR,)),
+        Catalog(1, (EDITOR, NATIVE, WEB)),
+        applications=APPS,
         native_entries=frozenset({ENTRY}),
         lenders=frozenset({"room", "gui"}),
     )
@@ -252,14 +254,14 @@ def test_revoke_publication_while_room_is_on_loan(opened):
     _start(other)
     assert other.observe(app, Signal.EXITED) == STALE
     assert _command(desktop, Action.LAUNCH, WEB.publication) is None
-    assert _command(desktop, Action.LAUNCH, BUNDLED_EDITOR.entry) is None
+    assert _command(desktop, Action.LAUNCH, EDITOR.publication) is None
     snap = desktop.snapshot()
     tree = snap.topology
     _, room, editor = tree.instances
     (tab,) = tree.owned_by(room.id, Role.CONTENT)
     source = tree.attachment.parent_of(tab)
     destination = Location(tree.windows_of(editor.id)[0], "guest")
-    assert snap.allowed == frozenset({(WEB.publication, BUNDLED_EDITOR.entry)})
+    assert snap.allowed == frozenset({(WEB.publication, EDITOR.publication)})
     for action, target in (
         (Create.TAB, main),
         (Create.WINDOW, app),
@@ -272,7 +274,7 @@ def test_revoke_publication_while_room_is_on_loan(opened):
         assert desktop.snapshot() is snap
     assert _command(desktop, Lend(source, destination), tab) is None
     loaned = desktop.snapshot()
-    desktop.reconcile(Catalog(2, (WEB, replace(NATIVE, publication="b" * 32))))
+    desktop.reconcile(Catalog(2, (WEB, replace(NATIVE, publication="b" * 32), EDITOR)))
     after = desktop.snapshot()
     assert after.revision == loaned.revision + 1 and not after.sessions
     assert after.topology.instances == (room, editor)
@@ -311,7 +313,7 @@ def test_invalid_session_or_event_cannot_publish_partial_structures(opened):
     desktop, _, _, _ = opened
     snap = desktop.snapshot()
     with pytest.raises(ValueError):
-        Desktop(CATALOG, native_entries=frozenset({BUNDLED_EDITOR.entry}))
+        Desktop(CATALOG, native_entries=frozenset({EDITOR.publication}))
     with pytest.raises(ValueError):
         replace(snap, sessions=())
     with pytest.raises(ValueError):

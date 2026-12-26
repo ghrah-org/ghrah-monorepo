@@ -1,10 +1,12 @@
-import { computed, defineComponent, h, onUnmounted, ref, shallowRef, watch, type PropType } from "vue";
-import type { ObserverHost, ObserverDocument } from "../host-contract.ts";
-import { plainText, serializeText } from "./files.ts";
+// SPDX-License-Identifier: Apache-2.0
+import { computed, defineComponent, h, onUnmounted, ref, watch, type PropType } from "vue";
+import type { ObserverHost } from "@ghrah/observer-web/host";
+import { useDocument } from "./document.ts";
+import { styles } from "./style.ts";
 import { t } from "./locale.ts";
 
 /** 本地文本由本标签持有。用户点击时仅传递选区，组件不接收来源应用的宿主句柄。 */
-export const TextEditor = defineComponent({
+export default defineComponent({
   props: {
     host: { type: Object as PropType<ObserverHost>, required: true },
   },
@@ -14,30 +16,23 @@ export const TextEditor = defineComponent({
     const { host } = props;
     if (!host.files) return () => h("p", { role: "status" }, t.filesUnavailable);
     const files = host.files;
-    const file = shallowRef<ObserverDocument>();
-    const text = ref("");
-    const original = computed(() => plainText(file.value?.raw ?? ""));
-    const dirty = computed(() => text.value !== original.value);
-    const busy = ref(false);
-    let disposed = false;
+    const { file, text, dirty, busy, copy, pending, execute, dispose } = useDocument(files);
     const selected = ref(false);
     const notice = ref("");
     const name = computed(() => file.value?.name || t.untitled);
-    const copy = computed(() => files.copyOnly && !file.value?.writable);
 
     function preventLoss(event: BeforeUnloadEvent) {
       event.preventDefault();
       event.returnValue = true;
     }
-    watch(dirty, changed => {
+    watch(pending, changed => {
       if (changed) window.addEventListener("beforeunload", preventLoss);
       else window.removeEventListener("beforeunload", preventLoss);
-    });
+    }, { flush: "sync" });
     watch([name, dirty], () => host.setTabLabel?.((dirty.value ? "• " : "") + name.value), { immediate: true });
     onUnmounted(() => {
-      disposed = true;
+      dispose();
       host.setTabLabel?.();
-      files.release(file.value);
       window.removeEventListener("beforeunload", preventLoss);
     });
 
@@ -48,20 +43,13 @@ export const TextEditor = defineComponent({
         if (dirty.value && !window.confirm(t.discardText)) return;
         if (files.inputOnly) { picker.value?.click(); return; }
       }
-      busy.value = true;
       notice.value = opening ? t.reading : t.writing;
       try {
-        const next = opening ? await files.open(source)
-          : await files.save(file.value, serializeText(file.value?.raw ?? "", text.value), action === "as");
-        if (disposed) { files.release(next); return; }
-        if (!next) {
+        if (!await execute(action, source)) {
           notice.value = !opening && copy.value ? t.downloading : "";
           return;
         }
-        files.release(file.value);
-        file.value = next;
         if (opening) {
-          text.value = original.value;
           input.value?.setSelectionRange(0, 0);
           selected.value = false;
         }
@@ -70,10 +58,10 @@ export const TextEditor = defineComponent({
         if (error instanceof DOMException && error.name === "AbortError") notice.value = "";
         else if (error === "invalid") notice.value = t.fileInvalid;
         else if (error === "large") notice.value = t.fileLarge;
+        else if (error === "expired" || (error instanceof DOMException && error.name === "NotAllowedError")) notice.value = t.saveFailed;
         else if (error === "changed") notice.value = t.fileChanged;
         else notice.value = opening ? t.openFailed : t.saveFailed;
       } finally {
-        busy.value = false;
         input.value?.focus();
       }
     }
@@ -92,6 +80,7 @@ export const TextEditor = defineComponent({
     return () => {
       const quote = host.quote;
       return h("div", { class: "obs-editor", onKeydown: shortcut }, [
+        h("style", styles),
         h("div", [
           files.inputOnly && h("input", { ref: picker, type: "file", hidden: true,
             onChange() {

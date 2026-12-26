@@ -56,7 +56,7 @@ def _build(name: str, source: str | None, work: Path, output: Path) -> dict:
     if meta["id"] != name or meta["target"] != TARGET or meta["license"] != "Apache-2.0":
         raise ValueError(f"{name} 身份或许可证异常")
     dependency = "ghrah-kernel" if name == BACKEND else BACKEND
-    minimum = 4 if name == BACKEND else 7
+    minimum = 4 if name == BACKEND else 8
     if meta["requires"] != [{"id": dependency, "version": "=0.1.0-alpha.0", "revision": minimum}]:
         raise ValueError(f"{name} 运行依赖与交付基线不符")
     for item in files:

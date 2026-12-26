@@ -33,7 +33,7 @@ export function envelope(data: string) {
     return null;
   }
   const names = ["schema", "catalog", "revision", "directory", "apps", "receipt", "desktop",
-    "surfaces", "slots", "applications", "editor", "lenders", "loans", "native", "sessions", "programs", "launchFailed", "hosts"];
+    "surfaces", "slots", "applications", "lenders", "loans", "native", "sessions", "programs", "launchFailed", "hosts"];
   if (!fields(input, names) || input.schema !== 1 || !counter(input.catalog)
     || !counter(input.revision) || !Array.isArray(input.apps)) return null;
   const nodes = readNodes(input.directory);

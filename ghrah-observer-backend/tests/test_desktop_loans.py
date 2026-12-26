@@ -8,16 +8,18 @@ from uuid import UUID
 
 import pytest
 from ghrah_observer_backend.catalog import Catalog, Node, Program
-from ghrah_observer_backend.desktop.applications import BUNDLED_EDITOR, Applications
+from ghrah_observer_backend.desktop.applications import Application, Applications
 from ghrah_observer_backend.desktop.native import Operation, Signal, WindowEvent
 from ghrah_observer_backend.desktop.protocol import dispatch, encode
 from ghrah_observer_backend.desktop.state import Desktop
 from ghrah_observer_backend.desktop.topology import Role, Topology
 from ghrah_observer_backend.desktop.tree import Location
 
+EDITOR = Node("note", "local", "note", "e" * 32, "/components/note/app.js", "main", None)
+APPS = Applications((Application("note", "文本编辑器", frozenset({"tabs", "quote", "textFiles"})),))
 SOURCE = Node("project", "a", "subject", "1" * 32, "/components/subject/project.js", "main", None)
 OTHER = Node("other", "b", "other", "2" * 32, "/components/other/other.js", "main", None)
-CATALOG = Catalog(1, (SOURCE, OTHER))
+CATALOG = Catalog(1, (EDITOR, SOURCE, OTHER))
 HOST = Node("host", "c", "host", "3" * 32, "/components/host/host.js", "main", None)
 SAMPLE = Path(__file__).parents[2] / "contracts/observer/desktop-loan.json"
 
@@ -60,11 +62,9 @@ def _lend(d, key, source, dest, **args):
 
 
 def _setup():
-    d = Desktop(
-        CATALOG, applications=Applications((BUNDLED_EDITOR,)), lenders=frozenset({"subject"})
-    )
+    d = Desktop(CATALOG, applications=APPS, lenders=frozenset({"subject"}))
     owner, home, room = _launch(d, SOURCE.publication)
-    borrower, window, _ = _launch(d, BUNDLED_EDITOR.entry)
+    borrower, window, _ = _launch(d, EDITOR.publication)
     old = d.snapshot().topology
     t = _lend(d, room, home, window)
     assert t.ownership == old.ownership and t.surfaces == old.surfaces
@@ -115,10 +115,8 @@ def test_loan_cannot_be_bypassed_or_replayed():
 
 
 def test_editor_without_loan_permissions():
-    d = Desktop(
-        CATALOG, applications=Applications((BUNDLED_EDITOR,)), tabbed=frozenset({"subject"})
-    )
-    _, window, _ = _launch(d, BUNDLED_EDITOR.entry)
+    d = Desktop(CATALOG, applications=APPS, tabbed=frozenset({"subject"}))
+    _, window, _ = _launch(d, EDITOR.publication)
     _, home, room = _launch(d, SOURCE.publication)
     _lend(d, room, home, window, error="STALE_TARGET")
 
@@ -167,7 +165,7 @@ def test_closed_origin_cannot_steal_or_retarget_loan():
 def test_owner_exit_or_republication_removes_guest_only(withdraw):
     d, owner, _, room, borrower, window, _ = _setup()
     if withdraw:
-        d.reconcile(Catalog(2, (replace(SOURCE, publication="a" * 32), OTHER)))
+        d.reconcile(Catalog(2, (EDITOR, replace(SOURCE, publication="a" * 32), OTHER)))
         t = d.snapshot().topology
     else:
         t = _send(d, "exit", owner)
