@@ -28,7 +28,7 @@ to = "lib/service-manager/"
 
 [packages.ghrah-service-manager]
 version = "0.1.0-alpha.0"
-revision = 6
+revision = 9
 summary = "服务管理器与引导程序"
 license = "Apache-2.0"
 maintainers = ["ghrah"]

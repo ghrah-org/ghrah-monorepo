@@ -13,7 +13,7 @@ from ghrah_kernel.client import RpcClient
 from ghrah_kernel.endpoint import AsyncEndpoint
 from ghrah_kernel.wire import MessageConnection
 
-from .kernel_entry import PythonKernelEntry
+from .kernel_entry import KernelEntry, PythonKernelEntry
 from .subject_environment import PREFIX
 
 
@@ -32,11 +32,11 @@ class KernelProcess(Protocol):
 
 
 def _kernel_arguments(
-    kernel: PythonKernelEntry, configuration: Path, report: Path, version: str
-) -> list[str]:
+    kernel: KernelEntry, configuration: Path, report: Path, version: str
+) -> tuple[PythonKernelEntry, list[str]]:
     if not isinstance(kernel, PythonKernelEntry):
         raise ValueError("不支持的内核启动入口")
-    return [
+    return kernel, [
         "-m",
         kernel.module,
         "_kernel",
@@ -55,10 +55,10 @@ async def launch_kernel(
     version: str,
     credential: str,
     *,
-    kernel: PythonKernelEntry,
+    kernel: KernelEntry,
 ) -> tuple[KernelProcess, RpcClient]:
     """按已核验入口启动内核，显式交付管理连接并将资源移交给 Init。"""
-    arguments = _kernel_arguments(kernel, configuration, root / "kernel.json", version)
+    entry, arguments = _kernel_arguments(kernel, configuration, root / "kernel.json", version)
     environment = {
         key: value for key, value in os.environ.items() if not key.upper().startswith(PREFIX)
     }
@@ -92,7 +92,7 @@ async def launch_kernel(
     resources.enter_context(control)
     with kernel_control:
         process = await asyncio.create_subprocess_exec(
-            kernel.interpreter,
+            entry.interpreter,
             *arguments,
             "--control-fd",
             str(kernel_control.fileno()),

@@ -13,7 +13,7 @@ from jsonschema.exceptions import SchemaError
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
-from .kernel_entry import PythonKernelEntry
+from .kernel_entry import NativeKernelEntry, PythonKernelEntry
 from .manifest import (
     Distribution,
     _assemble_manifest,
@@ -180,7 +180,7 @@ def _provider(key: str, service: dict, files: ReleaseFiles) -> dict:
     return provider
 
 
-def _check_names(names: str | None, services: dict, providers: dict, system: dict) -> None:
+def _check_names(names: str | None, services: dict, providers: dict, sdk: str) -> None:
     if not providers:
         if names is not None:
             raise ValueError("system.names: 空服务图不可声明命名根")
@@ -188,7 +188,7 @@ def _check_names(names: str | None, services: dict, providers: dict, system: dic
     if (
         not isinstance(names, str)
         or names not in services
-        or services[names]["entry"]["path"] != system["kernel"]
+        or services[names]["entry"]["path"] != sdk
     ):
         raise ValueError("system.names: 命名根须是入口来自同代 Kernel 制品的普通服务")
 
@@ -219,10 +219,11 @@ def _load_runtime_plan(
     if (
         plan["kind"] != "runtime-plan"
         or type(plan["schema"]) is not int
-        or plan["schema"] not in (2, 3)
+        or plan["schema"] not in (2, 3, 4)
     ):
-        raise ValueError("需要正式的 runtime-plan Schema 2 或 3，请重新构建发行版")
-    packaged = plan["schema"] == 3
+        raise ValueError("需要正式的 runtime-plan Schema 2、3 或 4，请重新构建发行版")
+    packaged = plan["schema"] in (3, 4)
+    native = plan["schema"] == 4
     base = "packages" if packaged else "components"
     _fields(
         plan,
@@ -267,7 +268,8 @@ def _load_runtime_plan(
         or not manager.startswith(f"{base}/ghrah-service-manager/")
     ):
         raise ValueError("system.manager: 引导 wheel 须唯一锁定到 ghrah-service-manager")
-    if wheels.get("ghrah-kernel") != system["kernel"]:
+    sdk = wheels.get("ghrah-kernel")
+    if not sdk or (not native and sdk != system["kernel"]):
         raise ValueError("system.kernel: 引导 wheel 未锁定")
     files = (
         ReleaseFiles.from_packages(path.parent, plan)
@@ -277,8 +279,15 @@ def _load_runtime_plan(
     files.verify_wheels(wheels)
     files.module(system["manager"], "ghrah_service_manager")
     kernel_path = files.path(system["kernel"], artifact=True)
-    kernel = PythonKernelEntry(kernel_path, files.artifacts[kernel_path]["version"])
-    files.module(system["kernel"], kernel.module)
+    if native:
+        from .package_runtime import NATIVE_PIN, NATIVE_SHA256, SDK_MODULES
+
+        for module in SDK_MODULES:
+            files.module(sdk, module)
+        kernel = NativeKernelEntry(kernel_path, NATIVE_PIN["version"], NATIVE_SHA256)
+    else:
+        kernel = PythonKernelEntry(kernel_path, files.artifacts[kernel_path]["version"])
+        files.module(sdk, kernel.module)
     roots = {}
     for key, directory in (("data", data_root), ("instance", instance_root)):
         if directory is not None:
@@ -304,7 +313,7 @@ def _load_runtime_plan(
             settings[key]["service_declaration"] = str(
                 files.path(instance["definition"]["path"], artifact=True)
             )
-    _check_names(names, services, providers, system)
+    _check_names(names, services, providers, sdk)
     if any(providers[key]["start_policy"].max_attempts for key in templates):
         raise ValueError("Project Agent 模板使用独立的恢复策略")
     if names is not None and providers[names]["start_policy"].max_attempts:

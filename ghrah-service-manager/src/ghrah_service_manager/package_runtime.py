@@ -4,8 +4,11 @@
 import hashlib
 import json
 import os
+import platform
 import stat
+import tomllib
 from pathlib import Path
+from zipfile import ZipFile
 
 from packaging.utils import parse_wheel_filename
 
@@ -118,6 +121,154 @@ def inventory(root: Path, lock: dict, packages: dict) -> dict[str, dict]:
     return result
 
 
+# 仅接纳通过 _kernel 控制连接、进程监督、快照、流和 RPC 映射对照的组合。
+# 包元数据摘要同时固定制品表、文件表及随包的来源与验收回执。
+NATIVE_PIN = {
+    "id": "ghrah-kernel-rs",
+    "version": "0.1.0",
+    "revision": 1,
+    "target": "linux-x86_64-gnu",
+    "sha256": "17df30326f0faef2a1bafdaf5cf3ec87aa39c9a8cf8dfba1e44cb68b353a1282",
+}
+_NATIVE_METADATA = "2923c5fafc8ca641d09ef23affbe07f4a829ac5b34feed7962d393c64cc5a7c2"
+NATIVE_SHA256 = "646de0e069f02db3d38f151b513ed73d3e3593a46e8075e570548c950aac9d7c"
+SDK_MODULES = ("ghrah_kernel.kernel_client", "ghrah_kernel.supervisor", "ghrah_kernel.worker")
+NAMES_ACTIONS = {"bind", "unbind", "inspect", "replace_bindings", "binding_result"}
+
+
+def kernel_resource(layout: dict) -> str | None:
+    """按包布局版本选择引导用途。旧布局只允许原有的包内引用。"""
+    system = layout.get("system", {})
+    ref = system.get("kernel", {})
+    version = layout.get("schema")
+    if layout.get("kind") != "package-distribution" or type(version) is not int:
+        raise ValueError("需要正式包布局")
+    if version == 1 and "resource" not in ref:
+        return None
+    if version != 2 or set(ref) != {"resource"} or not isinstance(ref["resource"], str):
+        raise ValueError("system.kernel: 布局版本与内核引用不符")
+    key = ref["resource"]
+    resources = layout.get("resources", {})
+    package = NATIVE_PIN["id"]
+    if (
+        not key
+        or not {package, "ghrah-kernel", "ghrah-service-manager"} <= set(layout["members"])
+        or resources.get(key)
+        != {"package": package, "export": "kernel-host", "format": "executable", "members": []}
+        or any(k != key and v["package"] == package for k, v in resources.items())
+    ):
+        raise ValueError("system.kernel: 需要专用内核包、唯一公开入口、SDK 和管理器")
+    runtime = system["runtime"]
+    if runtime["id"] != "python" or type(runtime["schema"]) is not int or runtime["schema"] != 1:
+        raise ValueError("system.runtime: 管理器需要 Python")
+    return key
+
+
+def check_native_file(directory: Path, catalog: dict) -> None:
+    """校验公开键和单文件，摘要绑定已验证的 ELF 架构、ABI 和启动接口。"""
+    item = catalog.get("kernel-host")
+    path = directory / "bin/ghrah-kernel-rs"
+    if (
+        item
+        != {
+            "export": "kernel-host",
+            "kind": "executable",
+            "format": "executable",
+            "path": "bin/ghrah-kernel-rs",
+        }
+        or any(p.is_symlink() or p.is_junction() for p in (directory, path.parent, path))
+        or not path.is_file()
+        or path.stat().st_nlink != 1
+        or stat.S_IMODE(path.stat().st_mode) != 0o755
+        or not os.access(path, os.X_OK)
+        or _digest(path) != NATIVE_SHA256
+    ):
+        raise ValueError("system.kernel: 公开入口、文件或已验收的内核摘要不符")
+    if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
+        raise ValueError("system.kernel: 宿主架构不符")
+    try:
+        libc, version = os.confstr("CS_GNU_LIBC_VERSION").split()
+        if libc != "glibc" or tuple(map(int, version.split("."))) < (2, 34):
+            raise ValueError
+    except (AttributeError, OSError, ValueError) as exc:
+        raise ValueError("system.kernel: 需要 glibc 2.34 或更新版本") from exc
+
+
+def _native_bindings(root: Path, plan: dict, catalog: dict) -> None:
+    assembly = plan["assembly"]
+    for name, key in (("distribution-lock.json", "lock"), ("distribution-inputs.json", "inputs")):
+        path = root / name
+        if path.is_symlink() or not path.is_file() or _digest(path) != fingerprint(assembly[key]):
+            raise ValueError(f"{name}: 代内声明与运行计划不符")
+    path = root / "packages.toml"
+    if path.is_symlink() or not path.is_file() or _digest(path) != assembly["layout_sha256"]:
+        raise ValueError("装配声明摘要不符")
+    layout = tomllib.loads(path.read_text(encoding="utf-8"))
+    key = kernel_resource(layout)
+    pins = {p["id"]: p for p in assembly["lock"]["members"]}
+    package = NATIVE_PIN["id"]
+    system = plan["system"]
+    if (
+        not key
+        or layout["id"] != plan["id"]
+        or layout["version"] != plan["version"]
+        or sorted(layout["members"]) != sorted(pins)
+        or layout["resources"] != assembly["inputs"]["resources"]
+        or layout["system"].get("names") != system.get("names")
+        or layout["system"]["runtime"]["options"]["version"] != system["python_version"]
+        or assembly["uses"].get("system.kernel") != key
+        or list(assembly["uses"].values()).count(key) != 1
+        or fingerprint(pins.get(package)) != fingerprint(NATIVE_PIN)
+        or sorted(layout["boot"]["enabled"]) != plan["boot"]
+        or any(set(layout.get(area, {})) != plan[area].keys() for area in ("services", "templates"))
+        or plan["target"] != "linux-x86_64"
+        or assembly["snapshot_target"] != NATIVE_PIN["target"]
+        or fingerprint(plan["packages"][package]["package"]) != _NATIVE_METADATA
+    ):
+        raise ValueError("system.kernel: 布局、用途、目标或已验收的包身份不符")
+    for area in ("services", "templates"):
+        for name, choice in layout.get(area, {}).items():
+            if assembly["inputs"]["services"][name] != {
+                "package": choice["package"],
+                "definition": choice["definition"],
+            }:
+                raise ValueError(f"{area}.{name}: 服务来源与装配声明不符")
+    check_native_file(root / "packages" / package, catalog[package])
+    sdk = plan["wheels"].get("ghrah-kernel")
+    if (
+        not sdk
+        or sdk != "packages/ghrah-kernel/" + catalog["ghrah-kernel"]["wheel"]["path"]
+        or system["manager"] != plan["wheels"].get("ghrah-service-manager")
+        or not system["manager"].startswith("packages/ghrah-service-manager/")
+    ):
+        raise ValueError("缺少锁定的 SDK 或管理器")
+    with ZipFile(root / sdk) as wheel:
+        if any(module.replace(".", "/") + ".py" not in wheel.namelist() for module in SDK_MODULES):
+            raise ValueError("SDK 缺少客户端、监督或 Worker 模块")
+    name = system.get("names")
+    if not plan["services"] and not plan["templates"] and name is None:
+        return
+    service = plan["services"].get(name)
+    if (
+        not service
+        or name not in plan["boot"]
+        or service["dependencies"]
+        or service.get("restart", {}).get("policy") == "on-failure"
+        or service["provider"] != "namespace"
+        or service["kind"] != "namespace"
+        or set(service["schemes"]) != {"ns"}
+        or assembly["inputs"]["services"][name]
+        != {"package": "ghrah-kernel", "definition": "names"}
+        or service["entry"]
+        != {"type": "python-module", "path": sdk, "module": "ghrah_kernel.integration.entry"}
+        or service["definition"]["path"]
+        != ("packages/ghrah-kernel/" + catalog["ghrah-kernel"]["@names"]["path"])
+        or service["schemes"]["ns"]["contract"] != "ghrah.namespace/v1"
+        or sorted(service["schemes"]["ns"]["actions"]) != sorted(NAMES_ACTIONS)
+    ):
+        raise ValueError("system.names: 需要锁定的 SDK 命名根和完整动作")
+
+
 def _bindings(plan: dict, catalog: dict) -> None:
     assembly = plan["assembly"]
     inputs = assembly["inputs"]
@@ -152,6 +303,12 @@ def _bindings(plan: dict, catalog: dict) -> None:
                 uses[projection["source"]] = projection["path"]
     for publisher, publication in plan.get("observer_publications", {}).items():
         uses[f"integrations.observer.{publisher}"] = publication["assets"]
+    if "system.kernel" in uses:
+        raise ValueError("服务不能占用内核引导用途")
+    if plan["schema"] == 4:
+        uses["system.kernel"] = plan["system"]["kernel"]
+    elif plan["schema"] != 3 or plan["system"]["kernel"] != plan["wheels"].get("ghrah-kernel"):
+        raise ValueError("旧包运行计划只支持锁定的 Python 内核")
     if services != inputs["services"] or uses.keys() != assembly["uses"].keys():
         raise ValueError("服务或资源引用与发行版输入不一致")
     if set(assembly["uses"].values()) != inputs["resources"].keys():
@@ -198,4 +355,6 @@ def verify_packages(root: Path, plan: dict) -> dict[str, dict]:
     if wheels != plan["wheels"] or not wheels:
         raise ValueError("原生环境与锁定的 wheel 集合不符")
     _bindings(plan, catalog)
+    if plan["schema"] == 4:
+        _native_bindings(root, plan, catalog)
     return catalog

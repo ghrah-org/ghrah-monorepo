@@ -106,13 +106,13 @@ def test_legacy_plan_cannot_select_native_entry(tmp_path, schema, fault):
         runtime_plan.load_runtime_plan(path)
 
 
-@pytest.mark.parametrize("schema", [4, True, 3.0])
+@pytest.mark.parametrize("schema", [5, True, 3.0])
 def test_unknown_plan_never_defaults_to_python(tmp_path, schema):
     plan = _empty_plan(schema)
     del plan["system"]["kernel"]
     path = tmp_path / "runtime-plan.json"
     path.write_text(json.dumps(plan))
-    with pytest.raises(ValueError, match="Schema 2 或 3"):
+    with pytest.raises(ValueError, match="Schema 2、3 或 4"):
         runtime_plan.load_runtime_plan(path)
 
 
@@ -231,3 +231,28 @@ async def test_windows_passes_only_trusted_handle_and_sends_token_on_pipe(tmp_pa
         pipe.PipeMessages.assert_called_once_with(server)
         wire.send.assert_called_once_with(b"test-only")
         await rpc.aclose()
+
+
+async def test_native_preflight_has_no_implicit_python_launch(tmp_path, monkeypatch):
+    from ghrah_service_manager.kernel_entry import NativeKernelEntry
+
+    entry = NativeKernelEntry(tmp_path / "host", "1", "f" * 64)
+    with pytest.raises(FrozenInstanceError):
+        entry.path = Path(sys.executable)
+    spawn = Mock(side_effect=AssertionError("不能创建进程"))
+    monkeypatch.setattr(kernel_host.asyncio, "create_subprocess_exec", spawn)
+    with ExitStack() as stack, pytest.raises(ValueError, match="不支持的内核"):
+        await kernel_host.launch_kernel(
+            stack, tmp_path, tmp_path / "host.json", "v", "test-only", kernel=entry
+        )
+    spawn.assert_not_called()
+
+
+def test_native_plan_requires_complete_package_evidence(tmp_path):
+    plan = _empty_plan(3)
+    plan["schema"] = 4
+    plan["system"]["kernel"] = "packages/ghrah-kernel-rs/bin/ghrah-kernel-rs"
+    path = tmp_path / "runtime-plan.json"
+    path.write_text(json.dumps(plan))
+    with pytest.raises(ValueError, match="摘要"):
+        runtime_plan.load_runtime_plan(path)

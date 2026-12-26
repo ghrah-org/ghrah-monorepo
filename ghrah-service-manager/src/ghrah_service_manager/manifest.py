@@ -26,7 +26,7 @@ from ghrah_kernel.launch import LaunchRecord
 from ghrah_kernel.worker import CALLER_IPC_ENV
 
 from . import subject_environment
-from .kernel_entry import PythonKernelEntry
+from .kernel_entry import KernelEntry
 from .lifecycle import ACTIONS, LIFECYCLE_CONTRACT, validate_services
 from .project_agent import validate_template
 from .recovery import StartPolicy
@@ -89,7 +89,7 @@ class Distribution:
     initial: tuple[str, ...]
     services: dict[str, Service]
     host: dict
-    kernel: PythonKernelEntry = dataclass_field(kw_only=True)
+    kernel: KernelEntry = dataclass_field(kw_only=True)
     project_agents: ProjectAgentPolicy | None = None
     names: str | None = None
     policy_dir: Path | None = None
@@ -205,7 +205,7 @@ def _assemble_manifest(
     caller_modes: dict[str, str],
     environment: Mapping[str, str] | None,
     *,
-    kernel: PythonKernelEntry,
+    kernel: KernelEntry,
     names_service: str | None = None,
     policy_dir: Path | None = None,
 ) -> Distribution:

@@ -26,3 +26,17 @@ class PythonKernelEntry:
             or not Path(self.interpreter).is_absolute()
         ):
             raise ValueError("内核入口需要本地绝对路径、制品版本和当前解释器")
+
+
+@dataclass(frozen=True, slots=True)
+class NativeKernelEntry:
+    """已核验的代内原生入口，不能从环境或服务配置覆盖。"""
+
+    path: Path
+    version: str
+    sha256: str
+    kind: Literal["executable"] = field(default="executable", init=False)
+    package: str = field(default="ghrah-kernel-rs", init=False)
+
+
+type KernelEntry = PythonKernelEntry | NativeKernelEntry
