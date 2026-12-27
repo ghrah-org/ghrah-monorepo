@@ -1,10 +1,10 @@
 # ghrah v0.3.0 工作区
 
-- [ghrah-kernel](ghrah-kernel/README.md) 提供微内核、服务监督者和结构化消息 SDK。
+- [ghrah-kernel](ghrah-kernel/README.md) 保留 Python 微内核、服务监督者和结构化消息 SDK 的冻结副本。
 - `ghrah-service-manager/` 保留系统引导、服务生命周期与控制接口的冻结副本。后续开发在独立仓 `ghrah-service-manager` 进行。
 - Observer 后端、应用接口、Web 桌面、主题和 Tauri 宿主已移交 `ghrah-observer`。本树保留历史构建副本。
 - `text-editor/` 保留可选桌面应用的冻结副本，使用 Observer 的标签、文件和选区接口。
-- `ghrah-kernel-node/` 提供通用 Node.js Caller 和 Provider 接入层。
+- `ghrah-kernel-node/` 保留通用 Node.js Caller 和 Provider 的冻结副本。
 - `ghrah-core/` 保留 Agent 执行、消息、持久化和能力管理的冻结副本。后续开发在独立仓 `ghrah-core` 进行。
 - `ghrah-subject/` 保留项目、Room、Workspace、Agent 模板管理及项目工作进程的冻结副本。
 - `ghrah-agent-room-example/` 提供固定 Agent 和聊天 Room，发行版清单位于 `examples/agent-room-v2/`。
@@ -16,6 +16,7 @@
 
 | 本仓冻结目录 | 唯一维护仓与接管提交 | 交付内容 |
 | --- | --- | --- |
+| `ghrah-kernel/`、`ghrah-kernel-node/`、`contracts/kernel/`、`scripts/kernel_consumers/`、`scripts/verify_kernel_consumers.py`、`scripts/verify_rpc_interop.py` | `ghrah-kernel` 的 `main@cf0e2be5` | Python 内核、两端 SDK、命名服务及配方、共同契约、双内核进程对照与跨语言联验 |
 | `ghrah-service-manager/` | `ghrah-service-manager` 的 `main@e74635c3` | Init、服务控制、运行意图、开机策略、内核入口、声明校验与规则导出、启动样本和系统包 `ghrah-service-manager` |
 | `ghrah-core/` | `ghrah-core` 的 `main@750a5038` | 运行包 `ghrah-core`、可选 `core-ability-web`、能力服务、Python 接口与历史查询协议，沿用 `ghrah` 命名空间和原数据路径 |
 | `contracts/observer/`、`ghrah-observer-backend/`、`ghrah-observer-web/`、`ghrah-web-style/`、`ghrah/observer-web.toml` | `ghrah-observer` 的 `main@0d73c89d` | 发布客户端、宿主类型、服务声明、默认主题和系统包 `ghrah-observer-backend`、`ghrah-observer` |
@@ -25,6 +26,8 @@
 | `text-editor/` | `text-editor` 的 `main@4e44b6c3` | 可选应用 `text-editor`，应用加载和文件授权仍由对应宿主维护 |
 
 后续改动从对应独立仓最新的 `main` 开始。发行组合通过锁定的提交或制品接收更新。
+
+内核冻结范围覆盖原仓所有工作树，包括 `feat/kernel-sdk-delivery` 和 `feat/kernel-artifact-parity`。最后一版源码为 `f1960ac5`。Rust 宿主仍由独立仓 `ghrah-kernel-rs` 的 `production` 分支维护。安装代切换和发行版性能评估随原发行工程保留。
 
 服务管理器的冻结范围覆盖原仓所有工作树，包括 `feat/service-manager-delivery`。旧组合保留兼容适配器。新组合由项目服务声明启动输入。内核联验锁定所用的管理器和夹具，规则变更由管理器导出后交给 mei 和工具链分别接收。
 
