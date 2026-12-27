@@ -10,7 +10,7 @@ import os
 import time
 from contextlib import closing, suppress
 
-from .client import RemoteError, RpcClient
+from .client import InvokeRejectedError, RemoteError, RpcClient
 from .mapping import receive_descriptor
 from .mapping_contract import MAPPING_VERSION, SHARED_MAPPING
 from .payloads import decode_payload
@@ -60,6 +60,17 @@ def mapped_limits(rpc: RpcClient, receipt: dict, limits: dict) -> dict:
         first = inline_budget(Envelope("request", MAX_SEQUENCE, meta), rpc.endpoint.max_bytes)
         mapped[action] = min(first, limit)
     return mapped
+
+
+def needs_mapping(rpc: RpcClient, parameters: dict, payload: bytes | None, mapped: dict) -> bool:
+    """同步声明只占第一跳预算，不能越过下游或协商的内联上限。"""
+    limit = mapped.get(parameters.get("action"))
+    if limit is None or payload is None:
+        return False
+    if "sync_parent" in parameters:
+        frame = Envelope("request", MAX_SEQUENCE, {"op": "invoke", **parameters})
+        limit = min(limit, inline_budget(frame, rpc.endpoint.max_bytes))
+    return len(payload) > limit
 
 
 async def _exchange(rpc, operation, **meta):
@@ -142,6 +153,8 @@ async def submit(rpc: RpcClient, selection: dict, parameters: dict, body: bytes)
     except RequestError:
         raise
     except RemoteError as exc:
+        if key is None and exc.code in {"WAIT_CYCLE", "INVALID_DEPENDENCY", "DEPENDENCY_BUSY"}:
+            raise InvokeRejectedError(ErrorRecord(exc.code, str(exc))) from exc
         raise RequestError(exc.code) from exc
     except (OSError, ValueError, MemoryError) as exc:
         raise RequestError("MAPPING_UNAVAILABLE") from exc

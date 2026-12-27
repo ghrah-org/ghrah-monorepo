@@ -16,6 +16,7 @@ from typing import Any, Literal
 from .channel_endpoint import DataEndpoint
 from .client import RemoteError
 from .context import ProviderContext
+from .dependency import handling
 from .direct_download import CHANNEL_DELIVERY_TIMEOUT_SECONDS, TRANSPORT
 from .endpoint import Endpoint
 from .kernel_client import KernelClient
@@ -491,7 +492,10 @@ class Provider:
                 raise ProviderFault("TIMED_OUT", "请求解码已超时", effect="NO_EFFECT")
         else:
             arguments = decode_payload(request.opaque_payload)
-        with self.results.bind_budget(request, self.endpoint.max_bytes):
+        with (
+            self.results.bind_budget(request, self.endpoint.max_bytes),
+            handling(context.invocation_id),
+        ):
             result = self.invoke_handler(context, action, arguments)
             if inspect.isawaitable(result):
                 result = await result

@@ -13,6 +13,7 @@ from ..rpc_payload import MAX_SEQUENCE, REFERENCE, RESULT_FAULT, RPC_PAYLOAD, re
 from ..wire import MessageTooLarge
 from .builtin_contract import Rejected
 from .builtins import invoke_builtin
+from .dependency import Dependencies
 from .rpc_payload import STOP_MESSAGE, active, dispatch_meta
 from .rpc_requests import Requests
 from .rpc_results import Results
@@ -53,6 +54,7 @@ class Calls:
 
     def __init__(self, kernel):
         self.kernel = kernel
+        self.dependencies = Dependencies(kernel)
         self.late_replies = 0
         self.results = Results(kernel)
         self.requests = Requests(kernel)
@@ -106,6 +108,7 @@ class Calls:
             upload=upload,
             deadline=deadline,
         )
+        parent = self.dependencies.check(session, meta, invocation)
         if deadline is not None and scheme.domain_id is not None:
             if len(self.kernel.policy_requests) >= 64:
                 raise KernelFault("QUOTA_EXCEEDED", "超时策略事实预留已满")
@@ -115,6 +118,8 @@ class Calls:
                 "domain_id": domain.domain_id,
                 "status": "reserved",
             }
+        if parent:
+            parent.waiting_for = (invocation.invocation_id, False)
         obj.pins += 1
         # 与记录一同登记，等待取回结果和调用结算不改变配额。
         self.kernel.invocations[invocation.invocation_id] = invocation
@@ -287,6 +292,8 @@ class Calls:
                         payload, _error, effect = None, None, "UNKNOWN"
                     invocation.result, invocation.effect = payload, effect
                     invocation.error = ErrorRecord(invocation.stop_reason, STOP_MESSAGE)
+                if invocation.cycle:
+                    invocation.error = ErrorRecord("WAIT_CYCLE", "同步等待成环，已撤回未派发调用")
                 self.results.drop(invocation)
                 invocation.state = invocation.stop_reason
             else:
@@ -322,10 +329,18 @@ class Calls:
     async def wait(self, session, meta):
         invocation = self.owned(session, meta["invocation"])
         timeout = self.timeout(meta)
+        parent = (
+            self.dependencies.check(session, meta, invocation, admitted=True) if timeout else None
+        )
+        if parent:
+            parent.waiting_for = (invocation.invocation_id, True)
         try:
             await asyncio.wait_for(invocation.terminal.wait(), timeout=timeout)
         except TimeoutError:
             raise KernelFault("WAIT_TIMEOUT", "仅等待超时，调用未被取消") from None
+        finally:
+            if parent and parent.waiting_for == (invocation.invocation_id, True):
+                parent.waiting_for = None
         return self.facts(invocation)
 
     @staticmethod

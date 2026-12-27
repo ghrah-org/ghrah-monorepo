@@ -10,6 +10,7 @@ import os
 from collections import deque
 
 from ..context import CallerBinding
+from ..dependency import DEPENDENCY
 from ..endpoint import AsyncEndpoint, Endpoint, EndpointFactory
 from ..launch import LaunchCatalog
 from ..process_reconciliation import EXIT_ACK
@@ -208,6 +209,7 @@ class Kernel:
                             requests_enabled=message.meta.get(REQUESTS),
                             snapshot_pages=message.meta.get(SNAPSHOT_PAGES),
                             exit_ack=message.meta.get(EXIT_ACK),
+                            dependency=message.meta.get(DEPENDENCY),
                             frame_limit=endpoint.max_bytes,
                         )
                     except KernelFault as exc:
@@ -264,6 +266,7 @@ class Kernel:
         requests_enabled=False,
         snapshot_pages=False,
         exit_ack=False,
+        dependency=False,
         frame_limit=MAX_MESSAGE_BYTES,
     ) -> Session:
         CallerBinding(principal, resolution_scope, diagnostics)
@@ -288,6 +291,7 @@ class Kernel:
                 "kernel_pid": os.getpid(),
                 "principal": session.principal,
                 "domain_id": session.domain_id,
+                **({DEPENDENCY: True} if domain and dependency is True else {}),
                 **extensions(
                     self.mappings, session, mapping_offer, payload_offer, results, requests_enabled
                 ),
@@ -485,6 +489,8 @@ class Kernel:
         if op == "wait":
             if "invocation" in meta:
                 return await self.calls.wait(session, meta)
+            if "sync_parent" in meta:
+                raise KernelFault("INVALID_ARGUMENT", "只有单项调用等待可声明同步来源")
             return await self.events.wait(session, meta)
         if op == "close":
             return await self._close(session, meta["reference"]), None

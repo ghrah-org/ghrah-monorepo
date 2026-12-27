@@ -199,6 +199,9 @@ class Invocation:
     task: asyncio.Task | None = None
     state: str = "QUEUED"
     dispatched: bool = False
+    # 子调用号和是否已有单项 wait 接管受理时的声明。
+    waiting_for: tuple[str, bool] | None = None
+    cycle: bool = False
     effect: str = "NOT_DISPATCHED"
     result: bytes | None = None
     error: ErrorRecord | None = None

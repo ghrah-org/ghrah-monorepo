@@ -130,3 +130,34 @@ test("Provider 核对凭证与目标，并可并发取消正在等待的调用",
   endpoint.incoming.end();
   await loop;
 });
+
+test("同步调用协商后只从提供者上下文携带来源，拒绝前没有可关闭的调用", { timeout: 2000 }, async () => {
+  const endpoint = new TestEndpoint();
+  const outgoing = endpoint.outgoing[Symbol.asyncIterator]();
+  const c = new Caller(endpoint, jsonPayloads);
+  const hello = c.hello("token");
+  const { value: start } = await outgoing.next();
+  assert.equal(start.meta.rpc_dependency_v1, true);
+  endpoint.incoming.write(envelope("response", start.req_id, { rpc_dependency_v1: true }));
+  await hello;
+  const context = { invocation_id: "parent" };
+  const blocked = c.call("x", "run", { sync_parent: "body" }, { context });
+  const { value: request } = await outgoing.next();
+  assert.equal(request.meta.sync_parent, "parent");
+  endpoint.incoming.write(envelope("response", request.req_id, {}, null, { code: "WAIT_CYCLE", message: "同步等待成环" }));
+  await assert.rejects(blocked, { code: "WAIT_CYCLE" });
+  const submitted = c.invoke("x", "run", {});
+  const { value: later } = await outgoing.next();
+  assert.equal(later.meta.op, "invoke");
+  assert.equal(later.meta.sync_parent, undefined);
+  endpoint.incoming.write(envelope("response", later.req_id, { invocation_id: "child" }));
+  const waiting = c.wait(await submitted, 1000, { context });
+  const { value: wait } = await outgoing.next();
+  assert.equal(wait.meta.sync_parent, "parent");
+  endpoint.incoming.write(envelope("response", wait.req_id, {
+    invocation_id: "child", settlement_state: "CANCELLED", effect_evidence: "NOT_DISPATCHED",
+    call_error: { code: "WAIT_CYCLE", message: "未派发" },
+  }));
+  assert.equal((await waiting).call_error.code, "WAIT_CYCLE");
+  await c.close();
+});

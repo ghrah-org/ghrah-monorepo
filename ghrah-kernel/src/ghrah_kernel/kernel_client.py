@@ -17,6 +17,7 @@ from .channel_endpoint import DataEndpoint
 from .client import CallResult as CallResult
 from .client import InvokeRejectedError, RemoteError, RpcClient, wait_value
 from .client import ReadResult as ReadResult
+from .dependency import DEPENDENCY, synchronous
 from .mapping import MAX_MAPPING_BYTES, ReadOnlyMapping, receive_mapping
 from .mapping_contract import MAPPING_VERSION, SHARED_MAPPING, offer
 from .payloads import encode_payload
@@ -34,7 +35,7 @@ from .rpc_payload import (
     reference_error,
     request_limits,
 )
-from .rpc_requests import mapped_limits, submit
+from .rpc_requests import mapped_limits, needs_mapping, submit
 from .rpc_results import ResultReader
 from .snapshot_contract import SNAPSHOT_PAGES
 
@@ -66,7 +67,7 @@ class KernelClient:
         if op == "invoke" and self._budgets:
             actions, mapped = self._budgets.get(parameters.get("handle"), ({}, {}))
             action = parameters.get("action")
-            if action in mapped and payload is not None and len(payload) > mapped[action]:
+            if needs_mapping(self.rpc, parameters, payload, mapped):
                 return await submit(self.rpc, self.session[RPC_PAYLOAD], parameters, payload)
             limit = actions.get(action)
             if limit is not None:
@@ -130,6 +131,7 @@ class KernelClient:
         accept_exit_ack: bool = False,
     ) -> dict:
         extension = {SHARED_MAPPING: offer("reader")} if accept_shared_mapping else {}
+        extension[DEPENDENCY] = True
         if accept_snapshot_pages:
             extension[SNAPSHOT_PAGES] = True
         if accept_exit_ack:
@@ -455,27 +457,28 @@ class KernelClient:
             )
         ).meta["invocation_id"]
 
-    async def wait(self, invocation: str, *, timeout_ms: int = 2000) -> CallResult:
-        reply = await self._request("wait", invocation=invocation, timeout_ms=timeout_ms)
-        meta = reply.meta
-        error = ErrorRecord(**meta["call_error"]) if meta["call_error"] else None
-        return CallResult(
-            invocation,
-            meta["settlement_state"],
-            meta["dispatch_fact"],
-            meta["effect_evidence"],
-            wait_value(reply),
-            error,
-            meta["delivery_status"],
-            meta["policy_action_required"],
-        )
+    async def wait(
+        self, invocation: str, *, timeout_ms: int = 2000, observe_only: bool = False
+    ) -> CallResult:
+        """处理器中的单项等待声明同步依赖。只观察结果时指定 observe_only。"""
+        link = synchronous(self.session) if timeout_ms and not observe_only else {}
+        reply = await self._request("wait", invocation=invocation, timeout_ms=timeout_ms, **link)
+        return CallResult.from_reply(invocation, reply)
 
     async def close(self, reference: str) -> dict:
         return (await self._request("close", reference=reference)).meta
 
     async def call(self, handle: str, action: str, arguments: Any) -> Any:
         """组合 invoke/wait/close，不增加基础入口。"""
-        invocation = await self.invoke(handle, action, arguments)
+        reply = await self._request(
+            "invoke",
+            handle=handle,
+            action=action,
+            payload=encode_payload(arguments),
+            deadline=None,
+            **synchronous(self.session),
+        )
+        invocation = reply.meta["invocation_id"]
         async with closing_reference(self, invocation):
             if os.name == "nt" and action == "spawn" and handle == self.session.get("proc_handle"):
                 # 较慢的受管操作沿用同一次调用。单个 wait 的 ABI 预算仍为 3 秒。

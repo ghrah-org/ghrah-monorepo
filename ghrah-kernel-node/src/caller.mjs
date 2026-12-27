@@ -63,7 +63,7 @@ export class Caller {
 
   async hello(credential) {
     const reply = await this.#request("hello", {
-      credential, requires_ns_root: true, accept_transfers: false, accept_channels: false,
+      credential, rpc_dependency_v1: true, requires_ns_root: true, accept_transfers: false, accept_channels: false,
     });
     this.session = reply.meta;
     return this.session;
@@ -79,8 +79,17 @@ export class Caller {
     return reply.meta.invocation_id;
   }
 
-  async wait(invocation, timeoutMs = 2000) {
-    const reply = await this.#request("wait", { invocation, timeout_ms: timeoutMs }, null, timeoutMs + 2000);
+  // 仅同步等待方显式传入当前 Provider 上下文。后台任务和普通 invoke 不携带依赖。
+  #dependency(context) {
+    if (!context || this.session?.rpc_dependency_v1 !== true) return {};
+    if (typeof context.invocation_id !== "string" || !context.invocation_id) {
+      throw new KernelError("INVALID_DEPENDENCY", "缺少处理器调用编号");
+    }
+    return { sync_parent: context.invocation_id };
+  }
+
+  async wait(invocation, timeoutMs = 2000, { context } = {}) {
+    const reply = await this.#request("wait", { invocation, timeout_ms: timeoutMs, ...(timeoutMs ? this.#dependency(context) : {}) }, null, timeoutMs + 2000);
     const error = referenceError(reply, "result");
     if (error) throw new KernelError(error, "结果正文引用无效或未协商", reply.meta);
     return {
@@ -97,11 +106,14 @@ export class Caller {
     return (await this.#request("close", { reference })).meta;
   }
 
-  async call(handle, action, value) {
-    const invocation = await this.invoke(handle, action, value);
+  async call(handle, action, value, { context } = {}) {
+    const reply = await this.#request("invoke", {
+      handle, action, ...this.#dependency(context),
+    }, this.#payloads.encode(value));
+    const invocation = reply.meta.invocation_id;
     let result;
     try {
-      const receipt = await this.wait(invocation);
+      const receipt = await this.wait(invocation, 2000, { context });
       if (receipt.call_error) {
         throw new KernelError(receipt.call_error.code, receipt.call_error.message, receipt);
       }

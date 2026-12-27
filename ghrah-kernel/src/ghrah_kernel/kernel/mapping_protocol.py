@@ -48,7 +48,7 @@ class MappingProtocol:
         if operation == "rpc_reserve":
             fields = (
                 {"handle", "action", "length", "deadline", "sha256", "admission_generation"},
-                set(),
+                {"sync_parent"},
             )
         if operation in ("rpc_commit", "rpc_query"):
             fields = ({"invocation", "reference"}, set())

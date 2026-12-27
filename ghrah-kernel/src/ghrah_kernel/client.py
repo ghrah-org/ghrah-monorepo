@@ -13,6 +13,8 @@ from .payloads import decode_payload, encode_payload
 from .protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope
 from .rpc_payload import encode_inline
 
+PROVIDER_SLOTS = 16
+
 
 @dataclass(frozen=True)
 class CallResult:
@@ -24,6 +26,22 @@ class CallResult:
     error: ErrorRecord | None
     delivery_status: str = "DELIVERED"
     policy_action_required: bool = False
+
+    @classmethod
+    def from_reply(cls, invocation: str, reply: Envelope) -> CallResult:
+        """保留同一调用的结算、派发与效果证据。"""
+        meta = reply.meta
+        error = ErrorRecord(**meta["call_error"]) if meta["call_error"] else None
+        return cls(
+            invocation,
+            meta["settlement_state"],
+            meta["dispatch_fact"],
+            meta["effect_evidence"],
+            wait_value(reply),
+            error,
+            meta["delivery_status"],
+            meta["policy_action_required"],
+        )
 
 
 @dataclass(frozen=True)
@@ -63,6 +81,9 @@ class InvokeRejectedError(RemoteError):
     codes = frozenset(
         {
             "ACCESS_DENIED",
+            "WAIT_CYCLE",
+            "INVALID_DEPENDENCY",
+            "DEPENDENCY_BUSY",
             "EXPIRED",
             "INVALID_ARGUMENT",
             "INVALID_HANDLE",
@@ -85,7 +106,7 @@ class RpcClient:
         self._reclaims: set[asyncio.Task[None]] = set()
         self._reader: asyncio.Task | None = None
         self._failure: BaseException | None = None
-        self._slots = asyncio.Semaphore(16)
+        self._slots = asyncio.Semaphore(PROVIDER_SLOTS)
         self.event_handler = None
         self.failure_handler = None
 
