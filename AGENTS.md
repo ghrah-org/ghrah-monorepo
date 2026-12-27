@@ -5,7 +5,7 @@
 - Observer 后端、应用接口、Web 桌面、主题和 Tauri 宿主已移交 `ghrah-observer`。本树保留历史构建副本。
 - `text-editor/` 保留可选桌面应用的冻结副本，使用 Observer 的标签、文件和选区接口。
 - `ghrah-kernel-node/` 提供通用 Node.js Caller 和 Provider 接入层。
-- `ghrah-core/` 持有 Agent 与消息事实。
+- `ghrah-core/` 保留 Agent 执行、消息、持久化和能力管理的冻结副本。后续开发在独立仓 `ghrah-core` 进行。
 - `ghrah-subject/` 保留项目、Room、Workspace、Agent 模板管理及项目工作进程的冻结副本。
 - `ghrah-agent-room-example/` 提供固定 Agent 和聊天 Room，发行版清单位于 `examples/agent-room-v2/`。
 - `ghrah-agentconf-client/` 保留实例模型配置、只读 LLM 端点目录和设置构件的冻结副本。
@@ -16,6 +16,7 @@
 
 | 本仓冻结目录 | 唯一维护仓与接管提交 | 交付内容 |
 | --- | --- | --- |
+| `ghrah-core/` | `ghrah-core` 的 `main@750a5038` | 运行包 `ghrah-core`、可选 `core-ability-web`、能力服务、Python 接口与历史查询协议，沿用 `ghrah` 命名空间和原数据路径 |
 | `contracts/observer/`、`ghrah-observer-backend/`、`ghrah-observer-web/`、`ghrah-web-style/`、`ghrah/observer-web.toml` | `ghrah-observer` 的 `main@0d73c89d` | 发布客户端、宿主类型、服务声明、默认主题和系统包 `ghrah-observer-backend`、`ghrah-observer` |
 | `ghrah-observer-tauri/`、`observer-desktop.toml`、`scripts/export_desktop.py` | `ghrah-observer` 的 `main@0d73c89d` | 原生宿主、文件授权、安装和更新入口。已接收 `feat/linux-desktop-deps@affdedb5` 的 WebKit 修复，旧树继续保留原版本 |
 | `ghrah-subject/` | `ghrah-agent` 的 `main@9749cb7e` | 服务 `ghrah-subject`、界面 `subject-project-web` 和 Workspace 能力定义，沿用模块名、服务身份与数据路径 |
@@ -23,6 +24,8 @@
 | `text-editor/` | `text-editor` 的 `main@4e44b6c3` | 可选应用 `text-editor`，应用加载和文件授权仍由对应宿主维护 |
 
 后续改动从对应独立仓最新的 `main` 开始。发行组合通过锁定的提交或制品接收更新。
+
+Core 的冻结范围覆盖原仓所有工作树，包括 `feat/core-delivery`。独立仓维护两份配方及 Python 和 Node 协议测试。下面的旧组合检查仍可读取本树的副本。
 
 Observer 的冻结范围也适用于旧交付及桌面依赖工作树。原仓仍维护根级共享配置、旧组合的集中配方、示例声明和历史构建入口。独立仓自行维护所需的 TypeScript 配置和许可证副本。整包选版与分发归发行仓，实例事务归工具链。
 
