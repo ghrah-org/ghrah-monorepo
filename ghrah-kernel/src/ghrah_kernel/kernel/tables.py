@@ -8,12 +8,12 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from ..client import RpcClient
 from ..protocol import ErrorRecord
 from ..wire import MAX_MESSAGE_BYTES
 
 if TYPE_CHECKING:
     from ..windows_process import WindowsProcess
+    from .peer import ProviderPeer
     from .rpc_requests import Upload
     from .rpc_results import Frozen
     from .snapshots import FrozenSnapshot
@@ -31,7 +31,7 @@ class Domain:
     service_key: str
     kind: str
     process: asyncio.subprocess.Process | WindowsProcess
-    peer: RpcClient
+    peer: ProviderPeer
     state: str = "starting"
     exit_code: int | None = None
     reaped: bool = False

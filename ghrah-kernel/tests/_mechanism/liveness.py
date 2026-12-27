@@ -1,0 +1,107 @@
+# SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""真实服务端点的门闩。只用本地标记观测处理器，控制信封交给生产 Provider。"""
+
+import asyncio
+import time
+from pathlib import Path
+
+from ghrah_kernel.provider import Provider, ProviderResult
+from ghrah_kernel.worker import connect_worker
+
+from .contracts import SERVICE_SCHEMES
+
+
+async def barrier(path: Path) -> None:
+    """等待进程间标记，超时只负责使测试失败。"""
+    async with asyncio.timeout(8):
+        while not path.exists():
+            await asyncio.sleep(0.002)
+
+
+async def serve() -> None:
+    """Ability 占用名额，Agent 预先打开独立的 Ability 对象供回调使用。"""
+    async with connect_worker() as worker, asyncio.TaskGroup() as tasks:
+        kind = worker.configuration["kind"]
+        root = Path(worker.configuration["root"])
+        schemes = SERVICE_SCHEMES[kind]
+        caller = worker.caller
+        leaf = None
+        complete = asyncio.Event()
+
+        def opened(ctx, path):
+            return {
+                "result": "opened",
+                "provider_object_id": path or "/",
+                "actions": schemes[0]["actions"],
+                "grant": {
+                    "principal": ctx.principal,
+                    "grant_id": "fixture",
+                    "revision": 1,
+                    "expiry": time.monotonic() + 60,
+                    "allowed_actions": schemes[0]["actions"],
+                    "transfer_policy": {"kind": "none"},
+                    "depth_left": 0,
+                },
+            }
+
+        async def relay():
+            agent = await caller.open("/scheme/agent/demo", actions=["run"])
+            try:
+                assert await caller.call(agent, "run", "callback") == "leaf"
+                complete.set()
+            finally:
+                await caller.close(agent)
+
+        async def invoke(ctx, action, arg):
+            nonlocal leaf
+            if kind == "agent":
+                if arg == "prepare":
+                    leaf = await caller.open("/scheme/ability/main", actions=["echo"])
+                    return ProviderResult("ready", "NO_EFFECT")
+                ref = await caller.invoke(leaf, "echo", "leaf")
+                try:
+                    (root / "submitted").touch()
+                    result = await caller.wait(ref, timeout_ms=3000)
+                    assert result.value == "leaf"
+                finally:
+                    await caller.close(ref)
+                    await caller.close(leaf)
+                return ProviderResult(result.value, "NO_EFFECT")
+
+            if isinstance(arg, str):
+                if arg in ("overflow", "leaf"):
+                    (root / arg).touch()
+                return ProviderResult(arg, "NO_EFFECT")
+
+            index = arg["index"]
+            (root / f"entered-{index}").touch()
+            try:
+                if arg["mode"] == "hold":
+                    await barrier(root / "release")
+                elif index == 0:
+                    await barrier(root / "start")
+                    if arg["mode"] == "defer":
+                        tasks.create_task(relay())
+                        return ProviderResult("pending", "NO_EFFECT")
+                    await relay()
+                else:
+                    await complete.wait()
+                return ProviderResult("ok", "NO_EFFECT")
+            except asyncio.CancelledError:
+                (root / f"interrupted-{index}").touch()
+                if arg.get("ignore"):
+                    await barrier(root / "release")
+                raise
+            finally:
+                (root / f"exited-{index}").touch()
+
+        await Provider(
+            worker.endpoint, worker.enrollment, schemes, open_handler=opened, invoke_handler=invoke
+        ).serve()
+
+
+if __name__ == "__main__":
+    asyncio.run(serve())

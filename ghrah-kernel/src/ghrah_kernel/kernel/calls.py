@@ -241,7 +241,7 @@ class Calls:
                 "UNKNOWN" if invocation.dispatched else "NOT_DISPATCHED",
             )
 
-    async def notify_cancel(self, invocation, scheme):
+    async def notify_cancel(self, invocation, scheme, worker):
         if scheme.domain_id is None:
             return
         domain = self.kernel.processes.get(scheme.domain_id)
@@ -249,14 +249,7 @@ class Calls:
             return
         try:
             # 取消回执不作为效果证据；只有原调用答复能够报告效果。
-            await domain.peer.exchange(
-                {
-                    "op": "cancel",
-                    "scheme_id": scheme.scheme_id,
-                    "invocation_id": invocation.invocation_id,
-                },
-                timeout=0.2,
-            )
+            await domain.peer.cancel_invocation(scheme.scheme_id, invocation.invocation_id, worker)
         except ConnectionError, OSError, TimeoutError:
             pass
 
@@ -285,7 +278,7 @@ class Calls:
                     )
                 else:
                     invocation.state = "SETTLING"
-                    self.kernel.maintain(self.notify_cancel(invocation, scheme))
+                    self.kernel.maintain(self.notify_cancel(invocation, scheme, worker))
                     try:
                         payload, error, effect = await asyncio.wait_for(
                             asyncio.shield(worker), self.settlement_seconds

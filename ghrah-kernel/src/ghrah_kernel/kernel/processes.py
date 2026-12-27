@@ -13,11 +13,11 @@ from multiprocessing import Pipe
 from multiprocessing.connection import Connection
 from typing import TYPE_CHECKING
 
-from ..client import RpcClient
 from ..endpoint import Endpoint
 from ..launch import LaunchRecord
 from ..process_reconciliation import EXIT_ACK
 from ..wire import MessageConnection, MessageWire
+from .peer import ProviderPeer
 from .tables import Domain, ExitedDomain, KernelFault, Session
 
 if TYPE_CHECKING:
@@ -75,7 +75,7 @@ class Processes:
             service_key,
             kind,
             process,
-            RpcClient(endpoint),
+            ProviderPeer(endpoint),
             fixture=fixture,
             spawn_key=spawn_key,
             entry_key=selected,

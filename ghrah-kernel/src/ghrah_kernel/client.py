@@ -107,47 +107,67 @@ class RpcClient:
     ) -> Envelope:
         """通用控制信封往返；此层不解读业务 bytes。"""
         async with self._slots:
-            if self._failure is not None:
-                raise ConnectionError("客户端连接不可用") from self._failure
-            if self._reader is None:
-                self._reader = asyncio.create_task(self._read_responses())
-            self._next_id += 1
-            req_id = self._next_id
-            request = Envelope("request", req_id, meta, opaque_payload)
-            response = asyncio.get_running_loop().create_future()
-            self._pending[req_id] = response
-            submitted = False
-            transferred = False
-            try:
-                data = encode_inline(request, self.endpoint.max_bytes, downstream)
+            return await self._exchange(
+                meta,
+                opaque_payload,
+                timeout=timeout,
+                prepare=prepare,
+                downstream=downstream,
+                creates_invocation=creates_invocation,
+            )
 
-                def commit():
-                    nonlocal submitted
-                    if creates_invocation and response.cancelled():
-                        raise ConnectionError("请求已在提交前取消")
-                    if prepare is not None:
-                        prepare(request)
-                    submitted = True
-                    return data
+    async def _exchange(
+        self,
+        meta: dict,
+        opaque_payload: bytes | None = None,
+        *,
+        timeout: float | None = 2,
+        prepare=None,
+        downstream: int | None = None,
+        creates_invocation: bool = False,
+    ) -> Envelope:
+        """已取得连接名额。所有请求共用编号、写入与回复清理。"""
+        if self._failure is not None:
+            raise ConnectionError("客户端连接不可用") from self._failure
+        if self._reader is None:
+            self._reader = asyncio.create_task(self._read_responses())
+        self._next_id += 1
+        req_id = self._next_id
+        request = Envelope("request", req_id, meta, opaque_payload)
+        response = asyncio.get_running_loop().create_future()
+        self._pending[req_id] = response
+        submitted = False
+        transferred = False
+        try:
+            data = encode_inline(request, self.endpoint.max_bytes, downstream)
 
-                async with asyncio.timeout(timeout):
-                    await self.endpoint.send(b"", prepare=commit)
-                    return await asyncio.shield(response) if creates_invocation else await response
-            except asyncio.CancelledError, TimeoutError:
-                if creates_invocation and submitted:
-                    # 帧已交给发送端。保留原请求编号，迟到回复只负责释放观察权。
-                    transferred = True
-                    response.add_done_callback(lambda done: self._reclaim(req_id, done))
-                raise
-            except (EOFError, OSError) as exc:
-                raise ConnectionError("消息连接已结束") from exc
-            finally:
-                if not transferred:
-                    self._pending.pop(req_id, None)
-                    if not response.done():
-                        response.cancel()
-                    elif not response.cancelled():
-                        response.exception()
+            def commit():
+                nonlocal submitted
+                if creates_invocation and response.cancelled():
+                    raise ConnectionError("请求已在提交前取消")
+                if prepare is not None:
+                    prepare(request)
+                submitted = True
+                return data
+
+            async with asyncio.timeout(timeout):
+                await self.endpoint.send(b"", prepare=commit)
+                return await asyncio.shield(response) if creates_invocation else await response
+        except asyncio.CancelledError, TimeoutError:
+            if creates_invocation and submitted:
+                # 帧已交给发送端。保留原请求编号，迟到回复只负责释放观察权。
+                transferred = True
+                response.add_done_callback(lambda done: self._reclaim(req_id, done))
+            raise
+        except (EOFError, OSError) as exc:
+            raise ConnectionError("消息连接已结束") from exc
+        finally:
+            if not transferred:
+                self._pending.pop(req_id, None)
+                if not response.done():
+                    response.cancel()
+                elif not response.cancelled():
+                    response.exception()
 
     def _reclaim(self, req_id: int, response: asyncio.Future[Envelope]) -> None:
         self._pending.pop(req_id, None)
