@@ -445,6 +445,177 @@
       "precondition": "调用方对同一大结果发出十六个等待且停止读回复",
       "sync": "管理会话观察会话和资源计数",
       "expected": "回写超时仅终止失效连接，句柄、对象与调用记录恢复基线"
+    },
+    {
+      "node": "test_rpc_dependencies.py::test_object_dependency[same]",
+      "group": "lifecycle",
+      "operation": "invoke",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "持有原对象执行权",
+      "sync": "同步调用自身",
+      "expected": "受理前拒绝且无迟到写入"
+    },
+    {
+      "node": "test_rpc_dependencies.py::test_object_dependency[alias]",
+      "group": "lifecycle",
+      "operation": "invoke",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "持有原对象执行权",
+      "sync": "同步调用其副本",
+      "expected": "识别共享执行权，拒绝后能复用"
+    },
+    {
+      "node": "test_rpc_dependencies.py::test_object_dependency[cross]",
+      "group": "lifecycle",
+      "operation": "invoke",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "持有原对象并调用另一服务",
+      "sync": "经独立打开回调后再同步请求原副本",
+      "expected": "仅拒绝闭环的一跳"
+    },
+    {
+      "node": "test_rpc_dependencies.py::test_object_dependency[after]",
+      "group": "lifecycle",
+      "operation": "wait",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "已向副本提交写入",
+      "sync": "首次声明同步等待",
+      "expected": "原调用撤回，重复读取同一未派发证据"
+    },
+    {
+      "node": "test_rpc_dependencies.py::test_object_dependency[running]",
+      "group": "lifecycle",
+      "operation": "wait",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "当前调用已派发",
+      "sync": "等待自身",
+      "expected": "仅拒绝等待，原处理器正常完成"
+    },
+    {
+      "node": "test_rpc_dependencies.py::test_object_dependency[independent]",
+      "group": "lifecycle",
+      "operation": "invoke",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "同一路径有两次独立打开",
+      "sync": "同步调用另一对象",
+      "expected": "成功写入一次"
+    },
+    {
+      "node": "test_rpc_dependencies.py::test_object_dependency[queued]",
+      "group": "lifecycle",
+      "operation": "invoke",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "只提交到对象副本",
+      "sync": "零时轮询和显式观察后返回",
+      "expected": "释放外层再取得写入结果"
+    },
+    {
+      "node": "test_rpc_dependencies.py::test_object_dependency[detached]",
+      "group": "lifecycle",
+      "operation": "invoke",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "从当前处理器派生任务",
+      "sync": "后台调用同一对象副本",
+      "expected": "任务不继承同步声明，外层返回后执行一次"
+    },
+    {
+      "node": "test_rpc_dependencies.py::test_late_wait_breaks_only_queued_leaf",
+      "group": "lifecycle",
+      "operation": "wait",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "子处理器已同步排队等待原对象",
+      "sync": "外层随后声明等待子处理器",
+      "expected": "仅撤回未派发的末端，外层正常得到证据"
+    },
+    {
+      "node": "test_rpc_dependencies.py::test_wait_timeout_drops_only_dependency",
+      "group": "lifecycle",
+      "operation": "wait",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "独立子调用受屏障阻挡",
+      "sync": "等待超时后声明另一笔依赖",
+      "expected": "原调用仍能正常完成"
+    },
+    {
+      "node": "test_rpc_dependencies.py::test_all_slot_holders_must_depend_on_callback[15]",
+      "group": "lifecycle",
+      "operation": "invoke",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "十五个处理器均已进入",
+      "sync": "同步回调到同一端点",
+      "expected": "全部十五笔可推进"
+    },
+    {
+      "node": "test_rpc_dependencies.py::test_all_slot_holders_must_depend_on_callback[16]",
+      "group": "lifecycle",
+      "operation": "invoke",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "十六个处理器均已进入",
+      "sync": "确认十五笔因容量等待后放行最后一笔",
+      "expected": "仅最后一笔被拒，其余完成十五次写入"
+    },
+    {
+      "node": "test_rpc_dependencies.py::test_dependency_authority",
+      "group": "lifecycle",
+      "operation": "invoke",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "受管服务、另一服务和外部会话共存",
+      "sync": "尝试过期、跨实例及未经协商的声明",
+      "expected": "拒绝无效来源且忽略业务正文中的同名字段"
+    },
+    {
+      "node": "test_rpc_dependencies.py::test_resume_after_event[apply]",
+      "group": "lifecycle",
+      "operation": "subscribe",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "订阅后提交意图并返回",
+      "sync": "换主体试办、重复通知和重放原票据",
+      "expected": "仅原主体首次合法续办产生一次效果"
+    },
+    {
+      "node": "test_rpc_dependencies.py::test_resume_after_event[stale]",
+      "group": "lifecycle",
+      "operation": "subscribe",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "已返回待办票据",
+      "sync": "推进状态版本后通知",
+      "expected": "旧版本不得写入"
+    },
+    {
+      "node": "test_rpc_dependencies.py::test_resume_after_event[revoke]",
+      "group": "lifecycle",
+      "operation": "subscribe",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "已返回待办票据",
+      "sync": "撤销订阅来源句柄",
+      "expected": "续办收到撤权终态，无写入"
+    },
+    {
+      "node": "test_rpc_dependencies.py::test_resume_after_event[expired]",
+      "group": "lifecycle",
+      "operation": "subscribe",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "已返回待办票据",
+      "sync": "超过原执行期限后通知",
+      "expected": "不再发起写入"
+    },
+    {
+      "node": "test_rpc_dependencies.py::test_mapped_dependency",
+      "group": "lifecycle",
+      "operation": "invoke",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "请求映射已协商",
+      "sync": "先向副本再向独立对象发大请求",
+      "expected": "仅独立对象写入一次，映射额度归零"
+    },
+    {
+      "node": "test_rpc_dependencies.py::test_duplicate_wait_keeps_first_dependency",
+      "group": "lifecycle",
+      "operation": "wait",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "同一处理器已有单项等待",
+      "sync": "再次声明相同依赖",
+      "expected": "后一笔报忙，第一笔仍可见并完成"
     }
   ]
 }
