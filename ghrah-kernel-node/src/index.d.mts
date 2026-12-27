@@ -39,6 +39,11 @@ export class ProviderFault extends Error {
   effect: Effect;
 }
 
+/** 只在当前处理器必须取得结果时传入。另起的任务不继承依赖。 */
+export interface SynchronousOptions {
+  context?: Context & { invocation_id: string };
+}
+
 export class Caller<T = unknown> {
   constructor(endpoint: Port, payloads: Payloads<T>);
   closed: Promise<void>;
@@ -46,10 +51,10 @@ export class Caller<T = unknown> {
   hello(credential: string): Promise<Metadata>;
   open(path: string, options?: { actions?: string[]; base?: string | null }): Promise<Metadata & { handle_id: string }>;
   invoke(handle: string, action: string, value: T): Promise<string>;
-  wait(invocation: string, timeoutMs?: number): Promise<Metadata & { value: T | undefined }>;
+  wait(invocation: string, timeoutMs?: number, options?: SynchronousOptions): Promise<Metadata & { value: T | undefined }>;
   cancel(invocation: string): Promise<Metadata>;
   closeReference(reference: string): Promise<Metadata>;
-  call(handle: string, action: string, value: T): Promise<T | undefined>;
+  call(handle: string, action: string, value: T, options?: SynchronousOptions): Promise<T | undefined>;
   close(): Promise<void>;
 }
 

@@ -161,3 +161,24 @@ test("同步调用协商后只从提供者上下文携带来源，拒绝前没�
   assert.equal((await waiting).call_error.code, "WAIT_CYCLE");
   await c.close();
 });
+
+test("未确认同步声明的旧宿主继续收到普通 invoke、wait 和 close", { timeout: 2000 }, async () => {
+  const endpoint = new TestEndpoint();
+  const outgoing = endpoint.outgoing[Symbol.asyncIterator]();
+  const caller = new Caller(endpoint, jsonPayloads);
+  const hello = caller.hello("token");
+  const { value: start } = await outgoing.next();
+  endpoint.incoming.write(envelope("response", start.req_id, { ns_root_handle: "root" }));
+  await hello;
+  const result = caller.call("h", "read", {}, { context: { invocation_id: "parent" } });
+  for (const op of ["invoke", "wait", "close"]) {
+    const { value: message } = await outgoing.next();
+    assert.equal(message.meta.op, op);
+    assert.equal(Object.hasOwn(message.meta, "sync_parent"), false);
+    const meta = { invocation_id: "child", delivery_status: "DELIVERED" };
+    const payload = op === "wait" ? jsonPayloads.encode(17) : null;
+    endpoint.incoming.write(envelope("response", message.req_id, meta, payload));
+  }
+  assert.equal(await result, 17);
+  await caller.close();
+});

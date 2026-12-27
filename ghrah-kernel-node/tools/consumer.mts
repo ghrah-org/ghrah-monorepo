@@ -12,7 +12,16 @@ async function consume(port: Port, codec: Payloads<number>) {
     enrollment: "test", schemes: [{ name: "counter", contract: "counter/v1", actions: ["add"] }],
     payloads: codec,
     open: () => ({}),
-    invoke(context, _action, value, signal) {
+    async invoke(context, _action, value, signal) {
+      const sub = await caller.invoke(handle_id, "add", value);
+      try {
+        await caller.wait(sub, 1000, { context });
+      } finally {
+        await caller.closeReference(sub);
+      }
+      await caller.call(handle_id, "add", value, { context });
+      // @ts-expect-error 调用参数不具备活跃处理器的上下文。
+      await caller.call(handle_id, "add", value, { context: { invocation_id: "body" } });
       if (signal.aborted) throw new ProviderFault("CANCELLED", context.invocation_id);
       return { effect: "NO_EFFECT", value: value + 1 };
     },
