@@ -128,7 +128,20 @@ class AsyncEndpoint(_WatchedWrites):
         self._watch(future)
         future.add_done_callback(finished)
         # 取消业务等待不能截断已经开始的完整消息发送。
-        await asyncio.shield(future)
+        await self._await_io(future)
+
+    async def _await_io[T](self, future: asyncio.Future[T]) -> T:
+        try:
+            return await asyncio.shield(future)
+        except asyncio.CancelledError:
+            # 线程池关闭时会取消已提交但还没开始的收发。保留调用任务自身的取消。
+            if (
+                self._close_task is not None
+                and future.cancelled()
+                and not asyncio.current_task().cancelling()
+            ):
+                raise ConnectionError("端点已关闭") from None
+            raise
 
     async def receive(self) -> bytes:
         if self._close_task is not None:
@@ -139,7 +152,7 @@ class AsyncEndpoint(_WatchedWrites):
             self._reader, self.wire.receive
         )
         self._receiving.add_done_callback(_observe)
-        return await asyncio.shield(self._receiving)
+        return await self._await_io(self._receiving)
 
     async def _finish_close(self) -> None:
         # 先使阻塞的 socket 收发退出，工作者结束后再释放原 FD。

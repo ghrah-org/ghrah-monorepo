@@ -144,3 +144,30 @@ def test_peer_crash_releases_waiter_and_io_workers():
 
     asyncio.run(scenario())
     assert_no_endpoint_workers()
+
+
+@pytest.mark.parametrize("operation", ["send", "receive"])
+@pytest.mark.parametrize("caller_cancel", [False, True])
+async def test_close_before_io_worker_starts(operation, caller_cancel):
+    a, b = Pipe(duplex=True)
+    endpoint = AsyncEndpoint(MessageConnection(a))
+    executor = endpoint._writer if operation == "send" else endpoint._reader
+    release = threading.Event()
+    # 占住唯一工作者，确保关闭时底层 I/O 仍在队列中。
+    executor.submit(release.wait, 5)
+    task = asyncio.create_task(
+        endpoint.send(b"pending") if operation == "send" else endpoint.receive()
+    )
+    try:
+        await asyncio.sleep(0)
+        if caller_cancel:
+            task.cancel()
+        closing = asyncio.create_task(endpoint.aclose())
+        with pytest.raises(asyncio.CancelledError if caller_cancel else ConnectionError):
+            async with asyncio.timeout(2):
+                await task
+    finally:
+        release.set()
+        await closing
+        b.close()
+    assert_no_endpoint_workers()
