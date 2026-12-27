@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "upstream_commit": "4c5e027ce316deff63028dff54f410c4857aa1f8",
+  "upstream_commit": "b82ff8522c2ed4d00259e6e0b4049f18edf272b8",
   "sha256": {
     "ghrah-kernel/tests/fixtures/mechanism-e1-interop.json": "13832c670355be05a657931586b07f3d53f1d5650efaea3600465dc4b8ab1105",
     "contracts/kernel/shared-mapping/v1/contract.json": "063c7ca70986ca1675a4e09652e572b93152b5be4c24322e855246880bb8ef82",
@@ -11,5 +11,5 @@
     "contracts/kernel/rpc-payload/v1/requests.json": "7d44b54d5344221a2af4e533bc4add1d241efc9fb48fead4f570b589c6e26ff4",
     "contracts/kernel/rpc-payload/v1/results.json": "a4102e4ca49132d8d6d14d2b654e580d4a98a8dd7e4cb13d982ca811aa2358b7"
   },
-  "python_source_sha256": "cf90f787574cede64547bd34d5e76742da960a7bd02e1a5c2c10556cd4f1c6a1"
+  "python_source_sha256": "8a7c921a3b4345d6db71b12b4ddc8f8d0c17f00c6ba3bab69b5f44c59233daf7"
 }
