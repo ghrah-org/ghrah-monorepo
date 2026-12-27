@@ -37,6 +37,7 @@ def stats(kernel: Kernel) -> dict:
         "reference_records": len(kernel.references.nodes),
         "revocation_tombstones": len(kernel.references.bases) + len(kernel.references.domains),
         "revocation_revision": kernel.references.revision,
+        "rpc_control": vars(kernel.rpc_control).copy(),
         "late_replies": kernel.calls.late_replies,
         "pending_install_events": sum(
             x.events.qsize() for x in kernel.sessions.values() if x.active

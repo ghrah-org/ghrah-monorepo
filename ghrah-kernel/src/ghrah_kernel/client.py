@@ -123,6 +123,7 @@ class RpcClient:
         *,
         timeout: float | None = 2,
         prepare=None,
+        sent=None,
         downstream: int | None = None,
         creates_invocation: bool = False,
     ) -> Envelope:
@@ -152,6 +153,8 @@ class RpcClient:
 
             async with asyncio.timeout(timeout):
                 await self.endpoint.send(b"", prepare=commit)
+                if sent is not None:
+                    sent()
                 return await asyncio.shield(response) if creates_invocation else await response
         except asyncio.CancelledError, TimeoutError:
             if creates_invocation and submitted:

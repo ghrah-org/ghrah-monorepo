@@ -75,7 +75,7 @@ class Processes:
             service_key,
             kind,
             process,
-            ProviderPeer(endpoint),
+            ProviderPeer(endpoint, self.kernel.rpc_control),
             fixture=fixture,
             spawn_key=spawn_key,
             entry_key=selected,

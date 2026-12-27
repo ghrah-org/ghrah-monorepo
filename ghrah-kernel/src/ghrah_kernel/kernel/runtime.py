@@ -22,6 +22,7 @@ from .calls import Calls, encode_wait
 from .diagnostics import stats
 from .events import Events
 from .mappings import Mappings
+from .peer import ControlStats
 from .processes import Processes
 from .references import References
 from .rpc_payload import extensions
@@ -41,6 +42,7 @@ class Kernel:
     ):
         self.version = version
         self.endpoint_factory = endpoint_factory
+        self.rpc_control = ControlStats()
         self._ids = itertools.count(1)
         self.sessions: dict[str, Session] = {}
         self.schemes: dict[str, Scheme] = {}
@@ -129,6 +131,7 @@ class Kernel:
     ) -> None:
         binding = CallerBinding(principal, resolution_scope, diagnostics)
         endpoint = self.endpoint_factory(message_wire(connection))
+        self.rpc_control.watch(endpoint)
         task = asyncio.create_task(self._serve_caller(endpoint, credential, role, domain, binding))
         entry = (endpoint, task)
         self._connections.append(entry)

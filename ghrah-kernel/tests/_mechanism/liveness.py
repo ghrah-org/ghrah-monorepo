@@ -8,10 +8,13 @@ import asyncio
 import time
 from pathlib import Path
 
+from ghrah_kernel.protocol import decode_envelope
 from ghrah_kernel.provider import Provider, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
 from .contracts import SERVICE_SCHEMES
+
+REVOKED_BODY = "queued:" + "x" * 58993
 
 
 async def barrier(path: Path, *, timeout: float = 3) -> None:
@@ -19,6 +22,45 @@ async def barrier(path: Path, *, timeout: float = 3) -> None:
     async with asyncio.timeout(timeout):
         while not path.exists():
             await asyncio.sleep(0.002)
+
+
+class PausedReader:
+    """收到第一笔调用后停止取帧，保留进程和独立调用端。"""
+
+    def __init__(self, endpoint, root):
+        self.endpoint = endpoint
+        self.root = root
+        self.max_bytes = endpoint.max_bytes
+        self.pause = False
+        self.delayed = None
+        self.aclose = endpoint.aclose
+
+    async def receive(self) -> bytes:
+        if self.pause:
+            self.pause = False
+            (self.root / "paused").touch()
+            await barrier(self.root / "resume", timeout=30)
+            if (self.root / "disconnect").exists():
+                await self.endpoint.aclose()
+                await barrier(self.root / "release", timeout=30)
+        data = await self.endpoint.receive()
+        frame = decode_envelope(data)
+        if frame.meta["op"] == "invoke" and (self.root / "arm").exists():
+            (self.root / "arm").unlink()
+            self.pause = True
+        if frame.meta["op"] == "cancel":
+            (self.root / "notice").write_text(str(time.monotonic_ns()))
+            if (self.root / "delay").exists():
+                self.delayed = frame.req_id
+        return data
+
+    async def send(self, data: bytes, **kwargs) -> None:
+        if self.delayed is not None and decode_envelope(data).req_id == self.delayed:
+            await barrier(self.root / "ack", timeout=30)
+            await self.endpoint.send(data, **kwargs)
+            (self.root / "late").touch()
+            return
+        await self.endpoint.send(data, **kwargs)
 
 
 async def serve() -> None:
@@ -72,6 +114,8 @@ async def serve() -> None:
                 return ProviderResult(result.value, "NO_EFFECT")
 
             if isinstance(arg, str):
+                if arg in ("forbidden", REVOKED_BODY):
+                    (root / "forbidden").touch()
                 if arg in ("overflow", "leaf"):
                     (root / arg).touch()
                 return ProviderResult(arg, "NO_EFFECT")
@@ -97,10 +141,13 @@ async def serve() -> None:
                     await barrier(root / "release", timeout=30)
                 raise
             finally:
-                (root / f"exited-{index}").touch()
+                (root / f"exited-{index}").write_text(str(time.monotonic_ns()))
 
+        endpoint = worker.endpoint
+        if kind == "ability" and (root / "pressure").exists():
+            endpoint = PausedReader(endpoint, root)
         await Provider(
-            worker.endpoint, worker.enrollment, schemes, open_handler=opened, invoke_handler=invoke
+            endpoint, worker.enrollment, schemes, open_handler=opened, invoke_handler=invoke
         ).serve()
 
 

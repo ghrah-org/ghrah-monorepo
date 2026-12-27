@@ -50,7 +50,43 @@ def _observe(future: asyncio.Future) -> None:
         future.exception()
 
 
-class AsyncEndpoint:
+class _WatchedWrites:
+    """内核可为实际写帧安装期限。业务等待退出后仍跟踪底层写入。"""
+
+    write_timeout_handler: Callable[[], None] | None = None
+    _close_task: asyncio.Task | None = None
+
+    def _watch(self, future: asyncio.Future) -> None:
+        handler = self.write_timeout_handler
+        if handler is None:
+            return
+
+        def expired():
+            if not future.done() and self._close_task is None:
+                handler()
+                self._begin_close()
+
+        def finished(result):
+            timer.cancel()
+            if not result.cancelled() and isinstance(result.exception(), OSError):
+                self._begin_close()
+
+        timer = asyncio.get_running_loop().call_later(2, expired)
+        future.add_done_callback(finished)
+
+    def _begin_close(self) -> None:
+        if self._close_task is None:
+            # 先同步禁止下一帧，再用双向关闭唤醒收发双方。
+            self._close_task = asyncio.create_task(self._finish_close())
+            self._close_task.add_done_callback(_observe)
+
+    async def aclose(self) -> None:
+        """多方关闭共用同一收尾。"""
+        self._begin_close()
+        await asyncio.shield(self._close_task)
+
+
+class AsyncEndpoint(_WatchedWrites):
     def __init__(self, wire: MessageWire):
         self.wire = wire
         self._reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lab-recv")
@@ -58,7 +94,6 @@ class AsyncEndpoint:
         self._send_slots = asyncio.Semaphore(_SEND_SLOTS)
         self._send_turn = asyncio.Lock()
         self._receiving: asyncio.Future | None = None
-        self._closing = False
         self._close_task: asyncio.Task | None = None
 
     @property
@@ -74,7 +109,7 @@ class AsyncEndpoint:
             self._send_slots.release()
             raise
         try:
-            if self._closing:
+            if self._close_task is not None:
                 raise ConnectionError("端点已关闭")
             # 最终门禁在排队之后运行，与交给发送工作者之间没有 await。
             if prepare is not None:
@@ -90,12 +125,13 @@ class AsyncEndpoint:
             self._send_slots.release()
             _observe(result)
 
+        self._watch(future)
         future.add_done_callback(finished)
         # 取消业务等待不能截断已经开始的完整消息发送。
         await asyncio.shield(future)
 
     async def receive(self) -> bytes:
-        if self._closing:
+        if self._close_task is not None:
             raise ConnectionError("端点已关闭")
         if self._receiving is not None and not self._receiving.done():
             raise RuntimeError("每个端点只能有一个接收者")
@@ -104,12 +140,6 @@ class AsyncEndpoint:
         )
         self._receiving.add_done_callback(_observe)
         return await asyncio.shield(self._receiving)
-
-    async def aclose(self) -> None:
-        if self._close_task is None:
-            self._closing = True
-            self._close_task = asyncio.create_task(self._finish_close())
-        await asyncio.shield(self._close_task)
 
     async def _finish_close(self) -> None:
         # 先使阻塞的 socket 收发退出，工作者结束后再释放原 FD。
@@ -130,7 +160,7 @@ class AsyncEndpoint:
             self.wire.close()
 
 
-class NonblockingEndpoint:
+class NonblockingEndpoint(_WatchedWrites):
     """持有受管 Unix 流的 socket，序列化完整帧写入与连接关闭。"""
 
     def __init__(self, wire: MessageConnection):
@@ -180,6 +210,7 @@ class NonblockingEndpoint:
         if len(data) > self.max_bytes:
             raise MessageTooLarge("消息超过端点上限")
         frame = _FRAME_LENGTH.pack(len(data)) + data
+        self._watch(asyncio.current_task())
         await asyncio.get_running_loop().sock_sendall(self._socket, frame)
 
     def _finish_send(self, task: asyncio.Task[None]) -> None:
@@ -215,12 +246,6 @@ class NonblockingEndpoint:
                 raise OSError("消息被截断")
             data.extend(chunk)
         return bytes(data)
-
-    async def aclose(self) -> None:
-        """唤醒在途收发并归还 FD，多方关闭时复用同一收尾。"""
-        if self._close_task is None:
-            self._close_task = asyncio.create_task(self._finish_close())
-        await asyncio.shield(self._close_task)
 
     async def _finish_close(self) -> None:
         tasks = [task for task in (self._sending, self._receiving) if task is not None]
