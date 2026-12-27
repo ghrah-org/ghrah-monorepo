@@ -373,6 +373,78 @@
       "precondition": "独立打开目标并确认所有外层处理器已进入",
       "sync": "叶子受理、原调用退出和对象复用",
       "expected": "先返回待完成状态，回调完成后唤醒其余等待者"
+    },
+    {
+      "node": "test_rpc_pressure.py::test_provider_pressure[resume]",
+      "group": "lifecycle",
+      "operation": "cancel",
+      "actor": "Observer、Ability 与监督者",
+      "precondition": "一笔处理器已进入，暂停读帧后提交十五个大请求",
+      "sync": "恢复读取，核对取消、处理器退出与对象复用",
+      "expected": "全部大帧内容一致，取消只在写完后开始计回执期限"
+    },
+    {
+      "node": "test_rpc_pressure.py::test_provider_pressure[late]",
+      "group": "lifecycle",
+      "operation": "cancel",
+      "actor": "Observer、Ability 与监督者",
+      "precondition": "一笔处理器已进入，暂停读帧后提交十五个大请求",
+      "sync": "延后回执并再次调用同一对象",
+      "expected": "记录回执等待超时，迟到回复不干扰后续调用"
+    },
+    {
+      "node": "test_rpc_pressure.py::test_provider_pressure[stall]",
+      "group": "lifecycle",
+      "operation": "cancel",
+      "actor": "Observer、Ability 与监督者",
+      "precondition": "一笔处理器已进入，暂停读帧后提交十五个大请求",
+      "sync": "等待写入到期和监督者按策略换代",
+      "expected": "关闭失效端点，旧实例回收且原句柄失效，新实例可用"
+    },
+    {
+      "node": "test_rpc_pressure.py::test_provider_pressure[disconnect]",
+      "group": "lifecycle",
+      "operation": "cancel",
+      "actor": "Observer、Ability 与监督者",
+      "precondition": "一笔处理器已进入，暂停读帧后提交十五个大请求",
+      "sync": "服务主动关闭受管端点，进程仍保留",
+      "expected": "监督者回收准确实例，写超时计数不增加"
+    },
+    {
+      "node": "test_rpc_pressure.py::test_provider_pressure[shutdown]",
+      "group": "lifecycle",
+      "operation": "shutdown",
+      "actor": "Observer、Ability 与监督者",
+      "precondition": "一笔处理器已进入，暂停读帧后提交十五个大请求",
+      "sync": "写入停顿期间立即停机",
+      "expected": "完成调用结算与子进程回收，无残留"
+    },
+    {
+      "node": "test_rpc_pressure.py::test_provider_pressure[drain]",
+      "group": "lifecycle",
+      "operation": "shutdown",
+      "actor": "Observer、Ability 与监督者",
+      "precondition": "一笔处理器已进入，暂停读帧后提交十五个大请求",
+      "sync": "写入停顿期间排空停机",
+      "expected": "排空预算耗尽后仍能结束调用并回收子进程"
+    },
+    {
+      "node": "test_rpc_pressure.py::test_provider_pressure[revoke]",
+      "group": "lifecycle",
+      "operation": "revoke",
+      "actor": "Observer、Ability 与监督者",
+      "precondition": "一笔处理器已进入，暂停读帧后提交十五个大请求",
+      "sync": "撤回已派发和仍在排队的两笔调用",
+      "expected": "已派发的通知送达且原句柄失效，排队调用无迟到执行"
+    },
+    {
+      "node": "test_rpc_pressure.py::test_unread_caller_releases_session",
+      "group": "lifecycle",
+      "operation": "wait",
+      "actor": "独立调用方与管理会话",
+      "precondition": "调用方对同一大结果发出十六个等待且停止读回复",
+      "sync": "管理会话观察会话和资源计数",
+      "expected": "回写超时仅终止失效连接，句柄、对象与调用记录恢复基线"
     }
   ]
 }
