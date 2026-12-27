@@ -292,6 +292,87 @@
       "precondition": "读端持有快照",
       "sync": "提供方退出并确认后读端归还",
       "expected": "保留计费直至宿主释放"
+    },
+    {
+      "node": "test_rpc_liveness.py::test_cancel_capacity_and_object_reuse[partial]",
+      "group": "lifecycle",
+      "operation": "invoke/wait/cancel",
+      "actor": "Observer 与 Ability",
+      "precondition": "独立打开目标并确认所有外层处理器已进入",
+      "sync": "捕获取消、处理器退出和对象复用",
+      "expected": "15 笔占用时取消并复用原对象"
+    },
+    {
+      "node": "test_rpc_liveness.py::test_cancel_capacity_and_object_reuse[full]",
+      "group": "lifecycle",
+      "operation": "invoke/wait/cancel",
+      "actor": "Observer 与 Ability",
+      "precondition": "独立打开目标并确认所有外层处理器已进入",
+      "sync": "捕获取消、处理器退出和对象复用",
+      "expected": "满载取消可达，额外普通请求只能排队且可在派发前取消"
+    },
+    {
+      "node": "test_rpc_liveness.py::test_cancel_capacity_and_object_reuse[batch]",
+      "group": "lifecycle",
+      "operation": "invoke/wait/cancel",
+      "actor": "Observer 与 Ability",
+      "precondition": "独立打开目标并确认所有外层处理器已进入",
+      "sync": "捕获取消、处理器退出和对象复用",
+      "expected": "16 笔分别收到取消并退出，每个对象均可复用"
+    },
+    {
+      "node": "test_rpc_liveness.py::test_cancel_capacity_and_object_reuse[expiry15]",
+      "group": "lifecycle",
+      "operation": "invoke/wait/cancel",
+      "actor": "Observer 与 Ability",
+      "precondition": "独立打开目标并确认所有外层处理器已进入",
+      "sync": "捕获取消、处理器退出和对象复用",
+      "expected": "15 笔占用时执行到期，原处理器收到取消"
+    },
+    {
+      "node": "test_rpc_liveness.py::test_cancel_capacity_and_object_reuse[expiry]",
+      "group": "lifecycle",
+      "operation": "invoke/wait/cancel",
+      "actor": "Observer 与 Ability",
+      "precondition": "独立打开目标并确认所有外层处理器已进入",
+      "sync": "捕获取消、处理器退出和对象复用",
+      "expected": "满载时执行到期，服务收到取消并释放原对象"
+    },
+    {
+      "node": "test_rpc_liveness.py::test_cancel_capacity_and_object_reuse[uncooperative]",
+      "group": "lifecycle",
+      "operation": "invoke/wait/cancel",
+      "actor": "Observer 与 Ability",
+      "precondition": "独立打开目标并确认所有外层处理器已进入",
+      "sync": "捕获取消、处理器退出和对象复用",
+      "expected": "原处理器捕获取消后仍占用对象，退出后排队调用才可执行"
+    },
+    {
+      "node": "test_rpc_liveness.py::test_independent_callback_progress[sync15]",
+      "group": "lifecycle",
+      "operation": "invoke/wait/cancel",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "独立打开目标并确认所有外层处理器已进入",
+      "sync": "叶子受理、原调用退出和对象复用",
+      "expected": "剩余一个名额足以完成独立对象回调"
+    },
+    {
+      "node": "test_rpc_liveness.py::test_independent_callback_progress[sync16]",
+      "group": "lifecycle",
+      "operation": "invoke/wait/cancel",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "独立打开目标并确认所有外层处理器已进入",
+      "sync": "叶子受理、原调用退出和对象复用",
+      "expected": "取消一个等待者使独立回调得以完成"
+    },
+    {
+      "node": "test_rpc_liveness.py::test_independent_callback_progress[defer16]",
+      "group": "lifecycle",
+      "operation": "invoke/wait/cancel",
+      "actor": "Observer、Ability 与 Agent",
+      "precondition": "独立打开目标并确认所有外层处理器已进入",
+      "sync": "叶子受理、原调用退出和对象复用",
+      "expected": "先返回待完成状态，回调完成后唤醒其余等待者"
     }
   ]
 }

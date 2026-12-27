@@ -14,9 +14,9 @@ from ghrah_kernel.worker import connect_worker
 from .contracts import SERVICE_SCHEMES
 
 
-async def barrier(path: Path) -> None:
+async def barrier(path: Path, *, timeout: float = 3) -> None:
     """等待进程间标记，超时只负责使测试失败。"""
-    async with asyncio.timeout(8):
+    async with asyncio.timeout(timeout):
         while not path.exists():
             await asyncio.sleep(0.002)
 
@@ -80,7 +80,8 @@ async def serve() -> None:
             (root / f"entered-{index}").touch()
             try:
                 if arg["mode"] == "hold":
-                    await barrier(root / "release")
+                    # 兜底期限必须晚于测试侧观测超时，不能靠处理器自行退出腾出名额。
+                    await barrier(root / "release", timeout=30)
                 elif index == 0:
                     await barrier(root / "start")
                     if arg["mode"] == "defer":
@@ -93,7 +94,7 @@ async def serve() -> None:
             except asyncio.CancelledError:
                 (root / f"interrupted-{index}").touch()
                 if arg.get("ignore"):
-                    await barrier(root / "release")
+                    await barrier(root / "release", timeout=30)
                 raise
             finally:
                 (root / f"exited-{index}").touch()

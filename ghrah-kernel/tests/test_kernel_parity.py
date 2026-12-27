@@ -19,7 +19,7 @@ def test_scenario_index_and_source_lock():
     inputs = parity._inputs()
     assert inputs["contract_lock"]["upstream_commit"]
     nodes = parity._cases()
-    assert Counter(nodes.values()) == {"transport": 17, "lifecycle": 15}
+    assert Counter(nodes.values()) == {"transport": 17, "lifecycle": 24}
     for node in nodes:
         path, test = node.split("::")
         assert f"def {test.split('[')[0]}(" in (parity.ROOT / path).read_text(encoding="utf-8")
