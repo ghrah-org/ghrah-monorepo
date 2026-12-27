@@ -93,7 +93,27 @@ dist/host/ghrah-observer-tauri --instance ghrah --ghrah "$(command -v ghrah)"
 
 关闭窗口会保留后台服务。重新打开时连接当前安装代。要停机，先保存工作，关闭窗口，然后运行安装目录里的 `stop-ghrah.cmd`。停机后可运行 `Uninstall.exe` 卸载程序。实例数据保留在 `%LOCALAPPDATA%\ghrah-observer-desktop\state`。重新安装请使用原路径，现有实例会引用此处的解释器。
 
-### 升级已有桌面实例
+### 已安装桌面的独立更新（预览版）
+
+已有 Linux x86_64 或 Windows x64 整包的用户可以使用独立启动器。原安装目录和 `state` 必须保留。启动器不改旧快捷方式。完成接管后，使用新入口的 `open` 命令启动，使用 `stop` 停机。旧快捷方式仍会打开旧宿主。
+
+启动器、宿主和基础环境分别交付。请从可信发行记录单独核对启动器、两个 `part.json` 的 SHA-256 和目标运行计划。示例中的 `APP` 是原安装目录，`OLD` 和 `NEW` 是可信本地索引目录，`PLAN` 是目标 `runtime-plan.json`。在普通用户图形会话中执行。Windows 使用同目录下的 `desktop-update.cmd`，参数顺序与 Linux 一致。
+
+```sh
+./desktop-update "$APP" preview --host host "$HOST_SHA256" --base base "$BASE_SHA256" \
+  --plan "$PLAN" --index "$OLD" --index "$NEW"
+# 核对变更、磁盘空间、停机及回退条件，保存文档并关闭窗口后再执行
+./desktop-update "$APP" apply --saved --operation desk-01 \
+  --host host "$HOST_SHA256" --base base "$BASE_SHA256" \
+  --plan "$PLAN" --index "$OLD" --index "$NEW"
+./desktop-update "$APP" open
+```
+
+只升级宿主时仅传 `--host 目录 摘要`。原版宿主只能使用随包解释器，首次切换基础环境时须已有支持接管的宿主，或同时提供 `--host`。之后可单独指定 `--base 目录 摘要`。应用更新只需指定 `--plan` 和索引。可用原代的计划先接管，再单独升级应用。每次新操作使用新操作号。没有保存好文档时，停留在预览即可。
+
+中断后执行 `./desktop-update "$APP" status` 查看 `pending` 和历史回执。确认窗口已关闭后执行 `./desktop-update "$APP" recover --saved --operation desk-01`。恢复会核对系统代，保留当前用户数据。工具链已经确认时补齐桌面确认。显示 `manual` 时请保留两代、原程序、快照和回执，先检查数据兼容性。不要卸载原解释器或删除 `slots`。详情见[工具包导出与兼容条件](ghrah-observer-tauri/README.md)。
+
+### 尚未接管的桌面整包升级
 
 Windows 用户请先保存工作、结束正在执行的任务并关闭桌面窗口。运行新版整包，选择**原安装目录**并确认升级。无需先卸载。安装器核对旧程序及候选发行版，正常停止专用实例的后台服务，再替换程序并更新实例。保留原有快捷方式。静默升级示例为 `ghrah-desktop-windows-x86_64.exe /S /D=C:\Apps\ghrah Desktop`，路径放在最后，成功返回 0，完成后需自行打开桌面。
 

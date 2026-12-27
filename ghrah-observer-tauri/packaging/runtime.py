@@ -15,6 +15,7 @@ from packaging.version import Version
 
 ROOT = Path(__file__).resolve().parent
 INSTANCE = "desktop"
+PYTHON = sys.executable
 
 
 def _environment(state: Path) -> dict[str, str]:
@@ -53,15 +54,15 @@ def _environment(state: Path) -> dict[str, str]:
 
 
 def _cli(state: Path, action: str, *extra: str) -> dict:
-    command = [sys.executable, "-I", "-B", "-m", "ghrah_toolchain", "distro", action, INSTANCE]
+    command = [PYTHON, "-I", "-B", "-m", "ghrah_toolchain", "distro", action, INSTANCE]
     result = subprocess.run(
         [*command, *extra, "--json"],
         env=_environment(state),
         cwd=state,
-        text=True,
+        encoding="utf-8",
         stdout=subprocess.PIPE,
         check=True,
-        timeout=300 if action in {"install", "update"} else 10,
+        timeout=300 if action in {"install", "update", "local-update"} else 10,
     )
     receipt = json.loads(result.stdout)
     if receipt["schema"] != 1 or receipt["scope"] != "user" or receipt["data"]["name"] != INSTANCE:
@@ -131,8 +132,20 @@ def preview(state: Path, base: Path | None = None) -> tuple[dict | None, str | N
     return status, check["candidate"]
 
 
+def check_media(state: Path) -> None:
+    """独立更新接管后，原整包仍提供实例引用的解释器和修复入口。"""
+    record = state / "desktop-update.json"
+    if record.is_symlink() or record.is_junction():
+        raise ValueError("无法核实桌面更新状态")
+    if record.exists():
+        doc = json.loads(record.read_bytes())
+        if doc["pending"] or doc["active"]["host"] or doc["active"]["base"]:
+            raise ValueError("桌面已由独立启动器接管，请使用原启动器更新或恢复，保留被引用的解释器")
+
+
 def install(state: Path, base: Path | None = None) -> dict:
     """首装或切换已停机的专用实例。工具链负责快照和安装代切换。"""
+    check_media(state)
     status, candidate = preview(state, base)
     if status:
         if not candidate:
@@ -218,7 +231,7 @@ def data_state() -> Path:
 def stop(state: Path) -> dict:
     """请求正常停机，未收到已停止回执时拒绝继续。"""
     subprocess.run(
-        [sys.executable, "-I", "-B", "-m", "ghrah_toolchain", "distro", "stop", INSTANCE],
+        [PYTHON, "-I", "-B", "-m", "ghrah_toolchain", "distro", "stop", INSTANCE],
         env=_environment(state),
         cwd=state,
         check=True,
@@ -254,8 +267,10 @@ def main() -> None:
         result = stop(state)
     else:
         result = _cli(state, "status")
-        if args.action == "check-stopped" and result["data"]["state"] != "stopped":
-            raise ValueError("实例仍在运行，请先停机")
+        if args.action == "check-stopped":
+            check_media(state)
+            if result["data"]["state"] != "stopped":
+                raise ValueError("实例仍在运行，请先停机")
     print(json.dumps(result, ensure_ascii=False))
 
 

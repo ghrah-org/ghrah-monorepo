@@ -159,6 +159,7 @@ def main() -> None:
 
 
 def _deploy(stage: Path, app: Path, base: Path, state: Path, runtime, psutil) -> None:
+    runtime.check_media(state)
     existing = app.exists() and any(app.iterdir())
     if existing:
         _verify(app)

@@ -79,7 +79,7 @@ Section "Uninstall"
   Pop $0
   StrCmp $0 "0" stopped
     SetErrorLevel 2
-    Abort "请先关闭桌面，并在安装目录运行 stop-ghrah.cmd 确认停机后再卸载。"
+    Abort "请先确认停机。独立更新接管后需要保留原解释器，请通过接管工具检查更新状态。"
   stopped:
   !include "remove-runtime.nsh"
   Delete "$INSTDIR\stop-ghrah.cmd"

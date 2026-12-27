@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+set -eu
+launcher=$(dirname "$(readlink -f -- "$0")")
+app=${1:?请指定原桌面安装目录}
+shift
+exec "$app/bin/python" -I -B "$launcher/desktop_update.py" --app "$app" "$@"

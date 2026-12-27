@@ -131,7 +131,15 @@ def _export(args: argparse.Namespace, spec: dict) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as temp:
         stage = Path(temp) / "out"
-        if args.command == "client" or (
+        if args.command == "update":
+            sys.path.insert(0, str(APP / "packaging"))
+            from desktop_payload import export
+
+            source = args.host if args.part == "host" else args.runtime
+            if args.part != "launcher" and source is None:
+                raise ValueError("请指定 --host 原生构建目录或 --runtime 原生基础环境")
+            export(stage, args.platform, args.part, source, args.tools)
+        elif args.command == "client" or (
             args.command == "bundle" and args.platform == "windows-x86_64"
         ):
             extra = []
@@ -174,11 +182,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list")
-    for name in ("check", "host", "bundle", "client"):
+    for name in ("check", "host", "bundle", "client", "update"):
         sub = commands.add_parser(name)
         sub.add_argument("--target", default="browser", choices=("browser", "tauri"))
         if name != "check":
             sub.add_argument("--out", required=True, type=Path)
+        if name == "update":
+            sub.add_argument("--part", choices=("host", "base", "launcher"), required=True)
+            sub.add_argument("--platform", choices=(PLATFORM, "windows-x86_64"), required=True)
+            for item in ("host", "runtime", "tools"):
+                sub.add_argument(f"--{item}", type=Path)
         if name == "client":
             sub.add_argument(
                 "--platform", choices=("windows-x86_64", "darwin-universal"), required=True
