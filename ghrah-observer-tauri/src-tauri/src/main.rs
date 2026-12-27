@@ -27,18 +27,50 @@ enum Source {
         tool: PathBuf,
     },
     #[cfg(any(target_os = "linux", all(windows, feature = "windows-bundle")))]
-    Bundled(PathBuf, String),
+    Bundled {
+        root: PathBuf,
+        sockets: String,
+        status_only: bool,
+    },
+}
+
+fn managed(args: &[String]) -> Option<(PathBuf, bool)> {
+    let [flag, root, rest @ ..] = args else {
+        return None;
+    };
+    let root = PathBuf::from(root);
+    if flag != "--managed" || !root.is_absolute() {
+        return None;
+    }
+    match rest {
+        [] => Some((root, false)),
+        [arg] if arg == "--verify-desktop" => Some((root, true)),
+        _ => None,
+    }
 }
 
 impl Source {
     fn arguments() -> Result<Self, String> {
         let args: Vec<_> = env::args().skip(1).collect();
+        #[cfg(any(target_os = "linux", all(windows, feature = "windows-bundle")))]
+        if let Some((root, status_only)) = managed(&args) {
+            let sockets = env::var("GHRAH_PRIOR_SOCKETS").unwrap_or_default();
+            return Ok(Self::Bundled {
+                root,
+                sockets,
+                status_only,
+            });
+        }
         match args.as_slice() {
             #[cfg(all(windows, feature = "windows-bundle"))]
             [] | [_] if args.is_empty() || args[0] == "--verify-desktop" => {
                 let exe = env::current_exe().map_err(|e| e.to_string())?;
                 let root = exe.parent().ok_or("无法定位安装目录")?.join("runtime");
-                Ok(Self::Bundled(root, String::new()))
+                Ok(Self::Bundled {
+                    root,
+                    sockets: String::new(),
+                    status_only: false,
+                })
             }
             [] if cfg!(any(windows, target_os = "macos")) => {
                 let home = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
@@ -54,10 +86,11 @@ impl Source {
             #[cfg(target_os = "linux")]
             [flag, sockets @ ..] if flag == "--bundled" && sockets.len() <= 1 => {
                 let exe = env::current_exe().map_err(|e| e.to_string())?;
-                Ok(Self::Bundled(
-                    exe.parent().ok_or("无法定位安装目录")?.into(),
-                    sockets.first().cloned().unwrap_or_default(),
-                ))
+                Ok(Self::Bundled {
+                    root: exe.parent().ok_or("无法定位安装目录")?.into(),
+                    sockets: sockets.first().cloned().unwrap_or_default(),
+                    status_only: false,
+                })
             }
             [flag, name, option, tool]
                 if flag == "--instance"
@@ -89,7 +122,9 @@ impl Source {
                 (name.as_str(), cmd)
             }
             #[cfg(any(target_os = "linux", all(windows, feature = "windows-bundle")))]
-            Self::Bundled(root, _) => {
+            Self::Bundled {
+                root, status_only, ..
+            } => {
                 let python = if cfg!(windows) {
                     "python/cpython-3.15.2-windows-x86_64-none/python.exe"
                 } else {
@@ -99,7 +134,11 @@ impl Source {
                 cmd.current_dir(root);
                 cmd.args(["-I", "-B"])
                     .arg(root.join("runtime.py"))
-                    .arg(if _open { "open" } else { "status" });
+                    .arg(if _open && !status_only {
+                        "open"
+                    } else {
+                        "status"
+                    });
                 ("desktop", cmd)
             }
         };
@@ -124,7 +163,7 @@ impl Source {
                 .map(|_| data)
         });
         #[cfg(any(target_os = "linux", all(windows, feature = "windows-bundle")))]
-        let timeout = if _open && matches!(self, Self::Bundled(..)) {
+        let timeout = if _open && matches!(self, Self::Bundled { .. }) {
             130
         } else {
             10
@@ -136,7 +175,7 @@ impl Source {
             if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
                 if !status.success() {
                     #[cfg(any(target_os = "linux", all(windows, feature = "windows-bundle")))]
-                    if matches!(self, Self::Bundled(..)) {
+                    if matches!(self, Self::Bundled { .. }) {
                         return Err(
                             "桌面专用实例未就绪，请检查安装日志及 4112 端口，然后重试。".into()
                         );
@@ -163,7 +202,7 @@ impl Source {
         #[cfg(any(target_os = "linux", all(windows, feature = "windows-bundle")))]
         let mut connection = connection;
         #[cfg(any(target_os = "linux", all(windows, feature = "windows-bundle")))]
-        if let Self::Bundled(_, sockets) = self {
+        if let Self::Bundled { sockets, .. } = self {
             connection.prior_sockets = sockets.clone();
         }
         connection.verify_listener()?;
@@ -249,8 +288,24 @@ fn main() -> tauri::Result<()> {
         all(windows, not(feature = "windows-bundle")),
         target_os = "macos"
     )) && env::args_os().len() == 1;
-    let verify = cfg!(all(windows, feature = "windows-bundle"))
-        && env::args().skip(1).eq(["--verify-desktop"]);
+    let args: Vec<_> = env::args().skip(1).collect();
+    let verify = cfg!(all(windows, feature = "windows-bundle")) && args == ["--verify-desktop"]
+        || cfg!(any(
+            target_os = "linux",
+            all(windows, feature = "windows-bundle")
+        )) && managed(&args).is_some_and(|(_, check)| check);
+    if args == ["--host-info"] {
+        let info = serde_json::json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "managed": cfg!(any(target_os = "linux", all(windows, feature = "windows-bundle"))),
+            "entry": "/desktop",
+            "editor": 1,
+            "runtime": 1,
+            "python": "3.15.2",
+        });
+        println!("{info}");
+        return Ok(());
+    }
     let smoke = env::args().skip(1).eq(["--verify-webview"]);
     let source = (!smoke).then(|| {
         Source::arguments().unwrap_or_else(|e| {
@@ -355,6 +410,18 @@ fn main() -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn managed_requires_absolute_base_and_exact_mode() {
+        let root = env::current_dir().unwrap().display().to_string();
+        let mut args = vec!["--managed".into(), root];
+        assert!(!managed(&args).unwrap().1);
+        args.push("--verify-desktop".into());
+        assert!(managed(&args).unwrap().1);
+        args.push("extra".into());
+        assert!(managed(&args).is_none());
+        assert!(managed(&["--managed".into(), "relative".into()]).is_none());
+    }
 
     #[test]
     fn startup_is_local_only() {
