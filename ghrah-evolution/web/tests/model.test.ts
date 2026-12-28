@@ -28,16 +28,23 @@ import { sampleCatalog, sampleSummary, sampleView } from "./fixtures.ts";
 
 const zh = createTranslator("zh-CN");
 
-test("abilityCatalogItems 仅投影已安装版本，优先 is_latest 并补全成员统计", () => {
+test("abilityCatalogItems 投影全部能力组，优先 is_latest，内置版本取最高版本并补全成员统计", () => {
   const groups: CoreAbilityGroup[] = [
     {
       full_name: "ghrah.core",
       title: "Core",
-      versions: [{ version: "0.4.0", origin: "builtin", is_latest: false, member_count: 2 }],
+      versions: [
+        { version: "0.1.0", origin: "builtin", is_latest: false, member_count: 10, operations: ["bind_member"] },
+        { version: "0.4.0", origin: "builtin", is_latest: false, member_count: 2, operations: ["a", "b"] },
+      ],
     },
     {
       full_name: "ghrah.fs",
-      versions: [{ version: "0.2.0", origin: "component", is_latest: true, member_count: 2 }],
+      title: "Filesystem",
+      versions: [
+        { version: "0.1.0", origin: "component", is_latest: false, member_count: 7 },
+        { version: "0.2.0", origin: "component", is_latest: true, member_count: 2 },
+      ],
     },
     {
       full_name: "ghrah.installed-skill",
@@ -62,6 +69,8 @@ test("abilityCatalogItems 仅投影已安装版本，优先 is_latest 并补全�
     { full_name: "ghrah.empty", versions: [] },
   ];
   assert.deepEqual(abilityCatalogItems(groups), [
+    { full_name: "ghrah.core", version: "0.4.0", title: "Core", member_count: 2, skill_count: 0 },
+    { full_name: "ghrah.fs", version: "0.2.0", title: "Filesystem", member_count: 2, skill_count: 0 },
     {
       full_name: "ghrah.installed-skill",
       version: "2.0.0",
