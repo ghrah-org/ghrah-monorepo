@@ -34,14 +34,14 @@ export interface SelectionSummary {
 }
 
 /**
- * 把 Core 的能力包分组投影成进化任务选择项。
- * 只保留已安装的版本：内置与组件操作没有可交给进化流程修改的包文件。
+ * 把 Core 返回的能力包分组解析成选择项，供任务表单直接渲染。
+ * 每个包取其最新版本；没有标记 latest 时使用分组末尾版本。
  */
 export function abilityCatalogItems(groups: CoreAbilityGroup[]): AbilityCatalogItem[] {
   const items: AbilityCatalogItem[] = [];
   for (const group of groups) {
-    const installed = (group.versions ?? []).filter((version) => version.origin === "installed");
-    const version = installed.find((item) => item.is_latest) ?? installed[installed.length - 1];
+    const versions = group.versions ?? [];
+    const version = versions.find((item) => item.is_latest) ?? versions[versions.length - 1];
     if (!version) continue;
     const skills = version.skills ?? group.skills ?? [];
     const operations = version.operations ?? group.operations ?? [];

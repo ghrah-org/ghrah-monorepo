@@ -28,12 +28,15 @@ import { sampleCatalog, sampleSummary, sampleView } from "./fixtures.ts";
 
 const zh = createTranslator("zh-CN");
 
-test("abilityCatalogItems 仅投影已安装版本，优先 is_latest 并补全成员统计", () => {
+test("abilityCatalogItems 解析所有来源的能力分组，优先 is_latest 并补全成员统计", () => {
   const groups: CoreAbilityGroup[] = [
     {
       full_name: "ghrah.core",
       title: "Core",
-      versions: [{ version: "0.4.0", origin: "builtin", is_latest: false, member_count: 2 }],
+      versions: [
+        { version: "0.3.0", origin: "builtin", is_latest: false, member_count: 1 },
+        { version: "0.4.0", origin: "builtin", is_latest: false, member_count: 2 },
+      ],
     },
     {
       full_name: "ghrah.fs",
@@ -62,6 +65,8 @@ test("abilityCatalogItems 仅投影已安装版本，优先 is_latest 并补全�
     { full_name: "ghrah.empty", versions: [] },
   ];
   assert.deepEqual(abilityCatalogItems(groups), [
+    { full_name: "ghrah.core", version: "0.4.0", title: "Core", member_count: 2, skill_count: 0 },
+    { full_name: "ghrah.fs", version: "0.2.0", title: undefined, member_count: 2, skill_count: 0 },
     {
       full_name: "ghrah.installed-skill",
       version: "2.0.0",
