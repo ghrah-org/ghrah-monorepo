@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """从 Agentconf 用户库读取演化可用的 LLM 端点。
 
-演化推理只经模型网关的 Chat Completions 传输，因此可选项限定为该接口格式；
-连接参数（地址与密钥）只在解析后交给网关，不进入任务事实。
+演化推理支持 Chat Completions 与 Responses；连接参数（地址与密钥）只在解析后
+交给网关，不进入任务事实。
 """
 
 from __future__ import annotations
@@ -15,14 +15,18 @@ from urllib.parse import urlsplit
 
 __all__ = [
     "CHAT_COMPLETIONS",
+    "RESPONSES",
+    "SUPPORTED_FORMATS",
     "EndpointResolutionError",
-    "ResolvedChatEndpoint",
-    "list_chat_endpoints",
-    "resolve_chat_endpoint",
+    "ResolvedModelEndpoint",
+    "list_model_endpoints",
+    "resolve_model_endpoint",
 ]
 
 CHAT_COMPLETIONS = "openai.chat_completions"
-_SUFFIXES = {CHAT_COMPLETIONS: "/chat/completions"}
+RESPONSES = "openai.responses"
+SUPPORTED_FORMATS = frozenset({CHAT_COMPLETIONS, RESPONSES})
+_SUFFIXES = {CHAT_COMPLETIONS: "/chat/completions", RESPONSES: "/responses"}
 
 
 class EndpointResolutionError(ValueError):
@@ -30,17 +34,18 @@ class EndpointResolutionError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
-class ResolvedChatEndpoint:
+class ResolvedModelEndpoint:
     """一次演化推理所需的连接参数；密钥不外泄到任务事实。"""
 
     name: str
     url: str
     model: str
     api_key: str | None
+    api_format: str
 
 
-def list_chat_endpoints(database: Path | None) -> list[dict[str, str]]:
-    """列出可执行的 Chat Completions 端点；库不可读时抛 ``EndpointResolutionError``。"""
+def list_model_endpoints(database: Path | None) -> list[dict[str, str]]:
+    """列出可执行的 LLM 端点；库不可读时抛 ``EndpointResolutionError``。"""
     client = _open(database)
     try:
         rows = client.list_model_endpoints()
@@ -55,12 +60,12 @@ def list_chat_endpoints(database: Path | None) -> list[dict[str, str]]:
             "api_format": row.api_format,
         }
         for row in rows
-        if row.model_type == "llm" and row.api_format == CHAT_COMPLETIONS
+        if row.model_type == "llm" and row.api_format in SUPPORTED_FORMATS
     ]
     return sorted(items, key=lambda item: item["name"])
 
 
-def resolve_chat_endpoint(database: Path | None, name: str) -> ResolvedChatEndpoint:
+def resolve_model_endpoint(database: Path | None, name: str) -> ResolvedModelEndpoint:
     """按稳定名称解析端点连接参数，返回可直接提交的完整地址。"""
     selected = name.strip()
     if not selected:
@@ -75,33 +80,35 @@ def resolve_chat_endpoint(database: Path | None, name: str) -> ResolvedChatEndpo
     if endpoint.model.model_type != "llm":
         raise EndpointResolutionError(f"端点 {selected} 的用途不是 llm")
     connection = endpoint.connection
-    if connection.api_format != CHAT_COMPLETIONS:
+    api_format = str(connection.api_format)
+    if api_format not in SUPPORTED_FORMATS:
         raise EndpointResolutionError(
-            f"端点 {selected} 的接口格式为 {connection.api_format}，"
-            f"演化推理只支持 {CHAT_COMPLETIONS}"
+            f"端点 {selected} 的接口格式为 {api_format}，演化推理不支持该格式"
         )
-    url = _chat_url(str(connection.base_url.get_secret_value() or ""))
+    url = _endpoint_url(str(connection.base_url.get_secret_value() or ""), api_format)
     secret = connection.api_key
     api_key = secret.get_secret_value() if secret is not None else None
     if api_key is not None and not api_key.strip():
         api_key = None
-    return ResolvedChatEndpoint(
+    return ResolvedModelEndpoint(
         name=selected,
         url=url,
         model=endpoint.model.model_name,
         api_key=api_key,
+        api_format=api_format,
     )
 
 
-def _chat_url(base: str) -> str:
-    suffix = _SUFFIXES[CHAT_COMPLETIONS]
+def _endpoint_url(base: str, api_format: str) -> str:
+    suffix = _SUFFIXES[api_format]
     address = base.strip()
     if not address:
         raise EndpointResolutionError("Agentconf 端点未配置连接地址")
-    if address.endswith(suffix):
-        trimmed = address
-    else:
-        trimmed = address.rstrip("/") + suffix
+    for known in _SUFFIXES.values():
+        if address.endswith(known):
+            address = address[: -len(known)].rstrip("/")
+            break
+    trimmed = address + suffix
     try:
         parsed = urlsplit(trimmed)
     except ValueError as exc:

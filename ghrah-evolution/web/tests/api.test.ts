@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import {
   ABILITIES_PATH,
   EVOLUTION_API,
-  CHAT_ENDPOINTS_FORMAT,
   MODELS_PATH,
   TASKS_PATH,
   TRAJECTORIES_PATH,
@@ -39,7 +38,6 @@ test("API 基址为真实 evolution 路由，列表固定 limit=100", () => {
   assert.equal(TRAJECTORIES_PATH, "/api/v1/evolution/catalog/trajectories");
   assert.equal(ABILITIES_PATH, "/api/core/ability/catalog-groups");
   assert.equal(MODELS_PATH, "/api/agentconf/endpoint-list");
-  assert.equal(CHAT_ENDPOINTS_FORMAT, "openai.chat_completions");
 });
 
 test("taskViewPath / taskActionPath 对任务 id 做 URL 编码", () => {
@@ -105,7 +103,7 @@ test("Evolution 读接口沿用宿主 GET；能力目录 POST Core 并取 groups
   assert.deepEqual(await createEvolutionApi(empty.host).listAbilities(), []);
 });
 
-test("模型目录 POST AgentConf endpoint-list，过滤聊天端点并跟随分页", async () => {
+test("模型目录直接使用 AgentConf endpoint-list 的 LLM 返回并跟随分页", async () => {
   const pages = [
     {
       items: [
@@ -151,6 +149,11 @@ test("模型目录 POST AgentConf endpoint-list，过滤聊天端点并跟随分
   };
   const api = createEvolutionApi(host);
   assert.deepEqual(await api.listModels(), [
+    {
+      name: "responses-model",
+      model_name: "responses-upstream",
+      api_format: "openai.responses",
+    },
     {
       name: "chat-a",
       model_name: "chat-a-upstream",

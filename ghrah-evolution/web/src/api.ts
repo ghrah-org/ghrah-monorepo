@@ -35,7 +35,6 @@ export const TASKS_PATH = `${EVOLUTION_API}/tasks?limit=100`;
 export const TRAJECTORIES_PATH = `${EVOLUTION_API}/catalog/trajectories`;
 export const ABILITIES_PATH = "/api/core/ability/catalog-groups";
 export const MODELS_PATH = "/api/agentconf/endpoint-list";
-export const CHAT_ENDPOINTS_FORMAT = "openai.chat_completions";
 
 interface AgentConfEndpointPage {
   items?: Array<{
@@ -106,7 +105,7 @@ export function createEvolutionApi(host: EvolutionRequestHost) {
           body: cursor === null ? {} : { cursor },
         })) as AgentConfEndpointPage;
         for (const item of reply.items ?? []) {
-          if (item.model_type !== "llm" || item.api_format !== CHAT_ENDPOINTS_FORMAT) continue;
+          if (item.model_type !== "llm") continue;
           models.push({
             name: item.name,
             model_name: item.model_name,

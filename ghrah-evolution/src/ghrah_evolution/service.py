@@ -274,11 +274,11 @@ class EvolutionService:
         return payload[start : start + max(1, min(limit, 500))]
 
     def list_models(self) -> list[dict[str, Any]]:
-        """返回 Agentconf 中可执行的 Chat Completions 端点；库不可读时退回静态配置。"""
-        from ghrah_evolution.model_endpoints import EndpointResolutionError, list_chat_endpoints
+        """返回 Agentconf 中可执行的 LLM 端点；库不可读时退回静态配置。"""
+        from ghrah_evolution.model_endpoints import EndpointResolutionError, list_model_endpoints
 
         try:
-            items = list_chat_endpoints(self.config.agentconf_db)
+            items = list_model_endpoints(self.config.agentconf_db)
         except EndpointResolutionError:
             logger.exception("读取 Agentconf 端点目录失败，退回静态模型配置")
             items = []
@@ -496,20 +496,20 @@ class EvolutionService:
         event.set()
         return {"task_id": task_id, "cancelled": True}
 
-    def _chat_target(self, endpoint: str) -> tuple[str, str, str | None]:
-        """把任务所选端点名解析为可直接提交的完整地址、模型名与密钥。"""
-        from ghrah_evolution.model_endpoints import EndpointResolutionError, resolve_chat_endpoint
+    def _model_target(self, endpoint: str) -> tuple[str, str, str | None, str]:
+        """把任务所选端点名解析为完整地址、模型名、密钥与接口格式。"""
+        from ghrah_evolution.model_endpoints import EndpointResolutionError, resolve_model_endpoint
 
         if not endpoint:
             raise EvolutionError("未选择模型端点，无法执行演化推理")
         try:
-            resolved = resolve_chat_endpoint(self.config.agentconf_db, endpoint)
+            resolved = resolve_model_endpoint(self.config.agentconf_db, endpoint)
         except EndpointResolutionError as exc:
             static = self.config.model_chat_completions_url
             if static and self.config.model_name == endpoint:
-                return static, endpoint, None
+                return static, endpoint, None, "openai.chat_completions"
             raise EvolutionError(str(exc)) from exc
-        return resolved.url, resolved.model, resolved.api_key
+        return resolved.url, resolved.model, resolved.api_key, resolved.api_format
 
     def _default_endpoint(self) -> str:
         """未显式选择时取 Agentconf 中第一个可执行端点。"""
@@ -526,7 +526,9 @@ class EvolutionService:
         mode = str(request.get("mode") or self.config.mode)
         cancel_event = self._cancel_events.get(task_id) or threading.Event()
         try:
-            url, model, api_key = self._chat_target(endpoint or self._default_endpoint())
+            url, model, api_key, api_format = self._model_target(
+                endpoint or self._default_endpoint()
+            )
             logger.info(
                 "[evolution:%s] run start mode=%s endpoint=%s model=%s",
                 task_id,
@@ -541,6 +543,7 @@ class EvolutionService:
                 url=url,
                 model=model,
                 api_key=api_key,
+                api_format=api_format,
                 api_key_env=self.config.model_api_key_env,
             )
             completion = ChatFormatCompletion(chat_format)

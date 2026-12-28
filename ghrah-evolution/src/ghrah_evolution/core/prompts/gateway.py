@@ -30,17 +30,21 @@ class GatewayChatFormat(ChatFormat):
         model: str | None = None,
         api_key_env: str | None = None,
         api_key: str | None = None,
+        api_format: str = "openai.chat_completions",
         max_output_tokens: int = 8192,
         timeout_seconds: int = 120,
         transport: Any | None = None,
     ) -> None:
         """绑定网关数据库与传输器；测试可注入不访问网络的传输器。"""
+        if api_format not in {"openai.chat_completions", "openai.responses"}:
+            raise ValueError(f"不支持的模型接口格式: {api_format}")
         self._store_path = Path(store_path)
         self._purpose = purpose
         self._url = url
         self._model = model or "managed-model"
         self._api_key_env = api_key_env
         self._api_key = api_key
+        self._api_format = api_format
         self._max_output_tokens = max_output_tokens
         self._timeout_seconds = timeout_seconds
         self._transport = transport
@@ -84,9 +88,14 @@ class GatewayChatFormat(ChatFormat):
             api_key = self._api_key or (
                 os.environ.get(self._api_key_env) if self._api_key_env else None
             )
-            from ghrah_model_gateway import ChatCompletionsTransport
+            from ghrah_model_gateway import ChatCompletionsTransport, ResponsesTransport
 
-            transport = ChatCompletionsTransport(client, self._url, self._model, api_key=api_key)
+            transport_type = (
+                ResponsesTransport
+                if self._api_format == "openai.responses"
+                else ChatCompletionsTransport
+            )
+            transport = transport_type(client, self._url, self._model, api_key=api_key)
         store = GatewayStore(self._store_path)
         try:
             store.initialize()
