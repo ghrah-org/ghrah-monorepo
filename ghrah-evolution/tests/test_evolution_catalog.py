@@ -1,116 +1,126 @@
 # SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
 #
 # SPDX-License-Identifier: Apache-2.0
-"""Evolution 跨 project 目录的只读契约测试。"""
+"""轨迹目录用例契约：端口注入、缓存、分页与无 ability 扫描。"""
 
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
-from ghrah_evolution.catalog import CatalogError, EvolutionCatalog
+from ghrah_evolution.adapters.subject_source import SubjectTrajectorySource
+from ghrah_evolution.entity.inputs import TrajectorySelection
+from ghrah_evolution.ports.trajectory_source import (
+    CatalogError,
+    ResolvedTrajectory,
+    TrajectoryListing,
+)
+from ghrah_evolution.service.trajectory_service import TrajectoryService
 
 
-class _FakeProjectStore:
-    def __init__(self, records: list[object]) -> None:
-        self._records = records
-
-    async def list(self, *, archived: bool = False) -> list[object]:
-        return self._records
-
-
-def _project_db(root: Path, session_id: str) -> None:
-    db_dir = root / "db"
-    db_dir.mkdir(parents=True)
-    connection = sqlite3.connect(db_dir / "action-chains.sqlite3")
-    connection.executescript(
-        """
-        CREATE TABLE sessions (
-            session_id TEXT, name TEXT, active_branch_id TEXT,
-            created_at TEXT, updated_at TEXT
-        );
-        CREATE TABLE branches (
-            branch_id TEXT, session_id TEXT, created_at TEXT
-        );
-        CREATE TABLE nodes (
-            id TEXT, session_id TEXT, created_on_branch_id TEXT,
-            timestamp TEXT, ability_names TEXT, messages_delta TEXT
-        );
-        """
+def _listing(index: int) -> TrajectoryListing:
+    return TrajectoryListing(
+        session_id=f"s{index}",
+        project_id=f"p{index}",
+        project_name=f"项目{index}",
+        branch_id="b1",
+        title=f"标题{index}",
+        node_count=index,
+        started_at="2026-11-26T00:00:00Z",
+        updated_at="2026-11-26T00:00:01Z",
+        ability_names=("load_skill",),
+        source_db="<observer>",
     )
-    connection.execute(
-        "INSERT INTO sessions VALUES (?, ?, ?, ?, ?)",
-        (session_id, "Session 1", "b1", "2026-11-26T00:00:00Z", "2026-11-26T00:00:01Z"),
-    )
-    connection.execute("INSERT INTO branches VALUES (?, ?, ?)", ("b1", session_id, "2026-11-26"))
-    connection.execute(
-        "INSERT INTO nodes VALUES (?, ?, ?, ?, ?, ?)",
-        (
-            "n1",
-            session_id,
-            "b1",
-            "2026-11-26T00:00:01Z",
-            '["load_skill"]',
-            '[{"role": "user", "content_blocks": [{"type": "text", "text": "设计刀具"}]}]',
-        ),
-    )
-    connection.commit()
-    connection.close()
 
 
-def _projects(tmp_path: Path) -> _FakeProjectStore:
-    records = []
-    for project_id, session_id in (("p1", "s1"), ("p2", "s2")):
-        root = tmp_path / "projects" / project_id
-        root.mkdir(parents=True)
-        _project_db(root, session_id)
-        records.append(
-            SimpleNamespace(
-                project_id=project_id,
-                name=project_id,
-                project_root_locator=str(root),
+class _FakeSource:
+    def __init__(self) -> None:
+        self.list_calls = 0
+        self.items = tuple(_listing(index) for index in (1, 2, 3))
+
+    async def list(self) -> tuple[TrajectoryListing, ...]:
+        self.list_calls += 1
+        return self.items
+
+    async def resolve(
+        self,
+        *,
+        selections: tuple[TrajectorySelection, ...],
+        session_ids: tuple[str, ...],
+    ) -> tuple[ResolvedTrajectory, ...]:
+        del session_ids
+        return tuple(
+            ResolvedTrajectory(
+                project_id=item.project_id,
+                session_id=item.session_id,
+                source_db=Path(f"/tmp/{item.session_id}.sqlite3"),
             )
+            for item in (self._find(selection.session_id) for selection in selections)
         )
-    return _FakeProjectStore(records)
+
+    def _find(self, session_id: str) -> TrajectoryListing:
+        for item in self.items:
+            if item.session_id == session_id:
+                return item
+        raise CatalogError(f"轨迹不存在: {session_id}")
 
 
-async def test_catalog_lists_session_grouped_trajectories(tmp_path: Path) -> None:
-    catalog = EvolutionCatalog(project_store=_projects(tmp_path))
-    items = await catalog.list_trajectories()
-    assert {item.session_id for item in items} == {"s1", "s2"}
-    assert all(item.node_count == 1 for item in items)
-    assert items[0].title == "设计刀具"
-    assert "load_skill" in items[0].ability_names
-
-    selected = await catalog.resolve_trajectories(("s1", "s2"))
-    assert {item.project_id for item in selected} == {"p1", "p2"}
-    assert {item.source_db for item in selected} == {
-        tmp_path / "projects" / "p1" / "db" / "action-chains.sqlite3",
-        tmp_path / "projects" / "p2" / "db" / "action-chains.sqlite3",
-    }
-
-
-async def test_catalog_resolves_late_project_store_through_provider(
-    tmp_path: Path,
-) -> None:
-    """装配时取不到 ProjectStore 时，provider 在查询时补上。"""
-
-    store = _projects(tmp_path)
-    available: dict[str, object] = {}
-    catalog = EvolutionCatalog(project_store_provider=lambda: available.get("projects"))
-    with pytest.raises(CatalogError):
-        await catalog.list_trajectories()
-
-    available["projects"] = store
-    items = await catalog.list_trajectories()
-    assert {item.session_id for item in items} == {"s1", "s2"}
+async def test_service_pages_and_caches_listing() -> None:
+    source = _FakeSource()
+    now = [0.0]
+    service = TrajectoryService(source, ttl=10.0, clock=lambda: now[0])
+    first = await service.list_trajectories(limit=2, offset=1)
+    assert [item.session_id for item in first] == ["s2", "s3"]
+    assert first[0].node_count == 2
+    assert first[0].ability_names == ("load_skill",)
+    again = await service.list_trajectories(limit=10, offset=0)
+    assert [item.session_id for item in again] == ["s1", "s2", "s3"]
+    assert source.list_calls == 1
+    now[0] = 10.5
+    await service.list_trajectories()
+    assert source.list_calls == 2
 
 
-def test_catalog_does_not_scan_or_resolve_abilities() -> None:
-    """ability 由请求携带；Evolution 自己的目录不再持有任何能力发现入口。"""
+async def test_service_clamps_paging_bounds() -> None:
+    service = TrajectoryService(_FakeSource())
+    assert len(await service.list_trajectories(limit=0, offset=-5)) == 1
+    assert [item.session_id for item in await service.list_trajectories(limit=999, offset=2)] == [
+        "s3"
+    ]
 
-    catalog = EvolutionCatalog()
-    assert not hasattr(catalog, "list_abilities")
-    assert not hasattr(catalog, "resolve_ability")
+
+async def test_service_resolves_selections_through_source() -> None:
+    service = TrajectoryService(_FakeSource())
+    resolved = await service.resolve(
+        selections=(TrajectorySelection(project_id="p2", session_id="s2"),),
+        session_ids=(),
+    )
+    assert resolved == (
+        ResolvedTrajectory(project_id="p2", session_id="s2", source_db=Path("/tmp/s2.sqlite3")),
+    )
+
+
+async def test_service_requires_a_selection() -> None:
+    with pytest.raises(CatalogError, match="至少选择一条轨迹链"):
+        await TrajectoryService(_FakeSource()).resolve(selections=(), session_ids=())
+
+
+async def test_subject_source_requires_kernel_caller(tmp_path: Path) -> None:
+    source = SubjectTrajectorySource(lambda: None, snapshot_root=tmp_path)
+    with pytest.raises(CatalogError, match="轨迹目录需要内核调用端点"):
+        await source.list()
+    with pytest.raises(CatalogError, match="轨迹目录需要内核调用端点"):
+        await source.resolve(
+            selections=(TrajectorySelection(project_id="p1", session_id="s1"),),
+            session_ids=(),
+        )
+
+
+def test_services_expose_no_ability_discovery() -> None:
+    """ability 由请求携带；Evolution 的轨迹服务与来源不再持有能力发现入口。"""
+    source = _FakeSource()
+    service = TrajectoryService(source)
+    for target in (source, service):
+        assert not hasattr(target, "list_abilities")
+        assert not hasattr(target, "resolve_ability")
+        assert not hasattr(target, "scan_abilities")

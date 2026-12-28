@@ -5,7 +5,7 @@
 
 创建任务时，调用方把 Core 能力目录里选中的版本描述随请求一起传入：身份、
 绝对包根、包摘要和文件清单。这里只按描述核验磁盘内容，不扫描、不搜索任何
-能力根目录；``ghrah_evolution.service`` 按原名重新导出原有 monkeypatch 接缝。
+能力根目录。
 """
 
 from __future__ import annotations
@@ -13,16 +13,15 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from ghrah_evolution.core.domain.models import AbilityBase, MemberBase
+from ghrah_evolution.entity.inputs import AbilitySelection
 
 __all__ = [
-    "AbilitySelection",
     "_ability_base",
     "_check_report",
     "_file_digest",
@@ -34,17 +33,6 @@ __all__ = [
 
 _MANIFEST = "ability.yaml"
 _SHA256 = re.compile(r"^sha256:[0-9a-f]{64}$")
-
-
-@dataclass(frozen=True, slots=True)
-class AbilitySelection:
-    """创建任务请求携带的已选 ability 版本描述（来自 Core 能力目录）。"""
-
-    full_name: str
-    version: str
-    package_root: str
-    package_digest: str
-    files: Mapping[str, str]
 
 
 def _file_digest(path: Path) -> str:

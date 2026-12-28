@@ -11,6 +11,8 @@ documentation/
 │       └── ARCHITECTURE.html
 └── development-guides/           # 模块级、跨版本维护的开发指导
     ├── agent-template-backend-implementation.md
+    ├── evolution-quality-refactor-principles.md
+    ├── evolution-quality-refactor-target-guide.md
     └── ghrah-core-architecture-design.html
 ```
 
@@ -27,3 +29,5 @@ documentation/
 
 - [Agent 模板创建后端实现梳理](development-guides/agent-template-backend-implementation.md)：模板创建从接口到入库的路径，以及备份 main 与当前实现的对照。
 - [ghrah-core 分层架构设计与开发指导](development-guides/ghrah-core-architecture-design.html)：TOML 契约、Action 路由、DTO、门面、Service、VO 与统一 Entity 的边界和施工清单。
+- [Evolution 与 Quality 重构原则](development-guides/evolution-quality-refactor-principles.md)：已确认的重构目标、参考基准、范围、兼容性约束、推进节奏及前后端调用边界，供讨论目标结构和评审方案时逐条核对。
+- [Evolution 与 Quality 重构目标与实施指导](development-guides/evolution-quality-refactor-target-guide.md)：面向实施者与模型的目标形态声明，规定契约、路由、门面、服务、端口适配器与装配的职责、依赖方向、模块落位、实现顺序和完成判据。

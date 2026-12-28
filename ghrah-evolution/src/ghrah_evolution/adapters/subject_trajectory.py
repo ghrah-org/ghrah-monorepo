@@ -16,7 +16,7 @@ from ghrah.legacy.errors import CoreError
 from ghrah.project_runtime.contracts import PROJECT_MOUNT
 from ghrah.project_runtime.provider_calls import call_provider
 
-from ghrah_evolution.snapshot import build_rows, snapshot_path, write_snapshot
+from ghrah_evolution.adapters.snapshot import build_rows, snapshot_path, write_snapshot
 
 __all__ = [
     "CallerPort",

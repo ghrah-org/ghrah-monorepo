@@ -12,9 +12,13 @@ from typing import Any
 
 import pytest
 from ghrah.legacy.errors import CoreError
-from ghrah_evolution.catalog import EvolutionCatalog
+from ghrah_evolution.adapters.subject_trajectory import InterfaceError, TrajectoryInterface
+from ghrah_evolution.bootstrap import build_runtime
 from ghrah_evolution.core import normalize_session
-from ghrah_evolution.interface import InterfaceError, TrajectoryInterface
+from ghrah_evolution.entity.inputs import TrajectorySelection
+from ghrah_evolution.ports.trajectory_source import CatalogError
+from ghrah_evolution.routing import NO_EFFECT, Action, CallContext, encode_outcome
+from ghrah_evolution.service.config import EvolutionConfig
 
 PROJECT_ID = "0123456789abcdef0123456789abcdef"
 AGENT_ID = "fedcba9876543210fedcba9876543210"
@@ -191,24 +195,31 @@ def test_list_branches_reads_projects_agents_and_branch_counts() -> None:
     assert caller.closed  # 每次打开都在结束时关闭
 
 
-def test_catalog_lists_trajectories_from_interface() -> None:
-    items = asyncio.run(EvolutionCatalog().list_trajectories(interface=_interface()))
-    assert len(items) == 1
-    item = items[0]
-    assert item.session_id == SESSION_ID
-    assert item.node_count == 4
-    assert item.title == "请总结技能包结构"
-    assert item.started_at == "2026-01-01T00:00:00Z"
+def test_catalog_lists_trajectories_from_interface(tmp_path: Path) -> None:
+    runtime = build_runtime(EvolutionConfig(root=tmp_path / "evolution"), caller=_FakeCaller())
+    outcome = asyncio.run(
+        runtime.dispatcher.dispatch(Action.CATALOG_TRAJECTORIES, CallContext(channel="test"), {})
+    )
+    assert outcome.effect == NO_EFFECT
+    wire, effect = encode_outcome(Action.CATALOG_TRAJECTORIES, outcome)
+    assert effect == "NO_EFFECT"
+    assert len(wire) == 1
+    item = wire[0]
+    assert item["session_id"] == SESSION_ID
+    assert item["node_count"] == 4
+    assert item["title"] == "请总结技能包结构"
+    assert item["started_at"] == "2026-01-01T00:00:00Z"
+    assert item["source_db"] == "<observer>"
+    assert item["ability_names"] == []
 
 
 def test_resolve_pages_history_and_writes_readable_snapshot(tmp_path: Path) -> None:
-    catalog = EvolutionCatalog()
     caller = _FakeCaller()
+    runtime = build_runtime(EvolutionConfig(root=tmp_path), caller=caller)
     items = asyncio.run(
-        catalog.resolve_trajectories(
-            selections=((PROJECT_ID, SESSION_ID),),
-            interface=_interface(caller),
-            snapshot_root=tmp_path,
+        runtime.trajectories.resolve(
+            selections=(TrajectorySelection(project_id=PROJECT_ID, session_id=SESSION_ID),),
+            session_ids=(),
         )
     )
     chain_calls = [
@@ -223,7 +234,7 @@ def test_resolve_pages_history_and_writes_readable_snapshot(tmp_path: Path) -> N
     assert any(body.get("before") for action, body in chain_calls if action.endswith("history"))
     assert len(items) == 1
     snapshot = items[0]
-    assert snapshot.node_count == 4
+    assert snapshot.session_id == SESSION_ID
     assert snapshot.source_db.is_file()
     assert snapshot.source_db.parent == tmp_path / "trajectories"
 
@@ -248,12 +259,15 @@ def test_interface_reports_rejected_calls() -> None:
     assert caller.closed
 
 
-def test_catalog_reports_missing_selection() -> None:
-    with pytest.raises(Exception) as excinfo:
+def test_catalog_reports_missing_selection(tmp_path: Path) -> None:
+    runtime = build_runtime(EvolutionConfig(root=tmp_path), caller=_FakeCaller())
+    with pytest.raises(CatalogError) as excinfo:
         asyncio.run(
-            EvolutionCatalog().resolve_trajectories(
-                selections=((PROJECT_ID, "p1:a1:missing"),),
-                interface=_interface(),
+            runtime.trajectories.resolve(
+                selections=(
+                    TrajectorySelection(project_id=PROJECT_ID, session_id="p1:a1:missing"),
+                ),
+                session_ids=(),
             )
         )
     assert "轨迹不存在" in str(excinfo.value)

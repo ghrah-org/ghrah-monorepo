@@ -1,10 +1,9 @@
 # SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
 #
 # SPDX-License-Identifier: Apache-2.0
-"""Evolution REST 路由。
+"""Evolution HTTP 传输适配器：Pydantic 形状校验 → Dispatcher → wire 响应。
 
-由独立 Evolution FastAPI app 提供，路径统一在 ``/api/v1/evolution`` 下；
-任务执行走后台线程，创建和查询都是短请求。
+路由函数不写 SQL、不承载业务规则；业务结果与 Provider 走同一个分派器。
 """
 
 from __future__ import annotations
@@ -18,14 +17,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
+from ghrah_evolution.bootstrap import EvolutionRuntime, build_runtime
 from ghrah_evolution.core import EvolutionError, TaskNotFoundError
-from ghrah_evolution.inputs import AbilitySelection
-from ghrah_evolution.service import EvolutionConfig, EvolutionService
+from ghrah_evolution.routing import Action, CallContext, encode_outcome
+from ghrah_evolution.service.config import EvolutionConfig
 
 __all__ = ["create_router"]
 
 
-class TrajectorySelection(BaseModel):
+class TrajectorySelectionBody(BaseModel):
     """跨 project 轨迹选择；project_id 用于消歧，不参与轨迹内容。"""
 
     project_id: str
@@ -45,28 +45,37 @@ class AbilitySelectionBody(BaseModel):
 
 
 class CreateTaskBody(BaseModel):
-    """创建任务请求；二选一：目录选择（携带 ability 描述）或显式路径。"""
+    """创建任务请求体；业务前置条件由生命周期用例裁定。"""
 
     source_db: str | None = None
     ability_root: str | None = None
     session_ids: list[str] = []
-    selections: list[TrajectorySelection] = []
+    selections: list[TrajectorySelectionBody] = []
     ability: AbilitySelectionBody | None = None
     model_endpoint: str | None = None
     task_id: str | None = None
     mode: str | None = None
 
 
-def create_router(
-    service: EvolutionService | None = None,
-) -> APIRouter:
-    """构造路由；测试可注入 service。"""
-    resolved = service or EvolutionService(EvolutionConfig.from_env())
+def create_router(runtime: EvolutionRuntime | None = None) -> APIRouter:
+    """构造 HTTP 路由；未知配置时经唯一装配根构造运行时。"""
+    resolved = runtime or build_runtime(EvolutionConfig.from_env())
 
     async def require_token(request: Request) -> None:
         token = resolved.config.api_token
         if token and request.headers.get("x-evolution-token") != token:
             raise HTTPException(status_code=401, detail="缺少或错误的 evolution token")
+
+    async def execute(action: Action, arguments: dict[str, Any]) -> tuple[Any, str]:
+        try:
+            outcome = await resolved.dispatcher.dispatch(
+                action, CallContext(channel="http"), arguments
+            )
+            return encode_outcome(action, outcome)
+        except TaskNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, EvolutionError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     router = APIRouter(
         prefix="/api/v1/evolution",
@@ -75,16 +84,16 @@ def create_router(
     )
 
     @router.get("/config")
-    async def config() -> dict[str, Any]:
-        return {
-            "root": str(resolved.config.root),
-            "default_model": resolved.config.default_model,
-            "mode": resolved.config.mode,
-        }
+    async def config() -> Any:
+        value, _effect = await execute(Action.CONFIG_GET, {})
+        return value
 
     @router.get("/catalog/trajectories")
-    async def list_trajectories(limit: int = 200, offset: int = 0) -> list[dict[str, Any]]:
-        return await _call(resolved.list_trajectories, limit=limit, offset=offset)
+    async def list_trajectories(limit: int = 200, offset: int = 0) -> Any:
+        value, _effect = await execute(
+            Action.CATALOG_TRAJECTORIES, {"limit": limit, "offset": offset}
+        )
+        return value
 
     @router.get("/tasks")
     async def list_tasks(
@@ -93,52 +102,26 @@ def create_router(
         status_filter: str | None = Query(None, alias="status"),
         view: str = "summary",
     ) -> Any:
-        if view == "full":
-            return await _call(resolved.list_tasks)
-        return await _call(
-            resolved.list_task_summaries,
-            limit=limit,
-            cursor=cursor,
-            status=status_filter,
+        value, _effect = await execute(
+            Action.TASKS_LIST,
+            {"limit": limit, "cursor": cursor, "status": status_filter, "view": view},
         )
+        return value
 
     @router.post("/tasks", status_code=status.HTTP_201_CREATED)
-    async def create_task(body: CreateTaskBody) -> dict[str, Any]:
-        if body.mode is not None and body.mode not in {"ingest", "full"}:
-            raise HTTPException(status_code=400, detail="mode 只能是 ingest 或 full")
-        if body.selections or body.session_ids:
-            if body.ability is None:
-                raise HTTPException(status_code=400, detail="选择轨迹时必须随请求选择 ability")
-            return await _call(
-                resolved.create_from_catalog,
-                session_ids=body.session_ids,
-                selections=[item.model_dump() for item in body.selections],
-                ability=AbilitySelection(**body.ability.model_dump()),
-                model_endpoint=body.model_endpoint,
-                task_id=body.task_id,
-                mode=body.mode,
-            )
-        if body.source_db and body.ability_root:
-            return await _call(
-                resolved.create,
-                source_db=body.source_db,
-                ability_root=body.ability_root,
-                model_endpoint=body.model_endpoint,
-                task_id=body.task_id,
-                mode=body.mode,
-            )
-        raise HTTPException(
-            status_code=400,
-            detail="需要 session_ids + ability，或 source_db + ability_root",
-        )
+    async def create_task(body: CreateTaskBody) -> Any:
+        payload = body.model_dump()
+        value, _effect = await execute(Action.TASKS_CREATE, payload)
+        return value
 
     @router.get("/tasks/{task_id}")
-    async def get_task(task_id: str) -> dict[str, Any]:
-        return await _call(resolved.get, task_id)
+    async def get_task(task_id: str) -> Any:
+        value, _effect = await execute(Action.TASK_GET, {"task_id": task_id})
+        return value
 
     @router.get("/tasks/{task_id}/view")
     async def get_task_view(task_id: str, request: Request) -> Response:
-        payload = await _call(resolved.get_view, task_id)
+        payload, _effect = await execute(Action.TASK_VIEW_GET, {"task_id": task_id})
         etag = str(payload.get("etag") or "")
         headers = {
             "ETag": etag,
@@ -155,38 +138,44 @@ def create_router(
 
     @router.post("/tasks/{task_id}/start", status_code=status.HTTP_202_ACCEPTED)
     @router.post("/tasks/{task_id}/run", status_code=status.HTTP_202_ACCEPTED)
-    async def start_task(task_id: str) -> dict[str, Any]:
-        return await _call(resolved.start, task_id)
+    async def start_task(task_id: str) -> Any:
+        value, _effect = await execute(Action.TASK_START, {"task_id": task_id})
+        return value
 
     @router.post("/tasks/{task_id}/retry", status_code=status.HTTP_202_ACCEPTED)
-    async def retry_task(task_id: str) -> dict[str, Any]:
-        return await _call(resolved.retry, task_id)
+    async def retry_task(task_id: str) -> Any:
+        value, _effect = await execute(Action.TASK_RETRY, {"task_id": task_id})
+        return value
 
     @router.post("/tasks/{task_id}/adopt", status_code=status.HTTP_202_ACCEPTED)
-    async def adopt_task(task_id: str) -> dict[str, Any]:
-        return await _call(resolved.adopt, task_id)
+    async def adopt_task(task_id: str) -> Any:
+        value, _effect = await execute(Action.TASK_ADOPT, {"task_id": task_id})
+        return value
 
     @router.post("/tasks/{task_id}/rollback", status_code=status.HTTP_202_ACCEPTED)
-    async def rollback_task(task_id: str) -> dict[str, Any]:
-        return await _call(resolved.rollback, task_id)
+    async def rollback_task(task_id: str) -> Any:
+        value, _effect = await execute(Action.TASK_ROLLBACK, {"task_id": task_id})
+        return value
 
     @router.post("/tasks/{task_id}/cancel", status_code=status.HTTP_202_ACCEPTED)
-    async def cancel_task(task_id: str) -> dict[str, Any]:
-        return await _call(resolved.cancel, task_id)
+    async def cancel_task(task_id: str) -> Any:
+        value, _effect = await execute(Action.TASK_CANCEL, {"task_id": task_id})
+        return value
 
     @router.get("/tasks/{task_id}/events")
     async def task_events(task_id: str) -> StreamingResponse:
-        try:
-            resolved.get(task_id)
-        except TaskNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        await execute(Action.TASK_GET, {"task_id": task_id})
 
         async def generate() -> Any:
             while True:
                 try:
-                    task = resolved.get(task_id)
-                except TaskNotFoundError, ValueError:
-                    yield 'event: error\ndata: {"message": "task not found"}\n\n'
+                    task, _effect = await execute(Action.TASK_GET, {"task_id": task_id})
+                except HTTPException as exc:
+                    if exc.status_code == 404:
+                        yield 'event: error\ndata: {"message": "task not found"}\n\n'
+                    else:
+                        detail = json.dumps({"message": exc.detail}, ensure_ascii=False)
+                        yield f"event: error\ndata: {detail}\n\n"
                     return
                 yield f"data: {json.dumps(task, ensure_ascii=False)}\n\n"
                 if task.get("status") in {"done", "rejected", "failed"} or task.get("run_result"):
@@ -200,7 +189,7 @@ def create_router(
         )
 
     @router.get("/tasks/{task_id}/artifacts/{artifact_path:path}")
-    async def download_artifact(task_id: str, artifact_path: str) -> dict[str, Any]:
+    async def download_artifact(task_id: str, artifact_path: str) -> Any:
         raise HTTPException(
             status_code=404,
             detail=f"任务产物已改为数据库状态，不再提供文件下载: {task_id}/{artifact_path}",
@@ -222,14 +211,3 @@ def _etag_matches(header: str | None, etag: str) -> bool:
         if candidate == etag:
             return True
     return False
-
-
-async def _call(function: Any, *args: Any, **kwargs: Any) -> Any:
-    """把领域异常映射成 HTTP 语义。"""
-    try:
-        result = function(*args, **kwargs)
-        return await result if hasattr(result, "__await__") else result
-    except TaskNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except (ValueError, EvolutionError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc

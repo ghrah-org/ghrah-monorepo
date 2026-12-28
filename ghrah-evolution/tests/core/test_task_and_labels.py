@@ -92,7 +92,8 @@ def test_task_store_stage_order_and_delete_from(tmp_path: Path) -> None:
 
 
 def test_task_view_bundle_and_summary(tmp_path: Path) -> None:
-    from ghrah_evolution.service import EvolutionConfig, EvolutionService
+    from ghrah_evolution.bootstrap import build_runtime
+    from ghrah_evolution.service.config import EvolutionConfig
 
     with TaskStore(tmp_path / "evolution.db") as store:
         store.create_task(_task(), _context())
@@ -111,18 +112,18 @@ def test_task_view_bundle_and_summary(tmp_path: Path) -> None:
     assert summary[0]["task_id"] == "task-1"
     assert summary[0]["payload_bytes"] > 0
 
-    service = EvolutionService(EvolutionConfig(root=tmp_path))
-    view = service.get_view("task-1")
-    assert view["schema_version"] == "evolution.task-view/1"
-    assert view["task"]["duration_ms"] == 500
-    assert view["storage"]["rows"]["task_state"] == 5
-    assert view["storage"]["bytes"]["context_plus_stages"] > 0
-    assert view["capabilities"]["refresh"] is True
-    assert view["etag"].startswith('"sha256:')
-    assert service.get_view("task-1")["etag"] == view["etag"]
-    listed = service.list_task_summaries(limit=1)
-    assert listed["items"][0]["task_id"] == "task-1"
-    assert listed["next_cursor"] is None
+    runtime = build_runtime(EvolutionConfig(root=tmp_path))
+    view = runtime.query.get_view("task-1")
+    assert view.schema_version == "evolution.task-view/1"
+    assert view.task.duration_ms == 500
+    assert view.storage.rows.task_state == 5
+    assert view.storage.bytes.context_plus_stages > 0
+    assert view.capabilities.refresh is True
+    assert view.etag.startswith('"sha256:')
+    assert runtime.query.get_view("task-1").etag == view.etag
+    listed = runtime.query.list_task_summaries(limit=1)
+    assert listed.items[0].task_id == "task-1"
+    assert listed.next_cursor is None
 
 
 def test_task_store_subtasks(tmp_path: Path) -> None:

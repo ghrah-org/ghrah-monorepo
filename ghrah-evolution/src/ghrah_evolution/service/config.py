@@ -1,17 +1,14 @@
 # SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
 #
 # SPDX-License-Identifier: Apache-2.0
-"""Evolution 服务配置、时间/游标/任务标识等无状态小工具。
-
-``EvolutionService`` 通过 ``ghrah_evolution.service`` 重新导出这些符号，
-保持原有模块级 monkeypatch 接缝与公开导入路径不变。
-"""
+"""Evolution 服务配置与时间/游标/任务标识等无状态工具。"""
 
 from __future__ import annotations
 
 import base64
 import binascii
 import json
+import os
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -19,13 +16,22 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+__all__ = [
+    "EvolutionConfig",
+    "decode_cursor",
+    "duration_ms",
+    "encode_cursor",
+    "ensure_within",
+    "now_iso",
+    "safe_task_id",
+]
+
 _DEFAULT_MODEL = "deepseek-v4.1-flash-阿里云"
-_STAGE_ORDER = ("ingest", "analysis", "synthesis", "aggregate", "evaluation")
 
 
 @dataclass(frozen=True, slots=True)
 class EvolutionConfig:
-    """服务级配置；路径来自环境变量，便于本地起服务。"""
+    """服务级配置；路径来自环境变量或内核下发的配置映射。"""
 
     root: Path
     default_model: str = _DEFAULT_MODEL
@@ -41,8 +47,7 @@ class EvolutionConfig:
 
     @classmethod
     def from_env(cls) -> EvolutionConfig:
-        import os
-
+        """从环境变量读取独立/内嵌两种部署共用的配置。"""
         root = Path(os.environ.get("GHRAH_EVOLUTION_ROOT", "~/.ghrah/evolution")).expanduser()
         model = os.environ.get("GHRAH_EVOLUTION_MODEL_ENDPOINT", _DEFAULT_MODEL)
         mode = os.environ.get("GHRAH_EVOLUTION_MODE", "ingest")
@@ -116,7 +121,8 @@ def _optional_path(value: str | None) -> Path | None:
     return Path(text).expanduser().resolve() if text else None
 
 
-def _ensure_within(path: Path, roots: tuple[Path, ...], label: str) -> None:
+def ensure_within(path: Path, roots: tuple[Path, ...], label: str) -> None:
+    """校验路径落在允许的根目录内；没有配置根目录时不做限制。"""
     if not roots:
         return
     resolved = path.resolve()
@@ -124,11 +130,12 @@ def _ensure_within(path: Path, roots: tuple[Path, ...], label: str) -> None:
         raise ValueError(f"{label} 不在允许的根目录内: {path}")
 
 
-def _now() -> str:
+def now_iso() -> str:
+    """当前 UTC 时间的 ISO 字符串。"""
     return datetime.now(UTC).isoformat()
 
 
-def _duration_ms(started_at: str | None, finished_at: str | None) -> int | None:
+def duration_ms(started_at: str | None, finished_at: str | None) -> int | None:
     """由任务时间戳派生毫秒时长；缺失或非法时返回 None。"""
     if not started_at or not finished_at:
         return None
@@ -144,12 +151,14 @@ def _duration_ms(started_at: str | None, finished_at: str | None) -> int | None:
     return max(0, int((end - start).total_seconds() * 1000))
 
 
-def _encode_cursor(created_at: str, task_id: str) -> str:
+def encode_cursor(created_at: str, task_id: str) -> str:
+    """把摘要列表的游标编码为 base64url JSON。"""
     raw = json.dumps([created_at, task_id], ensure_ascii=False, separators=(",", ":")).encode()
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
-def _decode_cursor(value: str) -> tuple[str, str]:
+def decode_cursor(value: str) -> tuple[str, str]:
+    """解码摘要列表游标；非法输入抛 ValueError。"""
     try:
         raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
         payload = json.loads(raw)
@@ -164,7 +173,8 @@ def _decode_cursor(value: str) -> tuple[str, str]:
     return payload[0], payload[1]
 
 
-def _safe_task_id(value: str | None) -> str:
+def safe_task_id(value: str | None) -> str:
+    """生成或校验任务标识；只允许小写字母、数字、连字符与下划线。"""
     if value is None:
         return "evo-" + datetime.now(UTC).strftime("%Y%m%d%H%M%S") + "-" + uuid.uuid4().hex[:6]
     text = value.strip()

@@ -1,19 +1,24 @@
 # SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
 #
 # SPDX-License-Identifier: Apache-2.0
-"""Evolution 动作的输入 DTO；字段名与 ``ghrah.evolution/v1`` 的调用方约定一致。"""
+"""Evolution 动作的输入 DTO；每个动作拥有专属类型，字段名与线上约定一致。"""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-
-from ghrah_evolution.service_ability import AbilitySelection
 
 __all__ = [
     "AbilitySelection",
     "CatalogTrajectoriesInput",
-    "EmptyInput",
-    "TaskIdInput",
+    "ConfigGetInput",
+    "TaskAdoptInput",
+    "TaskCancelInput",
+    "TaskGetInput",
+    "TaskRetryInput",
+    "TaskRollbackInput",
+    "TaskStartInput",
+    "TaskViewGetInput",
     "TasksCreateInput",
     "TasksListInput",
     "TrajectorySelection",
@@ -21,8 +26,8 @@ __all__ = [
 
 
 @dataclass(frozen=True, slots=True)
-class EmptyInput:
-    """无参数动作的输入占位。"""
+class ConfigGetInput:
+    """配置查询没有参数；空对象是唯一合法输入。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +57,17 @@ class TrajectorySelection:
 
 
 @dataclass(frozen=True, slots=True)
+class AbilitySelection:
+    """创建任务时携带的已选 ability 版本描述（来自 Core 能力目录）。"""
+
+    full_name: str
+    version: str
+    package_root: str
+    package_digest: str
+    files: Mapping[str, str]
+
+
+@dataclass(frozen=True, slots=True)
 class TasksCreateInput:
     """创建任务；目录选择与显式路径二选一。
 
@@ -70,7 +86,49 @@ class TasksCreateInput:
 
 
 @dataclass(frozen=True, slots=True)
-class TaskIdInput:
-    """按任务标识寻址的动作。"""
+class TaskGetInput:
+    """读取单个任务详情。"""
+
+    task_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class TaskViewGetInput:
+    """读取任务详情页全量视图。"""
+
+    task_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class TaskStartInput:
+    """启动或排队一个任务。"""
+
+    task_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class TaskRetryInput:
+    """原地重置失败任务并重新排队。"""
+
+    task_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class TaskAdoptInput:
+    """读取任务评测阶段记录的采纳事实。"""
+
+    task_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class TaskRollbackInput:
+    """回退已采纳版本。"""
+
+    task_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class TaskCancelInput:
+    """请求取消正在执行的任务。"""
 
     task_id: str

@@ -8,18 +8,22 @@ from __future__ import annotations
 import dataclasses
 import sqlite3
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
 
 import pytest
+from ghrah_evolution.bootstrap import build_runtime
 from ghrah_evolution.core import TaskStore
-from ghrah_evolution.service import EvolutionConfig, EvolutionService
-from ghrah_evolution.service_ability import (
+from ghrah_evolution.entity.inputs import (
     AbilitySelection,
+    TasksCreateInput,
+    TrajectorySelection,
+)
+from ghrah_evolution.ports.trajectory_source import ResolvedTrajectory
+from ghrah_evolution.service.ability import (
     _file_digest,
     _files_digest,
     load_selected_ability,
 )
+from ghrah_evolution.service.config import EvolutionConfig
 
 
 def _write_package(
@@ -136,11 +140,11 @@ def test_load_selected_ability_rejects_non_absolute_root_and_traversal(tmp_path:
         load_selected_ability({"full_name": "demo.cutter"})  # type: ignore[arg-type]
 
 
-def _project_store_and_root(tmp_path: Path) -> tuple[Any, Path]:
-    root = tmp_path / "projects" / "p1"
-    db_dir = root / "db"
+def _write_source_db(tmp_path: Path) -> Path:
+    db_dir = tmp_path / "project-source"
     db_dir.mkdir(parents=True)
-    connection = sqlite3.connect(db_dir / "action-chains.sqlite3")
+    source_db = db_dir / "action-chains.sqlite3"
+    connection = sqlite3.connect(source_db)
     connection.executescript(
         """
         CREATE TABLE sessions (
@@ -192,18 +196,33 @@ def _project_store_and_root(tmp_path: Path) -> tuple[Any, Path]:
     )
     connection.commit()
     connection.close()
+    return source_db
 
-    class _Store:
-        async def list(self, *, archived: bool = False) -> list[object]:
-            return [
-                SimpleNamespace(
-                    project_id="p1",
-                    name="p1",
-                    project_root_locator=str(root),
-                )
-            ]
 
-    return _Store(), root
+class _Source:
+    """固定返回一个本地轨迹快照来源的测试替身。"""
+
+    def __init__(self, source_db: Path) -> None:
+        self._source_db = source_db
+
+    async def list(self) -> tuple[()]:
+        return ()
+
+    async def resolve(
+        self,
+        *,
+        selections: tuple[TrajectorySelection, ...],
+        session_ids: tuple[str, ...],
+    ) -> tuple[ResolvedTrajectory, ...]:
+        del session_ids
+        return tuple(
+            ResolvedTrajectory(
+                project_id=selection.project_id,
+                session_id=selection.session_id,
+                source_db=self._source_db,
+            )
+            for selection in selections
+        )
 
 
 async def test_create_from_catalog_uses_request_ability_without_scanning_roots(
@@ -211,21 +230,23 @@ async def test_create_from_catalog_uses_request_ability_without_scanning_roots(
 ) -> None:
     package = _write_package(tmp_path / "requested-packages")
     selection = _selection(package)
-    store, _ = _project_store_and_root(tmp_path)
-    service = EvolutionService(
+    source_db = _write_source_db(tmp_path)
+    runtime = build_runtime(
         EvolutionConfig(
             root=tmp_path / "evolution",
             install_root=tmp_path / "empty-install-root",
         ),
-        project_store=store,
+        trajectory_source=_Source(source_db),
     )
-    created = await service.create_from_catalog(
-        selections=[{"project_id": "p1", "session_id": "s1"}],
-        ability=selection,
-        task_id="evo-ability-1",
-        mode="full",
+    created = await runtime.lifecycle.create(
+        TasksCreateInput(
+            selections=(TrajectorySelection(project_id="p1", session_id="s1"),),
+            ability=selection,
+            task_id="evo-ability-1",
+            mode="full",
+        )
     )
-    assert created["task_id"] == "evo-ability-1"
+    assert created.task_id == "evo-ability-1"
 
     with TaskStore(tmp_path / "evolution" / "evolution.db") as task_store:
         context = task_store.get_context("evo-ability-1").context
@@ -235,7 +256,7 @@ async def test_create_from_catalog_uses_request_ability_without_scanning_roots(
     assert ability["digest"] == selection.package_digest
     assert ability["package_root"] == str(package.resolve())
     assert context["request"]["ability_root"] == str(package.resolve())
-    expected_source = str((tmp_path / "projects" / "p1" / "db" / "action-chains.sqlite3").resolve())
+    expected_source = str(source_db.resolve())
     assert context["request"]["selections"] == [
         {"project_id": "p1", "session_id": "s1", "source_db": expected_source}
     ]
