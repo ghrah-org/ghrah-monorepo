@@ -1,3 +1,4 @@
+import hashlib
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -6,6 +7,7 @@ from runpy import run_path
 import pytest
 import yaml
 from ghrah.builtin_abilities import core_tools
+from ghrah.legacy.ability.component_tools import ComponentAbility
 from ghrah.legacy.ability.execution.trust import ExecutablePin
 from ghrah.legacy.ability.package.digest import (
     collect_files,
@@ -75,10 +77,20 @@ async def test_installed_versions_load_verified_python_and_skill(tmp_path, insta
             assert [row["version"] for row in external["versions"]] == ["0.2.0", "0.10.0"]
             assert external["skills"] == ["report-guide", "review-guide"]
             assert external["operations"] == ["render"]
+            for row, package_root in zip(
+                external["versions"], (older_path, newer_path), strict=True
+            ):
+                assert row["package_root"] == str(package_root.resolve())
+                assert row["files"] == collect_files(package_root)
             assert all(group["latest_version"] is None for group in groups["groups"][1:])
-            operations = groups["groups"][3]["versions"][0]
+            builtin_group = groups["groups"][3]
+            operations = builtin_group["versions"][0]
             assert "conversation" in operations["operations"]
             assert {"conversation", "end_task"} <= set(operations["grantable_operations"])
+            builtin_root = Path(builtin_group["versions"][0]["package_root"])
+            assert builtin_root.is_absolute() and builtin_root.is_dir()
+            assert operations["files"] == collect_files(builtin_root)
+            assert "ability.yaml" in operations["files"]
 
             agent = core.agents.create("甲", "local")
             run = core.agents.attach_run(agent.agent_id, "run-1")
@@ -299,3 +311,60 @@ def test_installed_identity_cannot_replace_builtin_on_first_load(tmp_path, insta
         assert library.member(info)["member_source"] == "builtin"
         assert core.abilities.managed_declarable(info)
         assert not core.abilities.catalog.has_member(ToolRef("ghrah.core", "0.1.0", "render"))
+
+
+COMPONENT_DEFINITION = b"""
+format: ghrah.ability-definition
+schema_version: '1'
+identity: {namespace: demo, name: tools, version: '0.1.0'}
+title: Example component
+description: Test the component Ability contract.
+members:
+  operations:
+    echo:
+      title: Echo
+      description: Return a supplied value.
+      entry: operations/echo.py
+      input_schema:
+        type: object
+        properties: {value: {type: string}}
+        required: [value]
+        additionalProperties: false
+      output_schema:
+        type: object
+        properties: {value: {type: string}}
+        required: [value]
+        additionalProperties: false
+      execution: {mode: request, timeout_ms: 1000, cancellation: cooperative,
+                  on_revoke: drain, retry: never}
+"""
+
+
+def test_package_groups_expose_component_definition_location(tmp_path):
+    workspace = tmp_path / "workspace-abilities"
+    workspace.mkdir()
+    definition_path = workspace / "ability.yaml"
+    definition_path.write_bytes(COMPONENT_DEFINITION)
+    digest = f"sha256:{hashlib.sha256(COMPONENT_DEFINITION).hexdigest()}"
+    source = ComponentAbility(
+        "demo.tools",
+        "0.1.0",
+        digest,
+        "demo.echo.service",
+        "demo.echo/v1",
+        ("echo",),
+    )
+    with (
+        open_core(tmp_path / "core.sqlite3") as core,
+        closing(AbilityLibrary(core, None, core_tools)) as library,
+    ):
+        assert core.abilities.component_tools.register_definition(
+            source, COMPONENT_DEFINITION, definition_path=definition_path
+        )
+        groups = library.groups()["groups"]
+        group = next(item for item in groups if item["full_name"] == "demo.tools")
+        row = group["versions"][0]
+        assert row["origin"] == "component"
+        assert row["package_root"] == str(workspace.resolve())
+        assert row["files"] == {"ability.yaml": digest}
+        assert row["package_digest"] == tree_digest({"ability.yaml": digest})

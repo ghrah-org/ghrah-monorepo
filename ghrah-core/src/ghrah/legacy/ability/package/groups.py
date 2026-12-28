@@ -31,6 +31,8 @@ def version_view(row: PackageVersion, latest: str | None) -> dict:
         "version": row.version,
         "origin": row.origin,
         "package_digest": row.digest,
+        "package_root": str(row.root) if row.root is not None else None,
+        "files": dict(row.files) if row.files is not None else None,
         "ability_type": "kernel" if row.origin == "builtin" else "external",
         "lock_state": row.lock_state,
         "problem": row.problem,
