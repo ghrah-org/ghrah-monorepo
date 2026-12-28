@@ -20,6 +20,16 @@ _LOGGER = logging.getLogger(__name__)
 _MOUNTS = {"evolution": "/api/v1/evolution", "quality": "/api/v1/quality"}
 
 
+def _dumps(payload: Any) -> str:
+    """序列化 JSON 时保留中文原文，不输出 ASCII 转义码点。"""
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def _json_response(payload: Any, *, status: int = 200) -> web.Response:
+    """返回以 UTF-8 原文承载中文消息的 JSON 响应。"""
+    return web.json_response(payload, status=status, dumps=_dumps)
+
+
 @dataclass(slots=True)
 class _Runtime:
     name: str
@@ -31,9 +41,7 @@ class _Runtime:
 class EmbeddedModules:
     """启动配置声明的原生模块，并把浏览器请求转发到各自应用。"""
 
-    def __init__(
-        self, config: dict[str, dict[str, Any]], *, caller: Any = None
-    ) -> None:
+    def __init__(self, config: dict[str, dict[str, Any]], *, caller: Any = None) -> None:
         self.config = config
         self.caller = caller
         self.runtimes: dict[str, _Runtime] = {}
@@ -162,7 +170,7 @@ class EmbeddedModules:
             None,
         )
         if name is None or self.public_url is None:
-            return web.json_response(
+            return _json_response(
                 {"error": "MODULE_UNAVAILABLE", "message": "模块尚未就绪"}, status=503
             )
         runtime = self.runtimes[name]
@@ -181,7 +189,7 @@ class EmbeddedModules:
                     status = upstream.status
         except (ClientError, OSError) as exc:
             _LOGGER.warning("原生模块 %s 请求失败：%s", name, exc)
-            return web.json_response(
+            return _json_response(
                 {"error": "MODULE_UNAVAILABLE", "message": f"模块暂不可用：{exc}"}, status=502
             )
         payload: Any
@@ -196,10 +204,10 @@ class EmbeddedModules:
             error: dict[str, Any] = {"error": code or "MODULE_ERROR", "message": message}
             if detail is not None:
                 error["detail"] = detail
-            return web.json_response(error, status=status)
+            return _json_response(error, status=status)
         if isinstance(payload, dict) and "detail" in payload:
-            return web.json_response(payload["detail"], status=status)
-        return web.json_response(payload, status=status)
+            return _json_response(payload["detail"], status=status)
+        return _json_response(payload, status=status)
 
     async def close(self) -> None:
         """通知原生模块退出并等待其生命周期收尾。"""
@@ -238,7 +246,7 @@ async def catalog(request: web.Request) -> web.Response:
     """把旧工作台式目录路径适配到 v0.3 内核的权威只读动作。"""
     embedded: EmbeddedModules = request.app["embedded_modules"]
     if embedded.public_url is None:
-        return web.json_response(
+        return _json_response(
             {"error": "MODULE_UNAVAILABLE", "message": "宿主尚未就绪"}, status=503
         )
     if request.path == "/api/v1/agentconf/endpoints":
@@ -256,12 +264,12 @@ async def catalog(request: web.Request) -> web.Response:
             ) as response:
                 data = await response.json(content_type=None)
             if response.status >= 400:
-                return web.json_response(
+                return _json_response(
                     {"error": "CATALOG_UNAVAILABLE", "message": _message(data, response.status)},
                     status=502,
                 )
     except (ClientError, OSError, ValueError) as exc:
-        return web.json_response(
+        return _json_response(
             {"error": "CATALOG_UNAVAILABLE", "message": f"目录暂不可用：{exc}"}, status=502
         )
     if key == "endpoints":
@@ -269,8 +277,8 @@ async def catalog(request: web.Request) -> web.Response:
         items = [
             item for item in items if isinstance(item, dict) and item.get("model_type") == "llm"
         ]
-        return web.json_response({"endpoints": items})
-    return web.json_response(data)
+        return _json_response({"endpoints": items})
+    return _json_response(data)
 
 
 def contribution_specs(config: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
