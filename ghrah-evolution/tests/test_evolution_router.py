@@ -428,3 +428,76 @@ def test_create_task_body_ignores_unknown_top_level_fields(tmp_path: Path) -> No
     with TaskStore(runtime.config.root / "evolution.db") as store:
         context = store.get_context("t-compat").context
     assert context["ability"]["full_name"] == "demo.ability"
+
+
+def test_task_view_reads_stage_payloads_with_array_members(tmp_path: Path) -> None:
+    """已拒绝任务（聚合 no_patch、阶段 payload 含空数组）仍能生成任务视图。"""
+    runtime, _source, db_first, _db_second = _runtime(tmp_path)
+    package = _write_package(tmp_path / "packages")
+    with TestClient(_client(runtime)) as client:
+        created = client.post(
+            "/api/v1/evolution/tasks",
+            json={
+                "source_db": str(db_first),
+                "ability_root": str(package),
+                "task_id": "t-rejected",
+            },
+        )
+        assert created.status_code == 201, created.text
+        with TaskStore(runtime.config.root / "evolution.db") as store:
+            store.update_task(
+                "t-rejected",
+                status="rejected",
+                error_code="no_patch",
+                finished_at="2026-11-26T00:00:08+00:00",
+            )
+            store.record_stage(
+                "t-rejected",
+                "ingest",
+                {
+                    "schema_version": 2,
+                    "status": "running",
+                    "eval_split": {"eval_ids": [], "label_basis_mix": {}},
+                    "label_records": [],
+                    "participation": {"members": []},
+                },
+            )
+            store.record_stage(
+                "t-rejected",
+                "analysis",
+                {"members": [], "schema_version": 2, "summary": {"records": 0, "rejected": 0}},
+            )
+            store.record_stage(
+                "t-rejected",
+                "synthesis",
+                {"members": [], "schema_version": 2, "summary": {"members": 0, "patches": 0}},
+            )
+            store.record_stage(
+                "t-rejected",
+                "aggregate",
+                {
+                    "ability": {
+                        "base_version": "0.1.0",
+                        "full_name": "demo.ability",
+                        "new_version": "0.1.0",
+                        "package_digest": "sha256:" + "a" * 64,
+                    },
+                    "members": [],
+                    "schema_version": 2,
+                    "status": "no_patch",
+                    "warnings": [],
+                },
+            )
+        response = client.get("/api/v1/evolution/tasks/t-rejected/view")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["task"]["status"] == "rejected"
+    assert body["task"]["error_code"] == "no_patch"
+    assert body["stages"]["analysis"]["payload"]["members"] == []
+    assert body["stages"]["synthesis"]["payload"]["members"] == []
+    assert body["stages"]["aggregate"]["payload"]["status"] == "no_patch"
+    assert "evaluation" not in body["stages"]
+    assert len(body["members"]) == 1
+    assert body["members"][0]["key"] == "design"
+    assert body["members"][0]["analysis"] is None
+    assert body["members"][0]["synthesis"] is None

@@ -192,7 +192,8 @@ def build_task_view(
     context_record = bundle.context
     context = context_record.context
     by_name, _ordered = _stage_states(bundle)
-    payloads = {name: state.payload for name, state in by_name.items()}
+    # 视图组装（成员索引、报告派生）读取原始 JSON 字典；发给 wire 的 VO 才转为对象树。
+    payloads = {item.stage: item.payload for item in bundle.states}
     ingest = payloads.get("ingest") or {}
     analysis = payloads.get("analysis")
     synthesis = payloads.get("synthesis")
