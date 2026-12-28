@@ -3,6 +3,7 @@
 from .chat_completions import ChatCompletionsTransport
 from .gateway import GatewayRequestError, ManagedModelGateway, ModelTransport, TransportError
 from .models import ModelInvocation, ModelRequest, ModelResult
+from .responses import ResponsesTransport
 from .store import GatewayStore
 
 __all__ = [
@@ -14,5 +15,6 @@ __all__ = [
     "ModelRequest",
     "ModelResult",
     "ModelTransport",
+    "ResponsesTransport",
     "TransportError",
 ]
