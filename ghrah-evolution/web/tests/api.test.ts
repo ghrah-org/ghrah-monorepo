@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {
   ABILITIES_PATH,
   EVOLUTION_API,
+  CHAT_ENDPOINTS_FORMAT,
   MODELS_PATH,
   TASKS_PATH,
   TRAJECTORIES_PATH,
@@ -37,7 +38,8 @@ test("API 基址为真实 evolution 路由，列表固定 limit=100", () => {
   assert.equal(TASKS_PATH, "/api/v1/evolution/tasks?limit=100");
   assert.equal(TRAJECTORIES_PATH, "/api/v1/evolution/catalog/trajectories");
   assert.equal(ABILITIES_PATH, "/api/core/ability/catalog-groups");
-  assert.equal(MODELS_PATH, "/api/v1/evolution/models");
+  assert.equal(MODELS_PATH, "/api/agentconf/endpoint-list");
+  assert.equal(CHAT_ENDPOINTS_FORMAT, "openai.chat_completions");
 });
 
 test("taskViewPath / taskActionPath 对任务 id 做 URL 编码", () => {
@@ -90,7 +92,6 @@ test("Evolution 读接口沿用宿主 GET；能力目录 POST Core 并取 groups
   assert.equal(await api.getTaskView("evo-1"), reply);
   assert.equal(await api.listTrajectories(), reply);
   assert.deepEqual(await api.listAbilities(), reply.groups);
-  assert.equal(await api.listModels(), reply);
   assert.deepEqual(
     calls.map((call) => [call.path, call.method === undefined ? "GET" : call.method, call.options]),
     [
@@ -98,11 +99,89 @@ test("Evolution 读接口沿用宿主 GET；能力目录 POST Core 并取 groups
       ["/api/v1/evolution/tasks/evo-1/view", "GET", undefined],
       ["/api/v1/evolution/catalog/trajectories", "GET", undefined],
       ["/api/core/ability/catalog-groups", "POST", { body: {} }],
-      ["/api/v1/evolution/models", "GET", undefined],
     ],
   );
   const empty = mockHost({});
   assert.deepEqual(await createEvolutionApi(empty.host).listAbilities(), []);
+});
+
+test("模型目录 POST AgentConf endpoint-list，过滤聊天端点并跟随分页", async () => {
+  const pages = [
+    {
+      items: [
+        {
+          name: "responses-model",
+          model_name: "responses-upstream",
+          model_type: "llm",
+          api_format: "openai.responses",
+        },
+        {
+          name: "chat-a",
+          model_name: "chat-a-upstream",
+          model_type: "llm",
+          api_format: "openai.chat_completions",
+        },
+      ],
+      next_cursor: "next-page",
+    },
+    {
+      items: [
+        {
+          name: "embedding-model",
+          model_name: "embedding-upstream",
+          model_type: "embedding",
+          api_format: "openai.chat_completions",
+        },
+        {
+          name: "chat-b",
+          model_name: "chat-b-upstream",
+          model_type: "llm",
+          api_format: "openai.chat_completions",
+        },
+      ],
+      next_cursor: null,
+    },
+  ];
+  const calls: Call[] = [];
+  const host = {
+    request: async (path: string, method?: string, options?: Record<string, unknown>) => {
+      calls.push({ path, method, options });
+      return pages[calls.length - 1];
+    },
+  };
+  const api = createEvolutionApi(host);
+  assert.deepEqual(await api.listModels(), [
+    {
+      name: "chat-a",
+      model_name: "chat-a-upstream",
+      api_format: "openai.chat_completions",
+    },
+    {
+      name: "chat-b",
+      model_name: "chat-b-upstream",
+      api_format: "openai.chat_completions",
+    },
+  ]);
+  assert.deepEqual(calls, [
+    { path: "/api/agentconf/endpoint-list", method: "POST", options: { body: {} } },
+    {
+      path: "/api/agentconf/endpoint-list",
+      method: "POST",
+      options: { body: { cursor: "next-page" } },
+    },
+  ]);
+});
+
+test("模型目录拒绝重复分页游标，避免无限请求", async () => {
+  let calls = 0;
+  const host = {
+    request: async () => {
+      calls += 1;
+      return { items: [], next_cursor: "same-page" };
+    },
+  };
+  await assert.rejects(() => createEvolutionApi(host).listModels(), /分页游标重复/);
+  assert.equal(calls, 2);
 });
 
 test("createTask POST /tasks，body 由选择摘要生成并规范化 null", async () => {

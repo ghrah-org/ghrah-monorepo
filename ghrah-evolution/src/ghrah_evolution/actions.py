@@ -13,7 +13,6 @@ class Action(StrEnum):
 
     CATALOG_TRAJECTORIES = "catalog_trajectories"
     CONFIG_GET = "config_get"
-    MODELS_LIST = "models_list"
     TASK_ADOPT = "task_adopt"
     TASK_CANCEL = "task_cancel"
     TASK_GET = "task_get"

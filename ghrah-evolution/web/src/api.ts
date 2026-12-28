@@ -4,7 +4,8 @@
 
 /**
  * 进化工作台的数据访问层。请求经 Observer 的 `host.request` 发往同源地址；
- * 这里只拼接真实 `/api/v1/evolution` 路由；能力目录直接读取 Core。宿主门面不会注入
+ * 这里只拼接真实 `/api/v1/evolution` 路由；能力目录读取 Core，模型端点目录读取
+ * AgentConf。宿主门面不会注入
  * `x-evolution-token`：若后端启用 API token，必须由真实反代或独立部署处理。
  *
  * 与原始 `evolution.vue` 的差异仅在传输层：当前没有已接通的事件流代理，
@@ -33,7 +34,18 @@ export const EVOLUTION_API = "/api/v1/evolution";
 export const TASKS_PATH = `${EVOLUTION_API}/tasks?limit=100`;
 export const TRAJECTORIES_PATH = `${EVOLUTION_API}/catalog/trajectories`;
 export const ABILITIES_PATH = "/api/core/ability/catalog-groups";
-export const MODELS_PATH = `${EVOLUTION_API}/models`;
+export const MODELS_PATH = "/api/agentconf/endpoint-list";
+export const CHAT_ENDPOINTS_FORMAT = "openai.chat_completions";
+
+interface AgentConfEndpointPage {
+  items?: Array<{
+    name: string;
+    model_name: string;
+    model_type: string;
+    api_format: string;
+  }>;
+  next_cursor?: string | null;
+}
 
 export type EvolutionAction = "start" | "retry" | "cancel" | "adopt" | "rollback";
 
@@ -85,8 +97,29 @@ export function createEvolutionApi(host: EvolutionRequestHost) {
       };
       return reply.groups ?? [];
     },
-    listModels(): Promise<ModelEndpoint[]> {
-      return get<ModelEndpoint[]>(MODELS_PATH);
+    async listModels(): Promise<ModelEndpoint[]> {
+      const models: ModelEndpoint[] = [];
+      const seen = new Set<string>();
+      let cursor: string | null = null;
+      do {
+        const reply = (await host.request(MODELS_PATH, "POST", {
+          body: cursor === null ? {} : { cursor },
+        })) as AgentConfEndpointPage;
+        for (const item of reply.items ?? []) {
+          if (item.model_type !== "llm" || item.api_format !== CHAT_ENDPOINTS_FORMAT) continue;
+          models.push({
+            name: item.name,
+            model_name: item.model_name,
+            api_format: item.api_format,
+          });
+        }
+        cursor = reply.next_cursor ?? null;
+        if (cursor !== null) {
+          if (seen.has(cursor)) throw new Error("分页游标重复");
+          seen.add(cursor);
+        }
+      } while (cursor !== null);
+      return models;
     },
     async createTask(input: CreateTaskInput): Promise<RawEvolutionTask> {
       const body = taskCreateBody(input);

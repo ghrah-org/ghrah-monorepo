@@ -14,7 +14,6 @@ contract = "ghrah.evolution/v1"
 actions = [
     "config_get",
     "catalog_trajectories",
-    "models_list",
     "tasks_list",
     "tasks_create",
     "task_get",

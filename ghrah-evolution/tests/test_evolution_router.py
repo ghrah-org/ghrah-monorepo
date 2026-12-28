@@ -66,15 +66,6 @@ class _FakeService:
         self.interface_base = kwargs.get("interface_url")
         return [{"session_id": "s1", "project_id": "p1", "title": "demo"}]
 
-    def list_models(self) -> list[dict[str, Any]]:
-        return [
-            {
-                "name": "demo-model",
-                "model_name": "demo-model",
-                "api_format": "openai.chat_completions",
-            }
-        ]
-
     async def adopt(self, task_id: str) -> dict[str, Any]:
         return {"task_id": task_id, "full_name": "demo.ability", "version": "0.1.1"}
 
@@ -138,7 +129,7 @@ def test_router_contract(tmp_path: Path) -> None:
 
     assert client.get("/api/v1/evolution/catalog/trajectories").status_code == 200
     assert client.get("/api/v1/evolution/catalog/abilities").status_code == 404
-    assert client.get("/api/v1/evolution/models").status_code == 200
+    assert client.get("/api/v1/evolution/models").status_code == 404
     summary = client.get("/api/v1/evolution/tasks")
     assert summary.status_code == 200
     assert summary.json()["items"][0]["task_id"] == "t1"
