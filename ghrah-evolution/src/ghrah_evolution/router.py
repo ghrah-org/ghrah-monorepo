@@ -73,10 +73,6 @@ def create_router(
     async def list_trajectories(limit: int = 200, offset: int = 0) -> list[dict[str, Any]]:
         return await _call(resolved.list_trajectories, limit=limit, offset=offset)
 
-    @router.get("/catalog/abilities")
-    async def list_abilities() -> list[dict[str, Any]]:
-        return await _call(resolved.list_abilities)
-
     @router.get("/models")
     async def list_models() -> list[dict[str, Any]]:
         return await _call(resolved.list_models)

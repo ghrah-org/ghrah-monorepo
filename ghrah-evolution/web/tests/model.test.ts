@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  abilityCatalogItems,
   applyViewToTasks,
   createTaskInput,
   describeStatus,
@@ -22,9 +23,55 @@ import {
   trajectoryKey,
 } from "../src/model.ts";
 import { createTranslator } from "../src/messages.ts";
+import type { CoreAbilityGroup } from "../src/types.ts";
 import { sampleCatalog, sampleSummary, sampleView } from "./fixtures.ts";
 
 const zh = createTranslator("zh-CN");
+
+test("abilityCatalogItems 仅投影已安装版本，优先 is_latest 并补全成员统计", () => {
+  const groups: CoreAbilityGroup[] = [
+    {
+      full_name: "ghrah.core",
+      title: "Core",
+      versions: [{ version: "0.4.0", origin: "builtin", is_latest: false, member_count: 2 }],
+    },
+    {
+      full_name: "ghrah.fs",
+      versions: [{ version: "0.2.0", origin: "component", is_latest: true, member_count: 2 }],
+    },
+    {
+      full_name: "ghrah.installed-skill",
+      title: "Installed Skill",
+      versions: [
+        { version: "1.0.0", origin: "installed", is_latest: false, skills: ["old"] },
+        {
+          version: "2.0.0",
+          origin: "installed",
+          is_latest: true,
+          member_count: 3,
+          skills: ["review"],
+          operations: ["run"],
+        },
+      ],
+    },
+    {
+      full_name: "ghrah.overlay",
+      title: null,
+      versions: [{ version: "1.2.0", origin: "installed", skills: ["a", "b"], operations: ["op"] }],
+    },
+    { full_name: "ghrah.empty", versions: [] },
+  ];
+  assert.deepEqual(abilityCatalogItems(groups), [
+    {
+      full_name: "ghrah.installed-skill",
+      version: "2.0.0",
+      title: "Installed Skill",
+      member_count: 3,
+      skill_count: 1,
+    },
+    { full_name: "ghrah.overlay", version: "1.2.0", title: undefined, member_count: 3, skill_count: 2 },
+  ]);
+});
 
 test("normaliseSummary 只保留原页回写的字段并标记 live", () => {
   const raw = sampleSummary({

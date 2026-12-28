@@ -11,7 +11,6 @@ __all__ = ["Action"]
 class Action(StrEnum):
     """所有可经路由调用的 Evolution 动作，名称与 ``ghrah.evolution/v1`` 声明一字不差。"""
 
-    CATALOG_ABILITIES = "catalog_abilities"
     CATALOG_TRAJECTORIES = "catalog_trajectories"
     CONFIG_GET = "config_get"
     MODELS_LIST = "models_list"

@@ -93,10 +93,11 @@ class EvolutionService:
         self._jobs: dict[str, asyncio.Task[None]] = {}
         self._cancel_events: dict[str, threading.Event] = {}
         self._trajectory_cache: tuple[str, float, list[dict[str, Any]]] | None = None
+        roots = (*config.ability_roots, config.install_root)
         self.catalog = EvolutionCatalog(
             project_store=project_store,
             project_store_provider=project_store_provider,
-            ability_roots=config.ability_roots,
+            ability_roots=tuple(root for root in roots if root is not None),
         )
 
     def _interface(self) -> TrajectoryInterface | None:
@@ -271,9 +272,6 @@ class EvolutionService:
         payload = self._trajectory_cache[2]
         start = max(0, offset)
         return payload[start : start + max(1, min(limit, 500))]
-
-    async def list_abilities(self) -> list[dict[str, Any]]:
-        return self.catalog.list_abilities()
 
     def list_models(self) -> list[dict[str, Any]]:
         """返回 Agentconf 中可执行的 Chat Completions 端点；库不可读时退回静态配置。"""

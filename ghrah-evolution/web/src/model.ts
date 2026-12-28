@@ -9,7 +9,9 @@
 
 import type { Translate } from "./messages.ts";
 import type {
+  AbilityCatalogItem,
   Catalog,
+  CoreAbilityGroup,
   CreateTaskInput,
   EvolutionTask,
   EvolutionTaskSummary,
@@ -29,6 +31,29 @@ export interface SelectionSummary {
   canCreate: boolean;
   selectedAbilityName: string | null;
   endpoint: string | null;
+}
+
+/**
+ * 把 Core 的能力包分组投影成进化任务选择项。
+ * 只保留已安装的版本：内置与组件操作没有可交给进化流程修改的包文件。
+ */
+export function abilityCatalogItems(groups: CoreAbilityGroup[]): AbilityCatalogItem[] {
+  const items: AbilityCatalogItem[] = [];
+  for (const group of groups) {
+    const installed = (group.versions ?? []).filter((version) => version.origin === "installed");
+    const version = installed.find((item) => item.is_latest) ?? installed[installed.length - 1];
+    if (!version) continue;
+    const skills = version.skills ?? group.skills ?? [];
+    const operations = version.operations ?? group.operations ?? [];
+    items.push({
+      full_name: group.full_name,
+      version: version.version,
+      title: group.title ?? undefined,
+      member_count: version.member_count ?? skills.length + operations.length,
+      skill_count: skills.length,
+    });
+  }
+  return items;
 }
 
 export function normaliseSummary(item: EvolutionTaskSummary): EvolutionTask {

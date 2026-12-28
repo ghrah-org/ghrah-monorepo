@@ -1,4 +1,4 @@
-// 数据访问层单测：锁定真实 /api/v1/evolution 路径、方法与创建请求字段。
+// 数据访问层单测：锁定 Evolution 路径、Core 能力目录请求、方法与创建请求字段。
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -36,7 +36,7 @@ test("API 基址为真实 evolution 路由，列表固定 limit=100", () => {
   assert.equal(EVOLUTION_API, "/api/v1/evolution");
   assert.equal(TASKS_PATH, "/api/v1/evolution/tasks?limit=100");
   assert.equal(TRAJECTORIES_PATH, "/api/v1/evolution/catalog/trajectories");
-  assert.equal(ABILITIES_PATH, "/api/v1/evolution/catalog/abilities");
+  assert.equal(ABILITIES_PATH, "/api/core/ability/catalog-groups");
   assert.equal(MODELS_PATH, "/api/v1/evolution/models");
 });
 
@@ -79,29 +79,30 @@ test("创建请求体只包含后端约定的五个字段", () => {
   ]);
 });
 
-test("读接口均为无 method 的 GET，且直接返回宿主响应", async () => {
-  const reply = { marker: "ok" };
+test("Evolution 读接口沿用宿主 GET；能力目录 POST Core 并取 groups", async () => {
+  const reply = {
+    marker: "ok",
+    groups: [{ full_name: "ghrah.deploy-guard", versions: [{ version: "1.0.0", origin: "installed" }] }],
+  };
   const { host, calls } = mockHost(reply);
   const api = createEvolutionApi(host);
   assert.equal(await api.listTasks(), reply);
   assert.equal(await api.getTaskView("evo-1"), reply);
   assert.equal(await api.listTrajectories(), reply);
-  assert.equal(await api.listAbilities(), reply);
+  assert.deepEqual(await api.listAbilities(), reply.groups);
   assert.equal(await api.listModels(), reply);
   assert.deepEqual(
-    calls.map((call) => call.path),
+    calls.map((call) => [call.path, call.method === undefined ? "GET" : call.method, call.options]),
     [
-      "/api/v1/evolution/tasks?limit=100",
-      "/api/v1/evolution/tasks/evo-1/view",
-      "/api/v1/evolution/catalog/trajectories",
-      "/api/v1/evolution/catalog/abilities",
-      "/api/v1/evolution/models",
+      ["/api/v1/evolution/tasks?limit=100", "GET", undefined],
+      ["/api/v1/evolution/tasks/evo-1/view", "GET", undefined],
+      ["/api/v1/evolution/catalog/trajectories", "GET", undefined],
+      ["/api/core/ability/catalog-groups", "POST", { body: {} }],
+      ["/api/v1/evolution/models", "GET", undefined],
     ],
   );
-  for (const call of calls) {
-    assert.equal(call.method, undefined);
-    assert.equal(call.options, undefined);
-  }
+  const empty = mockHost({});
+  assert.deepEqual(await createEvolutionApi(empty.host).listAbilities(), []);
 });
 
 test("createTask POST /tasks，body 由选择摘要生成并规范化 null", async () => {

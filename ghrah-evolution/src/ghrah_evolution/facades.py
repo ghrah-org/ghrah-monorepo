@@ -32,10 +32,6 @@ def _catalog_trajectories(service: EvolutionService, payload: CatalogTrajectorie
     return service.list_trajectories(limit=payload.limit, offset=payload.offset)
 
 
-def _catalog_abilities(service: EvolutionService, _payload: EmptyInput) -> Any:
-    return service.list_abilities()
-
-
 def _models_list(service: EvolutionService, _payload: EmptyInput) -> Any:
     return service.list_models()
 
@@ -110,7 +106,6 @@ HANDLERS: tuple[RouteSpec, ...] = (
     RouteSpec(
         Action.CATALOG_TRAJECTORIES, CatalogTrajectoriesInput, _catalog_trajectories, "NO_EFFECT"
     ),
-    RouteSpec(Action.CATALOG_ABILITIES, EmptyInput, _catalog_abilities, "NO_EFFECT"),
     RouteSpec(Action.MODELS_LIST, EmptyInput, _models_list, "NO_EFFECT"),
     RouteSpec(Action.TASKS_LIST, TasksListInput, _tasks_list, "NO_EFFECT"),
     RouteSpec(Action.TASKS_CREATE, TasksCreateInput, _tasks_create, "EFFECT_OCCURRED"),

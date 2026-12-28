@@ -414,6 +414,24 @@ export interface AbilityCatalogItem {
   skill_count?: number;
 }
 
+export interface CoreAbilityVersion {
+  version: string;
+  origin?: string;
+  is_latest?: boolean;
+  member_count?: number;
+  operations?: string[];
+  skills?: string[];
+}
+
+export interface CoreAbilityGroup {
+  full_name: string;
+  title?: string | null;
+  versions?: CoreAbilityVersion[];
+  latest_version?: string | null;
+  operations?: string[];
+  skills?: string[];
+}
+
 export interface ModelEndpoint {
   name: string;
   model_name: string;

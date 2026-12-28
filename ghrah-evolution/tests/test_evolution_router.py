@@ -66,9 +66,6 @@ class _FakeService:
         self.interface_base = kwargs.get("interface_url")
         return [{"session_id": "s1", "project_id": "p1", "title": "demo"}]
 
-    async def list_abilities(self) -> list[dict[str, Any]]:
-        return [{"full_name": "demo.ability", "version": "0.1.0"}]
-
     def list_models(self) -> list[dict[str, Any]]:
         return [
             {
@@ -140,7 +137,7 @@ def test_router_contract(tmp_path: Path) -> None:
     ]
 
     assert client.get("/api/v1/evolution/catalog/trajectories").status_code == 200
-    assert client.get("/api/v1/evolution/catalog/abilities").status_code == 200
+    assert client.get("/api/v1/evolution/catalog/abilities").status_code == 404
     assert client.get("/api/v1/evolution/models").status_code == 200
     summary = client.get("/api/v1/evolution/tasks")
     assert summary.status_code == 200

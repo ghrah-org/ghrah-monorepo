@@ -4,7 +4,7 @@
 
 /**
  * 进化工作台的数据访问层。请求经 Observer 的 `host.request` 发往同源地址；
- * 这里只拼接真实 `/api/v1/evolution` 路由。宿主门面不会注入
+ * 这里只拼接真实 `/api/v1/evolution` 路由；能力目录直接读取 Core。宿主门面不会注入
  * `x-evolution-token`：若后端启用 API token，必须由真实反代或独立部署处理。
  *
  * 与原始 `evolution.vue` 的差异仅在传输层：当前没有已接通的事件流代理，
@@ -13,8 +13,8 @@
 
 import type { ObserverHost } from "@ghrah/observer-web/host";
 import type {
-  AbilityCatalogItem,
   ActionReply,
+  CoreAbilityGroup,
   CreateTaskInput,
   EvolutionTaskList,
   EvolutionTaskView,
@@ -32,7 +32,7 @@ export type EvolutionViewHost = Pick<ObserverHost, "request" | "connection">;
 export const EVOLUTION_API = "/api/v1/evolution";
 export const TASKS_PATH = `${EVOLUTION_API}/tasks?limit=100`;
 export const TRAJECTORIES_PATH = `${EVOLUTION_API}/catalog/trajectories`;
-export const ABILITIES_PATH = `${EVOLUTION_API}/catalog/abilities`;
+export const ABILITIES_PATH = "/api/core/ability/catalog-groups";
 export const MODELS_PATH = `${EVOLUTION_API}/models`;
 
 export type EvolutionAction = "start" | "retry" | "cancel" | "adopt" | "rollback";
@@ -79,8 +79,11 @@ export function createEvolutionApi(host: EvolutionRequestHost) {
     listTrajectories(): Promise<TrajectoryItem[]> {
       return get<TrajectoryItem[]>(TRAJECTORIES_PATH);
     },
-    listAbilities(): Promise<AbilityCatalogItem[]> {
-      return get<AbilityCatalogItem[]>(ABILITIES_PATH);
+    async listAbilities(): Promise<CoreAbilityGroup[]> {
+      const reply = (await host.request(ABILITIES_PATH, "POST", { body: {} })) as {
+        groups?: CoreAbilityGroup[];
+      };
+      return reply.groups ?? [];
     },
     listModels(): Promise<ModelEndpoint[]> {
       return get<ModelEndpoint[]>(MODELS_PATH);

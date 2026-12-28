@@ -225,6 +225,12 @@ base = "data"
 path = "evolution-workbench"
 to = "/embedded/evolution/data_dir"
 
+[projections.observer.embedded-evolution-install-root]
+kind = "instance-path"
+base = "data"
+path = "abilities"
+to = "/embedded/evolution/install_root"
+
 [projections.observer.embedded-quality-assets]
 kind = "artifact"
 component = "ghrah-quality"

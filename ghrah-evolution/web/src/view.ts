@@ -34,6 +34,7 @@ import {
 } from "./format.ts";
 import { detectEvolutionLocale, createTranslator } from "./messages.ts";
 import {
+  abilityCatalogItems,
   applyViewToTasks,
   createTaskInput,
   filterTasks,
@@ -52,6 +53,7 @@ import { installEvolutionStyles } from "./styles.ts";
 import { ROOT_TEMPLATE } from "./templates.ts";
 import type {
   Catalog,
+  CoreAbilityGroup,
   EvolutionTask,
   EvolutionTaskView,
   ModelEndpoint,
@@ -224,13 +226,13 @@ export const EvolutionView = defineComponent({
       catalogLoading.value = true;
       catalogError.value = "";
       try {
-        const [trajectories, abilities, models]: [
+        const [trajectories, groups, models]: [
           TrajectoryItem[],
-          Catalog["abilities"],
+          CoreAbilityGroup[],
           ModelEndpoint[],
         ] = await Promise.all([api.listTrajectories(), api.listAbilities(), api.listModels()]);
         catalog.trajectories = trajectories;
-        catalog.abilities = abilities;
+        catalog.abilities = abilityCatalogItems(groups);
         catalog.models = models;
         modelEndpoint.value = resolveModelEndpoint(models, modelEndpoint.value);
       } catch (error) {

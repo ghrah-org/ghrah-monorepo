@@ -140,3 +140,16 @@ def test_catalog_keeps_latest_ability_version(tmp_path: Path) -> None:
     assert abilities[0]["full_name"] == "demo.cutter"
     assert abilities[0]["version"] == "0.2.0"
     assert abilities[0]["skill_count"] == 1
+
+
+def test_service_catalog_resolves_projected_install_root(tmp_path: Path) -> None:
+    from ghrah_evolution.service import EvolutionService
+    from ghrah_evolution.service_config import EvolutionConfig
+
+    install_root = tmp_path / "abilities"
+    _ability(install_root, "0.1.0")
+    service = EvolutionService(
+        EvolutionConfig(root=tmp_path / "evolution", install_root=install_root)
+    )
+    item = service.catalog.resolve_ability("demo.cutter")
+    assert Path(item["package_root"]) == (install_root / "demo" / "cutter" / "0.1.0").resolve()
