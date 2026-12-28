@@ -406,9 +406,16 @@ export interface TrajectoryItem {
   ability_names: string[];
 }
 
-export interface AbilityCatalogItem {
+/** 创建任务时随请求下发的 ability 版本描述，来自 Core 能力目录的版本行。 */
+export type AbilitySelection = {
   full_name: string;
   version: string;
+  package_root: string;
+  package_digest: string;
+  files: Record<string, string>;
+};
+
+export interface AbilityCatalogItem extends AbilitySelection {
   title?: string;
   member_count?: number;
   skill_count?: number;
@@ -421,6 +428,9 @@ export interface CoreAbilityVersion {
   member_count?: number;
   operations?: string[];
   skills?: string[];
+  package_root?: string | null;
+  package_digest?: string | null;
+  files?: Record<string, string> | null;
 }
 
 export interface CoreAbilityGroup {
@@ -452,7 +462,7 @@ export interface TrajectoryGroup {
 
 export interface CreateTaskInput {
   selections: Array<{ project_id: string; session_id: string }>;
-  ability_full_name: string | null;
+  ability: AbilitySelection | null;
   model_endpoint: string | null;
   task_id: string | null;
   mode: RunMode;

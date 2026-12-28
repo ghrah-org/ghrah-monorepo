@@ -40,8 +40,10 @@ from ghrah_evolution.core.domain.errors import EvolutionError, TaskStateError
 from ghrah_evolution.core.tasks.report import build_report_from_states
 from ghrah_evolution.interface import CallerPort, TrajectoryInterface
 from ghrah_evolution.service_ability import (
+    AbilitySelection,
     _ability_base,
     _check_report,
+    load_selected_ability,
 )
 from ghrah_evolution.service_ability import (
     _file_digest as _file_digest,
@@ -93,11 +95,9 @@ class EvolutionService:
         self._jobs: dict[str, asyncio.Task[None]] = {}
         self._cancel_events: dict[str, threading.Event] = {}
         self._trajectory_cache: tuple[str, float, list[dict[str, Any]]] | None = None
-        roots = (*config.ability_roots, config.install_root)
         self.catalog = EvolutionCatalog(
             project_store=project_store,
             project_store_provider=project_store_provider,
-            ability_roots=tuple(root for root in roots if root is not None),
         )
 
     def _interface(self) -> TrajectoryInterface | None:
@@ -156,13 +156,7 @@ class EvolutionService:
         if not package_root.is_dir():
             raise ValueError(f"ability_root 不存在: {package_root}")
         source_roots = (self.config.projects_root,) if self.config.projects_root else ()
-        ability_roots = tuple(
-            root
-            for root in (*self.config.ability_roots, self.config.install_root)
-            if root is not None
-        )
         _ensure_within(source, source_roots, "source_db")
-        _ensure_within(package_root, ability_roots, "ability_root")
         ability = _ability_base(package_root)
         report = _check_report(package_root, ability)
         resolved_task_id = _safe_task_id(task_id)
@@ -188,11 +182,18 @@ class EvolutionService:
         *,
         session_ids: list[str] | None = None,
         selections: list[dict[str, str]] | None = None,
-        ability_full_name: str,
+        ability: AbilitySelection,
         model_endpoint: str | None = None,
         task_id: str | None = None,
         mode: str | None = None,
     ) -> dict[str, Any]:
+        """用调用方从 Core 能力目录选定的 ability 描述创建任务。
+
+        ability 的身份、包根、摘要与文件清单都来自请求本身；这里不再查询
+        任何能力目录，只核验传入描述与磁盘内容是否一致。
+        """
+        ability_base, report = load_selected_ability(ability)
+        package_root = Path(str(ability_base.package_root))
         selection_ids = tuple(dict.fromkeys(session_ids or []))
         selection_pairs = tuple(
             (str(item["project_id"]), str(item["session_id"])) for item in (selections or [])
@@ -203,14 +204,6 @@ class EvolutionService:
             interface=self._interface(),
             snapshot_root=self.config.root,
         )
-        selected_ability = self.catalog.resolve_ability(ability_full_name)
-        package_root = Path(str(selected_ability["package_root"]))
-        ability = _ability_base(package_root)
-        if ability.full_name != ability_full_name:
-            raise ValueError(
-                f"ability 解析不一致: 选择 {ability_full_name}，包内 {ability.full_name}"
-            )
-        report = _check_report(package_root, ability)
         resolved_task_id = _safe_task_id(task_id)
         selected = [
             {
@@ -223,7 +216,7 @@ class EvolutionService:
         source = trajectories[0].source_db
         record = create_task(
             task_id=resolved_task_id,
-            ability=ability,
+            ability=ability_base,
             source=source,
             check_report=report,
             out_root=self.config.root,

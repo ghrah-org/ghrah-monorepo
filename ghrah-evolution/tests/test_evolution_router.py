@@ -13,6 +13,15 @@ from fastapi.testclient import TestClient
 from ghrah_evolution.core import TaskNotFoundError
 from ghrah_evolution.router import create_router
 from ghrah_evolution.service import EvolutionConfig
+from ghrah_evolution.service_ability import AbilitySelection
+
+DEMO_ABILITY = {
+    "full_name": "demo.ability",
+    "version": "0.1.0",
+    "package_root": "D:/ghrah/abilities/demo/ability/0.1.0",
+    "package_digest": "sha256:" + "1" * 64,
+    "files": {"ability.yaml": "sha256:" + "2" * 64},
+}
 
 
 class _FakeService:
@@ -103,12 +112,18 @@ def test_router_contract(tmp_path: Path) -> None:
 
     catalog = client.post(
         "/api/v1/evolution/tasks",
-        json={"session_ids": ["s1"], "ability_full_name": "demo.ability"},
+        json={"session_ids": ["s1"], "ability": DEMO_ABILITY},
     )
     assert catalog.status_code == 201
     assert catalog.json()["task_id"] == "t2"
     assert service.created is not None
     assert service.created["session_ids"] == ["s1"]
+    assert isinstance(service.created["ability"], AbilitySelection)
+    assert service.created["ability"].full_name == "demo.ability"
+    assert service.created["ability"].version == "0.1.0"
+    assert service.created["ability"].package_root == DEMO_ABILITY["package_root"]
+    assert service.created["ability"].package_digest == DEMO_ABILITY["package_digest"]
+    assert service.created["ability"].files == DEMO_ABILITY["files"]
 
     across = client.post(
         "/api/v1/evolution/tasks",
@@ -117,7 +132,7 @@ def test_router_contract(tmp_path: Path) -> None:
                 {"project_id": "p1", "session_id": "s1"},
                 {"project_id": "p2", "session_id": "s2"},
             ],
-            "ability_full_name": "demo.ability",
+            "ability": DEMO_ABILITY,
         },
     )
     assert across.status_code == 201
@@ -126,6 +141,22 @@ def test_router_contract(tmp_path: Path) -> None:
         {"project_id": "p1", "session_id": "s1"},
         {"project_id": "p2", "session_id": "s2"},
     ]
+
+    legacy_name_only = client.post(
+        "/api/v1/evolution/tasks",
+        json={"session_ids": ["s1"], "ability_full_name": "demo.ability"},
+    )
+    assert legacy_name_only.status_code == 400
+    partial_ability = client.post(
+        "/api/v1/evolution/tasks",
+        json={"session_ids": ["s1"], "ability": {"full_name": "demo.ability", "version": "0.1.0"}},
+    )
+    assert partial_ability.status_code == 422
+    unknown_field = client.post(
+        "/api/v1/evolution/tasks",
+        json={"session_ids": ["s1"], "ability": {**DEMO_ABILITY, "unexpected": True}},
+    )
+    assert unknown_field.status_code == 422
 
     assert client.get("/api/v1/evolution/catalog/trajectories").status_code == 200
     assert client.get("/api/v1/evolution/catalog/abilities").status_code == 404

@@ -1,24 +1,21 @@
 # SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
 #
 # SPDX-License-Identifier: Apache-2.0
-"""Evolution 的跨 project 目录：轨迹链与 ability 包。
+"""Evolution 的跨 project 轨迹目录。
 
-轨迹由 Subject 直接只读访问 action-chain SQLite；该读取能力不再放在 Core。
-project 枚举走 ProjectStore，ability 目录来自 Subject 安装根。
+轨迹由 Subject 直接只读访问 action-chain SQLite；project 枚举走 ProjectStore。
+ability 由 Core 能力目录查询并随创建任务请求传入，Evolution 不扫描能力目录。
 """
 
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
-
-import yaml
 
 from ghrah_evolution.interface import InterfaceError, TrajectoryInterface
 from ghrah_evolution.project_directory import SqliteProjectDirectory
@@ -47,15 +44,6 @@ class TrajectoryItem:
     updated_at: str
     ability_names: tuple[str, ...]
     source_db: Path
-
-
-def _version_key(value: str) -> tuple[Any, ...]:
-    parts: list[Any] = []
-    for part in re.split(r"([0-9]+)", value):
-        if not part:
-            continue
-        parts.append(int(part) if part.isdigit() else part.lower())
-    return tuple(parts)
 
 
 def _read_text_blocks(message: Any) -> str:
@@ -110,11 +98,9 @@ class EvolutionCatalog:
         *,
         project_store: Any | None = None,
         project_store_provider: Callable[[], Any | None] | None = None,
-        ability_roots: tuple[Path, ...] = (),
     ) -> None:
         self._project_store = project_store
         self._project_store_provider = project_store_provider
-        self._ability_roots = ability_roots
 
     def _project_store_value(self) -> Any | None:
         project_store = self._project_store
@@ -274,29 +260,6 @@ class EvolutionCatalog:
             )
         return resolved
 
-    def list_abilities(self) -> list[dict[str, Any]]:
-        latest: dict[str, dict[str, Any]] = {}
-        for root in self._ability_roots:
-            if not root.is_dir():
-                continue
-            for manifest_path in sorted(root.rglob("ability.yaml")):
-                item = self._read_ability(manifest_path)
-                if item is None:
-                    continue
-                full_name = str(item["full_name"])
-                current = latest.get(full_name)
-                if current is None or _version_key(str(item["version"])) > _version_key(
-                    str(current["version"])
-                ):
-                    latest[full_name] = item
-        return sorted(latest.values(), key=lambda item: str(item["full_name"]))
-
-    def resolve_ability(self, full_name: str) -> dict[str, Any]:
-        for item in self.list_abilities():
-            if item["full_name"] == full_name:
-                return item
-        raise CatalogError(f"ability 不存在: {full_name}")
-
     def _read_project(
         self, source: Path, *, project_id: str, project_name: str
     ) -> list[TrajectoryItem]:
@@ -360,38 +323,3 @@ class EvolutionCatalog:
                 raw = raw[1:]
             return Path(raw)
         return Path(locator)
-
-    @staticmethod
-    def _read_ability(manifest_path: Path) -> dict[str, Any] | None:
-        try:
-            manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
-        except OSError, yaml.YAMLError:
-            return None
-        if not isinstance(manifest, dict):
-            return None
-        identity = manifest.get("identity")
-        if not isinstance(identity, dict):
-            return None
-        namespace = str(identity.get("namespace") or "")
-        name = str(identity.get("name") or "")
-        version = str(identity.get("version") or "")
-        if not namespace or not name or not version:
-            return None
-        members = manifest.get("members")
-        members = members if isinstance(members, list) else []
-        skills = [
-            item
-            for item in members
-            if isinstance(item, dict) and str(item.get("type") or "") == "skill"
-        ]
-        return {
-            "full_name": f"{namespace}.{name}",
-            "namespace": namespace,
-            "name": name,
-            "version": version,
-            "title": str(manifest.get("title") or name),
-            "description": str(manifest.get("description") or ""),
-            "package_root": str(manifest_path.parent.resolve()),
-            "member_count": len(members),
-            "skill_count": len(skills),
-        }

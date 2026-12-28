@@ -48,13 +48,23 @@ test("taskViewPath / taskActionPath 对任务 id 做 URL 编码", () => {
   }
 });
 
-test("创建请求体只包含后端约定的五个字段", () => {
+const sampleAbility = {
+  full_name: "ghrah/ability/deploy-guard",
+  version: "1.0.0",
+  package_root: "D:/ghrah/abilities/deploy-guard/1.0.0",
+  package_digest: "sha256:0000000000000000000000000000000000000000000000000000000000000002",
+  files: {
+    "ability.yaml": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+  },
+};
+
+test("创建请求体只包含后端约定的五个字段，ability 透传完整描述且剔除目录附加字段", () => {
   const input = {
     selections: [
       { project_id: "p1", session_id: "s1", ignored: "x" },
       { project_id: "p2", session_id: "s2" },
     ],
-    ability_full_name: "ghrah/ability/deploy-guard",
+    ability: { ...sampleAbility, title: "部署守护", member_count: 2, skill_count: 3, ignored: "x" },
     model_endpoint: "glm-5.3",
     task_id: "evo-fixed",
     mode: "full" as const,
@@ -65,18 +75,26 @@ test("创建请求体只包含后端约定的五个字段", () => {
       { project_id: "p1", session_id: "s1" },
       { project_id: "p2", session_id: "s2" },
     ],
-    ability_full_name: "ghrah/ability/deploy-guard",
+    ability: sampleAbility,
     model_endpoint: "glm-5.3",
     task_id: "evo-fixed",
     mode: "full",
   });
   assert.deepEqual(Object.keys(body).sort(), [
-    "ability_full_name",
+    "ability",
     "mode",
     "model_endpoint",
     "selections",
     "task_id",
   ]);
+  assert.deepEqual(Object.keys(body.ability!).sort(), [
+    "files",
+    "full_name",
+    "package_digest",
+    "package_root",
+    "version",
+  ]);
+  assert.equal(taskCreateBody({ ...input, ability: null } as never).ability, null);
 });
 
 test("Evolution 读接口沿用宿主 GET；能力目录 POST Core 并取 groups", async () => {
@@ -195,13 +213,14 @@ test("createTask POST /tasks，body 由选择摘要生成并规范化 null", asy
     selectedProjectCount: 1,
     selectedSelections: [{ project_id: "p1", session_id: "s1" }],
     canCreate: true,
-    selectedAbilityName: "ghrah/ability/deploy-guard",
+    selectedAbility: sampleAbility,
+    selectedAbilityName: sampleAbility.full_name,
     endpoint: null,
   };
   const input = createTaskInput(selection, "   ", "ingest");
   assert.equal(input.task_id, null);
   assert.equal(input.model_endpoint, null);
-  assert.equal(input.ability_full_name, "ghrah/ability/deploy-guard");
+  assert.deepEqual(input.ability, sampleAbility);
   assert.equal(input.mode, "ingest");
 
   const created = await api.createTask(input);
@@ -213,7 +232,7 @@ test("createTask POST /tasks，body 由选择摘要生成并规范化 null", asy
       options: {
         body: {
           selections: [{ project_id: "p1", session_id: "s1" }],
-          ability_full_name: "ghrah/ability/deploy-guard",
+          ability: sampleAbility,
           model_endpoint: null,
           task_id: null,
           mode: "ingest",
@@ -257,6 +276,7 @@ test("宿主请求异常原样向上抛出，由页面转成表单/toast 错误"
       selectedProjectCount: 1,
       selectedSelections: [{ project_id: "p1", session_id: "s1" }],
       canCreate: true,
+      selectedAbility: { ...sampleAbility, full_name: "ghrah/ability/x" },
       selectedAbilityName: "ghrah/ability/x",
       endpoint: "glm-5.3",
     },

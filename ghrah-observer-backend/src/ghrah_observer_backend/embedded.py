@@ -121,8 +121,6 @@ class EmbeddedModules:
                 "GHRAH_EVOLUTION_AGENTCONF_DB": item.get("agentconf_db_path"),
             }
         )
-        if roots := item.get("ability_roots"):
-            env["GHRAH_EVOLUTION_ABILITY_ROOTS"] = os.pathsep.join(map(str, roots))
         saved = {key: os.environ.get(key) for key in env}
         try:
             for key, value in env.items():

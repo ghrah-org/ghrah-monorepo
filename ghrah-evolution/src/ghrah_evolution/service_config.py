@@ -30,7 +30,6 @@ class EvolutionConfig:
     root: Path
     default_model: str = _DEFAULT_MODEL
     projects_root: Path | None = None
-    ability_roots: tuple[Path, ...] = ()
     install_root: Path | None = None
     mode: str = "ingest"
     api_token: str | None = None
@@ -51,20 +50,13 @@ class EvolutionConfig:
         projects_root = Path(
             os.environ.get("GHRAH_EVOLUTION_PROJECTS_ROOT", "~/.ghrah/workbench/data/projects")
         ).expanduser()
-        raw_roots = os.environ.get("GHRAH_EVOLUTION_ABILITY_ROOTS", "~/.ghrah/workbench/ability")
         install_root = Path(
             os.environ.get("GHRAH_EVOLUTION_INSTALL_ROOT", "~/.ghrah/workbench/ability")
         ).expanduser()
-        ability_roots = tuple(
-            Path(part).expanduser().resolve()
-            for part in raw_roots.split(os.pathsep)
-            if part.strip()
-        )
         return cls(
             root=root.resolve(),
             default_model=model,
             projects_root=projects_root.resolve(),
-            ability_roots=ability_roots,
             install_root=install_root.resolve(),
             mode=mode,
             api_token=api_token,
@@ -94,8 +86,6 @@ class EvolutionConfig:
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any]) -> EvolutionConfig:
         """从内核下发的配置构造；缺省项与 :meth:`from_env` 保持一致。"""
-        import os
-
         base = cls.from_env()
 
         def path_of(key: str, fallback: Path | None) -> Path | None:
@@ -104,19 +94,10 @@ class EvolutionConfig:
                 return fallback
             return Path(str(value)).expanduser().resolve()
 
-        roots = raw.get("ability_roots")
-        if isinstance(roots, str):
-            parts: list[str] = roots.split(os.pathsep)
-        elif isinstance(roots, (list, tuple)):
-            parts = [str(item) for item in roots]
-        else:
-            parts = []
-        ability_roots = tuple(Path(part).expanduser().resolve() for part in parts if part.strip())
         return cls(
             root=path_of("root", base.root) or base.root,
             default_model=str(raw.get("default_model") or base.default_model),
             projects_root=path_of("projects_root", base.projects_root),
-            ability_roots=ability_roots or base.ability_roots,
             install_root=path_of("install_root", base.install_root),
             mode=str(raw.get("mode") or base.mode),
             api_token=raw.get("api_token") or None,

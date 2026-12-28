@@ -14,6 +14,7 @@
 
 import type { ObserverHost } from "@ghrah/observer-web/host";
 import type {
+  AbilitySelection,
   ActionReply,
   CoreAbilityGroup,
   CreateTaskInput,
@@ -58,17 +59,26 @@ export function taskActionPath(taskId: string, action: EvolutionAction): string 
 
 export function taskCreateBody(input: CreateTaskInput): {
   selections: Array<{ project_id: string; session_id: string }>;
-  ability_full_name: string | null;
+  ability: AbilitySelection | null;
   model_endpoint: string | null;
   task_id: string | null;
   mode: "full" | "ingest";
 } {
+  const ability = input.ability;
   return {
     selections: input.selections.map((selection) => ({
       project_id: selection.project_id,
       session_id: selection.session_id,
     })),
-    ability_full_name: input.ability_full_name,
+    ability: ability
+      ? {
+          full_name: ability.full_name,
+          version: ability.version,
+          package_root: ability.package_root,
+          package_digest: ability.package_digest,
+          files: { ...ability.files },
+        }
+      : null,
     model_endpoint: input.model_endpoint,
     task_id: input.task_id,
     mode: input.mode,

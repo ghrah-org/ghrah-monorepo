@@ -28,25 +28,62 @@ import { sampleCatalog, sampleSummary, sampleView } from "./fixtures.ts";
 
 const zh = createTranslator("zh-CN");
 
-test("abilityCatalogItems 解析所有来源的能力分组，优先 is_latest 并补全成员统计", () => {
+const sha = (digit: string) => `sha256:${digit.repeat(64)}`;
+const manifestFiles = { "ability.yaml": sha("a") };
+
+test("abilityCatalogItems 只收最新版本带完整包数据的组，优先 is_latest 并补全成员统计", () => {
   const groups: CoreAbilityGroup[] = [
     {
       full_name: "ghrah.core",
       title: "Core",
       versions: [
-        { version: "0.3.0", origin: "builtin", is_latest: false, member_count: 1 },
-        { version: "0.4.0", origin: "builtin", is_latest: false, member_count: 2 },
+        {
+          version: "0.3.0",
+          origin: "builtin",
+          is_latest: false,
+          member_count: 1,
+          package_root: "/abs/core/0.3.0",
+          package_digest: sha("1"),
+          files: manifestFiles,
+        },
+        {
+          version: "0.4.0",
+          origin: "builtin",
+          is_latest: true,
+          member_count: 2,
+          package_root: "/abs/core/0.4.0",
+          package_digest: sha("2"),
+          files: manifestFiles,
+        },
       ],
     },
     {
       full_name: "ghrah.fs",
-      versions: [{ version: "0.2.0", origin: "component", is_latest: true, member_count: 2 }],
+      versions: [
+        {
+          version: "0.2.0",
+          origin: "component",
+          is_latest: true,
+          member_count: 2,
+          package_root: "D:/workspace/ability_packages/fs/0.2.0",
+          package_digest: sha("3"),
+          files: manifestFiles,
+        },
+      ],
     },
     {
       full_name: "ghrah.installed-skill",
       title: "Installed Skill",
       versions: [
-        { version: "1.0.0", origin: "installed", is_latest: false, skills: ["old"] },
+        {
+          version: "1.0.0",
+          origin: "installed",
+          is_latest: false,
+          skills: ["old"],
+          package_root: "/abs/installed-skill/1.0.0",
+          package_digest: sha("4"),
+          files: manifestFiles,
+        },
         {
           version: "2.0.0",
           origin: "installed",
@@ -54,27 +91,91 @@ test("abilityCatalogItems 解析所有来源的能力分组，优先 is_latest �
           member_count: 3,
           skills: ["review"],
           operations: ["run"],
+          package_root: "/abs/installed-skill/2.0.0",
+          package_digest: sha("5"),
+          files: { ...manifestFiles, "skills/review/SKILL.md": sha("6") },
         },
       ],
     },
     {
       full_name: "ghrah.overlay",
       title: null,
-      versions: [{ version: "1.2.0", origin: "installed", skills: ["a", "b"], operations: ["op"] }],
+      versions: [
+        {
+          version: "1.2.0",
+          origin: "installed",
+          skills: ["a", "b"],
+          operations: ["op"],
+          package_root: "/abs/overlay/1.2.0",
+          package_digest: sha("7"),
+          files: manifestFiles,
+        },
+      ],
+    },
+    {
+      full_name: "ghrah.partial",
+      title: "Partial",
+      versions: [
+        {
+          version: "1.0.0",
+          origin: "installed",
+          package_root: "/abs/partial/1.0.0",
+          package_digest: sha("8"),
+          files: manifestFiles,
+        },
+        {
+          version: "1.1.0",
+          origin: "installed",
+          is_latest: true,
+          package_root: "/abs/partial/1.1.0",
+          package_digest: null,
+          files: null,
+        },
+      ],
     },
     { full_name: "ghrah.empty", versions: [] },
   ];
   assert.deepEqual(abilityCatalogItems(groups), [
-    { full_name: "ghrah.core", version: "0.4.0", title: "Core", member_count: 2, skill_count: 0 },
-    { full_name: "ghrah.fs", version: "0.2.0", title: undefined, member_count: 2, skill_count: 0 },
+    {
+      full_name: "ghrah.core",
+      version: "0.4.0",
+      title: "Core",
+      member_count: 2,
+      skill_count: 0,
+      package_root: "/abs/core/0.4.0",
+      package_digest: sha("2"),
+      files: manifestFiles,
+    },
+    {
+      full_name: "ghrah.fs",
+      version: "0.2.0",
+      title: undefined,
+      member_count: 2,
+      skill_count: 0,
+      package_root: "D:/workspace/ability_packages/fs/0.2.0",
+      package_digest: sha("3"),
+      files: manifestFiles,
+    },
     {
       full_name: "ghrah.installed-skill",
       version: "2.0.0",
       title: "Installed Skill",
       member_count: 3,
       skill_count: 1,
+      package_root: "/abs/installed-skill/2.0.0",
+      package_digest: sha("5"),
+      files: { ...manifestFiles, "skills/review/SKILL.md": sha("6") },
     },
-    { full_name: "ghrah.overlay", version: "1.2.0", title: undefined, member_count: 3, skill_count: 2 },
+    {
+      full_name: "ghrah.overlay",
+      version: "1.2.0",
+      title: undefined,
+      member_count: 3,
+      skill_count: 2,
+      package_root: "/abs/overlay/1.2.0",
+      package_digest: sha("7"),
+      files: manifestFiles,
+    },
   ]);
 });
 
@@ -258,11 +359,18 @@ test("selectionSummary：选择项顺序跟目录顺序、项目去重、能力�
   ]);
   assert.equal(summary.canCreate, true);
   assert.equal(summary.selectedAbilityName, "ghrah/ability/deploy-guard");
+  assert.deepEqual(summary.selectedAbility, catalog.abilities[0]);
   assert.equal(summary.endpoint, "glm-5.3");
 
   const noAbility = selectionSummary(catalog, keys, null, "glm-5.3", "");
   assert.equal(noAbility.canCreate, false);
   assert.equal(noAbility.selectedAbilityName, null);
+  assert.equal(noAbility.selectedAbility, null);
+
+  const unknownAbility = selectionSummary(catalog, keys, "ghrah.ability-builder", "glm-5.3", "");
+  assert.equal(unknownAbility.canCreate, false);
+  assert.equal(unknownAbility.selectedAbilityName, null);
+  assert.equal(unknownAbility.selectedAbility, null);
 
   const noSelection = selectionSummary(catalog, new Set(), "ghrah/ability/deploy-guard", "glm-5.3", "");
   assert.equal(noSelection.canCreate, false);
@@ -285,29 +393,46 @@ test("resolveModelEndpoint：已有值保持，空值取首个模型或 glm-5.3"
   assert.equal(resolveModelEndpoint([{ name: "first-model" }] as never, ""), "first-model");
 });
 
-test("createTaskInput：trim taskId、空串转 null，透传模式与端点", () => {
+test("createTaskInput：下发完整 ability 描述（仅五个线上字段）、trim taskId、透传模式与端点", () => {
+  const ability = sampleCatalog().abilities[0];
   const selection = {
     selectedItems: [],
     selectedProjectCount: 1,
     selectedSelections: [{ project_id: "p1", session_id: "s1" }],
     canCreate: true,
-    selectedAbilityName: "ghrah/ability/deploy-guard",
+    selectedAbility: ability,
+    selectedAbilityName: ability.full_name,
     endpoint: "glm-5.3",
+  };
+  const expectedAbility = {
+    full_name: ability.full_name,
+    version: ability.version,
+    package_root: ability.package_root,
+    package_digest: ability.package_digest,
+    files: ability.files,
   };
   assert.deepEqual(createTaskInput(selection, "  evo-x  ", "full"), {
     selections: [{ project_id: "p1", session_id: "s1" }],
-    ability_full_name: "ghrah/ability/deploy-guard",
+    ability: expectedAbility,
     model_endpoint: "glm-5.3",
     task_id: "evo-x",
     mode: "full",
   });
+  assert.deepEqual(Object.keys(createTaskInput(selection, "", "full").ability!).sort(), [
+    "files",
+    "full_name",
+    "package_digest",
+    "package_root",
+    "version",
+  ]);
   assert.deepEqual(createTaskInput({ ...selection, endpoint: null }, "", "ingest"), {
     selections: [{ project_id: "p1", session_id: "s1" }],
-    ability_full_name: "ghrah/ability/deploy-guard",
+    ability: expectedAbility,
     model_endpoint: null,
     task_id: null,
     mode: "ingest",
   });
+  assert.equal(createTaskInput({ ...selection, selectedAbility: null }, "", "full").ability, null);
 });
 
 test("nextSelectedAfterTasks：保留仍存在的选中项，否则回退首项", () => {

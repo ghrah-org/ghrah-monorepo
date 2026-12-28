@@ -386,8 +386,31 @@ export function sampleCatalog() {
       },
     ],
     abilities: [
-      { full_name: "ghrah/ability/deploy-guard", version: "1.0.0", title: "部署守护", member_count: 2, skill_count: 3 },
-      { full_name: "ghrah/ability/rollback", version: "0.2.0", title: "回滚", member_count: 1, skill_count: 1 },
+      {
+        full_name: "ghrah/ability/deploy-guard",
+        version: "1.0.0",
+        title: "部署守护",
+        member_count: 2,
+        skill_count: 3,
+        package_root: "D:/ghrah/abilities/deploy-guard/1.0.0",
+        package_digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        files: {
+          "ability.yaml": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "skills/guard/SKILL.md": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        },
+      },
+      {
+        full_name: "ghrah/ability/rollback",
+        version: "0.2.0",
+        title: "回滚",
+        member_count: 1,
+        skill_count: 1,
+        package_root: "D:/ghrah/abilities/rollback/0.2.0",
+        package_digest: "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        files: {
+          "ability.yaml": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        },
+      },
     ],
     models: [
       { name: "glm-5.3", model_name: "glm-5.3-air", api_format: "openai" },

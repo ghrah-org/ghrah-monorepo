@@ -12,6 +12,7 @@ import type {
   AbilityCatalogItem,
   Catalog,
   CoreAbilityGroup,
+  CoreAbilityVersion,
   CreateTaskInput,
   EvolutionTask,
   EvolutionTaskSummary,
@@ -29,20 +30,41 @@ export interface SelectionSummary {
   selectedProjectCount: number;
   selectedSelections: Array<{ project_id: string; session_id: string }>;
   canCreate: boolean;
+  selectedAbility: AbilityCatalogItem | null;
   selectedAbilityName: string | null;
   endpoint: string | null;
 }
 
+type SelectableAbilityVersion = CoreAbilityVersion & {
+  package_root: string;
+  package_digest: string;
+  files: Record<string, string>;
+};
+
+/** Core 目录行必须带绝对包根、包摘要与文件清单，才足以拿来即用。 */
+function isSelectableAbilityVersion(version: CoreAbilityVersion): version is SelectableAbilityVersion {
+  return (
+    typeof version.package_root === "string" &&
+    version.package_root.length > 0 &&
+    typeof version.package_digest === "string" &&
+    version.package_digest.length > 0 &&
+    typeof version.files === "object" &&
+    version.files !== null &&
+    Object.keys(version.files).length > 0
+  );
+}
+
 /**
  * 把 Core 返回的能力包分组解析成选择项，供任务表单直接渲染。
- * 每个包取其最新版本；没有标记 latest 时使用分组末尾版本。
+ * 每个包取其最新版本（标记 latest 的版本，否则分组末尾版本）；
+ * 该版本缺少包根、包摘要或文件清单时无法拿来即用地创建任务，整组不进入选择列表。
  */
 export function abilityCatalogItems(groups: CoreAbilityGroup[]): AbilityCatalogItem[] {
   const items: AbilityCatalogItem[] = [];
   for (const group of groups) {
     const versions = group.versions ?? [];
     const version = versions.find((item) => item.is_latest) ?? versions[versions.length - 1];
-    if (!version) continue;
+    if (!version || !isSelectableAbilityVersion(version)) continue;
     const skills = version.skills ?? group.skills ?? [];
     const operations = version.operations ?? group.operations ?? [];
     items.push({
@@ -51,6 +73,9 @@ export function abilityCatalogItems(groups: CoreAbilityGroup[]): AbilityCatalogI
       title: group.title ?? undefined,
       member_count: version.member_count ?? skills.length + operations.length,
       skill_count: skills.length,
+      package_root: version.package_root,
+      package_digest: version.package_digest,
+      files: { ...version.files },
     });
   }
   return items;
@@ -172,7 +197,10 @@ export function selectionSummary(
     project_id: item.project_id,
     session_id: item.session_id,
   }));
-  const canCreate = selectedSessions.size > 0 && Boolean(selectedAbility);
+  const abilityItem = selectedAbility
+    ? catalog.abilities.find((item) => item.full_name === selectedAbility) ?? null
+    : null;
+  const canCreate = selectedSessions.size > 0 && abilityItem !== null;
   const customModelActive = modelEndpoint === "__custom";
   const endpoint = customModelActive ? customModel.trim() : modelEndpoint;
   return {
@@ -180,7 +208,8 @@ export function selectionSummary(
     selectedProjectCount,
     selectedSelections,
     canCreate,
-    selectedAbilityName: selectedAbility || null,
+    selectedAbility: abilityItem,
+    selectedAbilityName: abilityItem?.full_name ?? null,
     endpoint: endpoint || null,
   };
 }
@@ -196,9 +225,18 @@ export function createTaskInput(
   taskId: string,
   runMode: RunMode,
 ): CreateTaskInput {
+  const ability = selection.selectedAbility;
   return {
     selections: selection.selectedSelections,
-    ability_full_name: selection.selectedAbilityName,
+    ability: ability
+      ? {
+          full_name: ability.full_name,
+          version: ability.version,
+          package_root: ability.package_root,
+          package_digest: ability.package_digest,
+          files: { ...ability.files },
+        }
+      : null,
     model_endpoint: selection.endpoint,
     task_id: taskId.trim() || null,
     mode: runMode,

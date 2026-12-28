@@ -44,8 +44,8 @@ def _tasks_create(service: EvolutionService, payload: TasksCreateInput) -> Any:
     if payload.mode is not None and payload.mode not in _MODES:
         raise ValueError("mode 只能是 ingest 或 full")
     if payload.selections or payload.session_ids:
-        if not payload.ability_full_name:
-            raise ValueError("选择轨迹时必须选择 ability")
+        if payload.ability is None:
+            raise ValueError("选择轨迹时必须随请求选择 ability")
         selections = [
             {"project_id": item.project_id, "session_id": item.session_id}
             for item in payload.selections
@@ -53,7 +53,7 @@ def _tasks_create(service: EvolutionService, payload: TasksCreateInput) -> Any:
         return service.create_from_catalog(
             session_ids=list(payload.session_ids),
             selections=selections,
-            ability_full_name=payload.ability_full_name,
+            ability=payload.ability,
             model_endpoint=payload.model_endpoint,
             task_id=payload.task_id,
             mode=payload.mode,
@@ -66,7 +66,7 @@ def _tasks_create(service: EvolutionService, payload: TasksCreateInput) -> Any:
             task_id=payload.task_id,
             mode=payload.mode,
         )
-    raise ValueError("需要 session_ids + ability_full_name，或 source_db + ability_root")
+    raise ValueError("需要 session_ids + ability，或 source_db + ability_root")
 
 
 def _task_get(service: EvolutionService, payload: TaskIdInput) -> Any:

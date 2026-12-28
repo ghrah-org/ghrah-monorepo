@@ -7,7 +7,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ghrah_evolution.service_ability import AbilitySelection
+
 __all__ = [
+    "AbilitySelection",
     "CatalogTrajectoriesInput",
     "EmptyInput",
     "TaskIdInput",
@@ -50,13 +53,17 @@ class TrajectorySelection:
 
 @dataclass(frozen=True, slots=True)
 class TasksCreateInput:
-    """创建任务；目录选择与显式路径二选一。"""
+    """创建任务；目录选择与显式路径二选一。
+
+    目录选择必须携带完整 ``ability`` 描述（身份、版本、绝对包根、包摘要与
+    文件清单）；显式路径沿用 ``source_db`` + ``ability_root``。
+    """
 
     source_db: str | None = None
     ability_root: str | None = None
     session_ids: tuple[str, ...] = ()
     selections: tuple[TrajectorySelection, ...] = ()
-    ability_full_name: str | None = None
+    ability: AbilitySelection | None = None
     model_endpoint: str | None = None
     task_id: str | None = None
     mode: str | None = None

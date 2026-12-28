@@ -16,9 +16,10 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from ghrah_evolution.core import EvolutionError, TaskNotFoundError
+from ghrah_evolution.inputs import AbilitySelection
 from ghrah_evolution.service import EvolutionConfig, EvolutionService
 
 __all__ = ["create_router"]
@@ -31,14 +32,26 @@ class TrajectorySelection(BaseModel):
     session_id: str
 
 
+class AbilitySelectionBody(BaseModel):
+    """所选 ability 版本的完整描述：来自 Core 能力目录，后端只核验不查找。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    full_name: str
+    version: str
+    package_root: str
+    package_digest: str
+    files: dict[str, str]
+
+
 class CreateTaskBody(BaseModel):
-    """创建任务请求；二选一：目录选择或显式路径。"""
+    """创建任务请求；二选一：目录选择（携带 ability 描述）或显式路径。"""
 
     source_db: str | None = None
     ability_root: str | None = None
     session_ids: list[str] = []
     selections: list[TrajectorySelection] = []
-    ability_full_name: str | None = None
+    ability: AbilitySelectionBody | None = None
     model_endpoint: str | None = None
     task_id: str | None = None
     mode: str | None = None
@@ -94,13 +107,13 @@ def create_router(
         if body.mode is not None and body.mode not in {"ingest", "full"}:
             raise HTTPException(status_code=400, detail="mode 只能是 ingest 或 full")
         if body.selections or body.session_ids:
-            if not body.ability_full_name:
-                raise HTTPException(status_code=400, detail="选择轨迹时必须选择 ability")
+            if body.ability is None:
+                raise HTTPException(status_code=400, detail="选择轨迹时必须随请求选择 ability")
             return await _call(
                 resolved.create_from_catalog,
                 session_ids=body.session_ids,
                 selections=[item.model_dump() for item in body.selections],
-                ability_full_name=body.ability_full_name,
+                ability=AbilitySelection(**body.ability.model_dump()),
                 model_endpoint=body.model_endpoint,
                 task_id=body.task_id,
                 mode=body.mode,
@@ -116,7 +129,7 @@ def create_router(
             )
         raise HTTPException(
             status_code=400,
-            detail="需要 session_ids + ability_full_name，或 source_db + ability_root",
+            detail="需要 session_ids + ability，或 source_db + ability_root",
         )
 
     @router.get("/tasks/{task_id}")
